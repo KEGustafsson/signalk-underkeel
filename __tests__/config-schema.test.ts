@@ -158,3 +158,25 @@ describe("admin UI version", () => {
     expect(formsFollowDependencies(version)).toBe(expected);
   });
 });
+
+describe("the admin schema's objects", () => {
+  /** The paths at which an object or array already seen is reached again. */
+  function sharedAt(node: unknown, seen = new Set<object>(), at = "schema"): string[] {
+    if (typeof node !== "object" || node === null) {
+      return [];
+    }
+    if (seen.has(node)) {
+      return [at];
+    }
+    seen.add(node);
+    return Object.entries(node).flatMap(([k, v]) => sharedAt(v, seen, `${at}.${k}`));
+  }
+
+  // The registry's check counts an object reached twice as a circular reference.
+  test.each([
+    ["by default", {}],
+    ["with Charts Provider running", { enc: { running: [CHARTS_PROVIDER_ID] } }]
+  ])("are each reached once %s", (_name, hints) => {
+    expect(sharedAt(adminSchema(hints))).toEqual([]);
+  });
+});

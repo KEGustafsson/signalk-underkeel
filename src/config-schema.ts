@@ -116,7 +116,7 @@ function waterLevel(sourceHint: string | undefined): Json {
         oneOf: [
           source("none"),
           source("manual", { height: MANUAL_HEIGHT, sigma: HEIGHT_SIGMA }),
-          source("signalk-tide", { sigma: HEIGHT_SIGMA }),
+          source("signalk-tide", { sigma: { ...HEIGHT_SIGMA } }),
           source("fmi", FMI_FIELDS)
         ]
       }
@@ -192,6 +192,8 @@ const WFS_FIELDS = {
 const ODC_FIELDS = {
   catzoc: {
     ...WFS_FIELDS.catzoc,
+    // A copy: the registry's schema check counts an object reached twice as circular.
+    enum: [...WFS_FIELDS.catzoc.enum],
     title: "Survey quality to assume (the charts state none)",
     default: "C",
     description:
