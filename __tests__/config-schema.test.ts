@@ -33,6 +33,7 @@ describe("admin form", () => {
       "warningStyle",
       "livechart.enabled",
       "wfs.enabled",
+      "openDataCharts.enabled",
       "groundingDetector.enabled",
       "showExpert"
     ]);
@@ -41,13 +42,14 @@ describe("admin form", () => {
   test("the flat schema holds every setting once, without showExpert", () => {
     const all = fields(SCHEMA as Schema);
     expect(new Set(all).size).toBe(all.length);
-    expect(all).toHaveLength(55);
+    expect(all).toHaveLength(57);
     expect(all).not.toContain("showExpert");
     for (const f of [
       "waterLevel.height",
       "waterLevel.datums",
       "livechart.sounderModel",
       "wfs.url",
+      "openDataCharts.catzoc",
       "groundingDetector.imuPath",
       "lookahead.certainWithin",
       "routeCheck.probability",
@@ -154,5 +156,27 @@ describe("admin UI version", () => {
     ["master", false]
   ])("%s forwards dependencies: %s", (version, expected) => {
     expect(formsFollowDependencies(version)).toBe(expected);
+  });
+});
+
+describe("the admin schema's objects", () => {
+  /** The paths at which an object or array already seen is reached again. */
+  function sharedAt(node: unknown, seen = new Set<object>(), at = "schema"): string[] {
+    if (typeof node !== "object" || node === null) {
+      return [];
+    }
+    if (seen.has(node)) {
+      return [at];
+    }
+    seen.add(node);
+    return Object.entries(node).flatMap(([k, v]) => sharedAt(v, seen, `${at}.${k}`));
+  }
+
+  // The registry's check counts an object reached twice as a circular reference.
+  test.each([
+    ["by default", {}],
+    ["with Charts Provider running", { enc: { running: [CHARTS_PROVIDER_ID] } }]
+  ])("are each reached once %s", (_name, hints) => {
+    expect(sharedAt(adminSchema(hints))).toEqual([]);
   });
 });
