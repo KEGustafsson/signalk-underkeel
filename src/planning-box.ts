@@ -3,7 +3,6 @@ import path from "path";
 import type { Bbox } from "./ingest/wfs";
 import type { OnProgress, WfsRefresher } from "./wfs-service";
 import type { BoxJobDeps } from "./wfs-worker";
-import { refreshJob } from "./wfs-worker";
 import type { Clock } from "./monitor";
 import type { ChartIndex } from "./spatial/chart-index";
 import { indexDirProblem, loadChartIndexAsync } from "./spatial/chart-index";
@@ -11,9 +10,12 @@ import { Held, realWait, untilAborted } from "./planning-held";
 import type { Survey } from "./survey";
 import type { SurveyJob } from "./survey-worker";
 import { wfsUrl } from "./charts-provider-wfs";
+import type { OdcSource } from "./odc-box";
+import { OdcBox } from "./odc-box";
 import { keep, readable } from "./planning-kept";
 import type { SavedHold } from "./planning-restore";
-import { cellsStamp, dropHold, holdInputsOf, recordHold, restorable } from "./planning-restore";
+import { dropHold, holdInputsOf, restorable } from "./planning-restore";
+import { buildPlanningIndex } from "./planning-build";
 import {
   bboxKm2,
   covers,
@@ -87,6 +89,8 @@ export interface PlanningBoxDeps {
   indexDir: string;
   /** The chart box service's job settings (`startWfs`), for the job of a planning box. */
   job: () => Omit<BoxJobDeps, "indexDir" | "inBox">;
+  /** Open Data Charts depths, when that source is on: read for each planning box too. */
+  odc?: OdcSource;
   refresh: WfsRefresher;
   /** Makes a depth survey; absent, none is made (501). */
   survey?: SurveyRunner;
@@ -130,7 +134,11 @@ export class PlanningBoxes {
   private stopped = false;
   private readonly sweep: unknown;
 
+  /** Stages the Open Data Charts tiles of each planning box, its cell in `deps.dir`. */
+  private readonly odc: OdcBox;
+
   constructor(private readonly deps: PlanningBoxDeps) {
+    this.odc = new OdcBox(deps.dir, deps.odc, deps.debug, () => deps.clock.now());
     this.maxKm2 = deps.maxKm2;
     this.sweep = deps.clock.setInterval(() => this.releaseIdle(), SWEEP_MS);
   }
@@ -493,31 +501,17 @@ export class PlanningBoxes {
         await keep(this.deps.indexDir, prior, started);
         fs.mkdirSync(this.deps.dir, { recursive: true });
         run.resume = await this.deps.pauseWarming?.();
+        const { dir, indexDir, refresh, debug, odc: odcSource } = this.deps;
+        const now = (): number => this.deps.clock.now();
         const settings = this.deps.job();
-        const { dir, indexDir } = this.deps;
-        const inputs = holdInputsOf({ dir, indexDir, job: () => settings });
-        const read = cellsStamp(inputs);
-        const deps = { ...settings, indexDir, inBox: true };
-        const made = refreshJob(deps, dir, bbox, started, parts);
-        // A plan waits for this download: a layer the WFS breaks off is tried again.
-        const job = made.download ? { ...made, download: { ...made.download, retry: true } } : made;
-        const { index } = await this.deps.refresh({ ...job, lowPriority: true }, stop, progress);
-        if (stop.aborted) {
+        const d = { dir, indexDir, settings, odcSource, odc: this.odc, refresh, now, debug };
+        const built = await buildPlanningIndex(d, { region, bbox, parts, started }, stop, progress);
+        if (built === "again") {
           return "again";
         }
-        // Without a WFS download the box is built whole, whatever corridor was asked for.
-        const own = job.download === undefined ? undefined : parts;
-        const held = new Held(region, bbox, own, index, this.deps.clock.now());
+        const held = new Held(region, bbox, built.own, built.index, now());
         this.held = held;
-        try {
-          recordHold(inputs, { region, bbox, parts: own }, this.deps.clock.now(), read);
-        } catch (err) {
-          // Unsaved, it costs only the next build: the index is not read back.
-          this.deps.debug?.(`planning box record not saved: ${(err as Error).message}`);
-        }
-        this.deps.debug?.(
-          `planning box built in ${Math.round((this.deps.clock.now() - started) / 1000)} s`
-        );
+        debug?.(`planning box built in ${Math.round((now() - started) / 1000)} s`);
         return { ok: true, held };
       },
       (err) => {

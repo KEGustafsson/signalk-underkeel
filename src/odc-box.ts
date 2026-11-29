@@ -196,8 +196,7 @@ export class OdcBox {
    * again, from now, since a build takes minutes: longer after each failure in a row.
    */
   built(stage: OdcStage, read: OdcCounts | undefined): OdcRecord {
-    // A cell the build process could not write, or with no tile that decoded, holds nothing.
-    const failed = stage.failed ?? (read?.tiles === 0 ? read.error : undefined);
+    const failed = failedRead(stage, read);
     if (failed !== undefined) {
       this.failures++;
       const wait = Math.min(RETRY_MS * 2 ** (this.failures - 1), MAX_RETRY_MS);
@@ -217,6 +216,22 @@ export class OdcBox {
     };
   }
 
+  /**
+   * Stages the tiles of `bbox`, runs `build` with their job (none when no chart covers it or the
+   * read failed), and removes them; with why the charts did not go into the build, if they did not.
+   */
+  async around<T extends { odc?: OdcCounts }>(
+    bbox: Bbox,
+    now: number,
+    signal: AbortSignal,
+    build: (job: OdcCellJob | undefined) => Promise<T>
+  ): Promise<{ built: T; failed?: string }> {
+    const stage = await this.stage(bbox, now, signal);
+    const built = await OdcBox.whileStaged(stage, () => build(stage.job));
+    const failed = failedRead(stage, built.odc);
+    return { built, ...(failed !== undefined && { failed }) };
+  }
+
   /** Runs `build`, then removes the staged tiles it read, whether it succeeded or not. */
   static async whileStaged<T>(stage: OdcStage, build: () => Promise<T>): Promise<T> {
     try {
@@ -227,4 +242,12 @@ export class OdcBox {
       }
     }
   }
+}
+
+/**
+ * Why the charts staged in `stage` are not in the build that `read` reports: a failed read, or a
+ * cell the build process could not write or with no tile that decoded. Undefined when they are.
+ */
+function failedRead(stage: OdcStage, read: OdcCounts | undefined): string | undefined {
+  return stage.failed ?? (read?.tiles === 0 ? read.error : undefined);
 }
