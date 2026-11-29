@@ -84,7 +84,10 @@ describe("plugin with Open Data Charts alone", () => {
       }
     });
     const plugin = underkeel(h.app, clock, noFetch, build);
-    plugin.start({ vessel: { draft: 2, length: 12, beam: 4 } }, () => undefined);
+    plugin.start(
+      { vessel: { draft: 2, length: 12, beam: 4 }, openDataCharts: { enabled: true } },
+      () => undefined
+    );
     const { router, call } = fakeRouter();
     plugin.registerWithRouter?.(router as never);
     h.send(navDelta(POS[0], POS[1], 0, clock.now()));

@@ -24,7 +24,7 @@ import { clipRing, writeCell } from "./wfs";
  */
 
 export const ODC_SOURCE = "open-data-charts";
-/** Band 1 (overview), so every ENC cell takes precedence where both cover. */
+/** Named as band 1; advisory, so it ranks below every ENC band (`rank` in `pyramid-build.ts`). */
 export const ODC_CELL_NAME = "OD1ODC01";
 export const ODC_NOTICE =
   "depths from Open Data Charts: not for navigation; built from open data, no official survey quality";

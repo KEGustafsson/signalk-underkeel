@@ -6,13 +6,20 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Added
 
-- Open Data Charts depths (on by default): the Open Data Charts sets downloaded in
+- Open Data Charts depths (off by default): the Open Data Charts sets downloaded in
   signalk-charts-provider-simple (2.26.0 or later) are read for the box around the vessel through
-  its `chartTiles` PropertyValue, in the server and with no token, and built as a band-1 cell
-  every ENC cell takes precedence over. They are not for navigation: water only they cover is at
-  most `alert` with their notice, never `ok` in a route check and never `clear` on the overlay.
+  its `chartTiles` PropertyValue, in the server and with no token, and built as a cell ranked
+  below every ENC band, level with the Traficom WFS. They are not for navigation: water only
+  they cover is at most `alert` with their notice, never `ok` in a route check and never `clear`
+  on the overlay.
   Survey quality is an assumed CATZOC, C by default (**Open Data Charts depths** in the
   settings). The box is built again when the charts meeting it change.
+
+### Fixed
+
+- A band-1 overview ENC cell now takes precedence over the Traficom WFS cell where both cover.
+  The two tied, so that ENC water was flagged not for navigation: the look-ahead there was never
+  `normal` and route legs never `ok`. The advisory cells now rank below every ENC band.
 
 ## [0.8.0] - 2026-11-25
 
