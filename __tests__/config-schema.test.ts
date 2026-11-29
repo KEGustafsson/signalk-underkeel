@@ -89,6 +89,14 @@ describe("admin form", () => {
     expect(parseConfig({}).dynamics).not.toHaveProperty("heel");
   });
 
+  test("Open Data Charts start off, as the Traficom WFS does", () => {
+    for (const feature of ["openDataCharts", "wfs"]) {
+      expect((SCHEMA as Schema).properties?.[feature]?.properties?.enabled).toMatchObject({
+        default: false
+      });
+    }
+  });
+
   test("the warning style is a radio choice defaulting to balanced", () => {
     expect((SCHEMA as Schema).properties?.warningStyle).toMatchObject({ default: "balanced" });
     expect(UI_SCHEMA.warningStyle["ui:widget"]).toBe("radio");

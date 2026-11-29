@@ -6,7 +6,7 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Added
 
-- Open Data Charts depths (on by default): the Open Data Charts sets downloaded in
+- Open Data Charts depths (off by default): the Open Data Charts sets downloaded in
   signalk-charts-provider-simple (2.26.0 or later) are read for the box around the vessel through
   its `chartTiles` PropertyValue, in the server and with no token, and built as a band-1 cell
   every ENC cell takes precedence over. They are not for navigation: water only they cover is at
