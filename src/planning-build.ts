@@ -37,6 +37,8 @@ export async function buildPlanningIndex(
   const { dir, indexDir, settings } = d;
   const inputs = holdInputsOf({ dir, indexDir, job: () => settings, odc: d.odcSource });
   const read = cellsStamp(inputs);
+  // Taken before the tiles are staged, so charts that change while the build runs are seen.
+  const charts = d.odcSource?.tiles.key(b.bbox);
   const deps = { ...settings, indexDir, inBox: true };
   // A read that fails builds the box without the charts: their water reads no coverage.
   const { built, failed } = await d.odc.around(b.bbox, b.started, stop, async (odc) => {
@@ -55,8 +57,10 @@ export async function buildPlanningIndex(
   }
   const { index, own } = built;
   try {
-    // Built without the charts it should hold, it is not read back as current.
-    const readAs = failed === undefined ? read : undefined;
+    // Built without the charts it should hold, or from charts since replaced, it is not read
+    // back as current.
+    const current = failed === undefined && d.odcSource?.tiles.key(b.bbox) === charts;
+    const readAs = current ? read : undefined;
     recordHold(inputs, { region: b.region, bbox: b.bbox, parts: own }, d.now(), readAs);
   } catch (err) {
     // Unsaved, it costs only the next build: the index is not read back.

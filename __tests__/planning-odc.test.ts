@@ -141,6 +141,20 @@ describe("a planning box with Open Data Charts", () => {
     expect(savedHold(d)).toBeUndefined();
   });
 
+  test("is not saved as current when its charts change while it is built", async () => {
+    const { odc, tiles } = fakeOdc();
+    const { refresh: real } = recording();
+    const refresh: WfsRefresher = async (job, signal, progress) => {
+      const built = await real(job, signal, progress);
+      odc.key = "odc-a 9/280/150 updated";
+      return built;
+    };
+    const d = deps(refresh, tiles);
+    const r = await new PlanningBoxes(d).prepare(REGION, NEVER);
+    expect(r.ok).toBe(true);
+    expect(readHold(d.indexDir)).toBeUndefined();
+  });
+
   test("built without the charts when they cannot be read, it is not saved as current", async () => {
     const { odc, tiles } = fakeOdc();
     odc.fail = true;
