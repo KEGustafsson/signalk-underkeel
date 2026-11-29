@@ -1611,7 +1611,8 @@ over it (`features` lists `prepare`):
   saved with it) less the widest chart position reach (`MAX_CHART_BUFFER`) holds the region; its
   sessions answer 503 once the box has moved off the region;
 - otherwise a planning box (`src/planning-box.ts`): the region grown by `MAX_CHART_BUFFER`, built
-  as a chart box is (`refreshJob`, ENC cells in the box and any Traficom WFS cell) into
+  as a chart box is (`refreshJob`, ENC cells in the box, any Traficom WFS cell and any Open Data
+  Charts cell, `src/planning-build.ts`) into
   `planning-index/`, in a build process at nice 19, from the same cell cache.
 
 The box around the vessel comes first (invariant 3 needs it current): a planning build waits while
@@ -1623,7 +1624,9 @@ A planning index saved on disk is read back instead of built while it still serv
 (`src/planning-restore.ts`). A build that commits records beside the index directory
 (`planning-index.held.json`) the region and box it was built for, when, and a stamp of what it
 read: every source's name, edition and update, the leaf zoom, the ENC source and the WFS depth
-settings. `prepare` for a region that record covers, with today's stamp the same, the record
+settings, and with Open Data Charts on, the key of the charts meeting the box and the CATZOC
+assumed; a build records nothing while that key is not known, or when its charts were not read.
+`prepare` for a region that record covers, with today's stamp the same, the record
 at most 7 days old (`RESTORE_MAX_AGE_MS`) and the index in the directory written by this version
 in the box recorded, loads the index (0.3 s for 1.8 M nodes on a Jetson Orin) where the build it
 stands in for downloads and indexes the region again; so a planning box released after its 10

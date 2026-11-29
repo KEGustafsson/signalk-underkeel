@@ -4,6 +4,7 @@ import type { WfsConfig } from "./config";
 import { writeFileDurable } from "./foundation/durable-file";
 import { cellSources, sourceKeys } from "./index-loader";
 import type { Bbox } from "./ingest/wfs";
+import type { OdcSource } from "./odc-box";
 import { readBox } from "./spatial/build-box";
 import { savedIndexIsCurrent } from "./spatial/chart-index";
 
@@ -44,21 +45,30 @@ export interface HoldInputs {
   cellsDir?: string;
   leafZoom: number;
   source?: string;
+  /** Open Data Charts depths, when that source is on. */
+  odc?: OdcSource;
 }
 
 /**
- * The stamp of what a build of `d` would read now: every source's edition and update, the leaf
- * zoom, the ENC source and the WFS depth settings. Undefined when a source cannot be read.
+ * The stamp of what a build of `d` in `bbox` would read now: every source's edition and update,
+ * the leaf zoom, the ENC source, the WFS depth settings, and the Open Data Charts meeting `bbox`
+ * with the CATZOC assumed for them. Undefined when a source cannot be read, or the charts meeting
+ * `bbox` cannot be known yet.
  */
-export function holdStamp(d: HoldInputs): string | undefined {
+export function holdStamp(d: HoldInputs, bbox: Bbox): string | undefined {
   const wfs = "url" in d.config ? d.config : undefined;
   try {
+    const charts = d.odc?.tiles.key(bbox);
+    if (d.odc && charts === undefined) {
+      return undefined;
+    }
     const dirs = [...cellSources(d.cellsDir), ...(wfs ? [d.dir] : [])];
     return JSON.stringify({
       sources: sourceKeys(dirs),
       leafZoom: d.leafZoom,
       source: d.source ?? null,
-      wfs: wfs ? { url: wfs.url, catzoc: wfs.catzoc, via: wfs.viaChartsProvider } : null
+      wfs: wfs ? { url: wfs.url, catzoc: wfs.catzoc, via: wfs.viaChartsProvider } : null,
+      ...(d.odc && { odc: { charts, catzoc: d.odc.catzoc } })
     });
   } catch {
     return undefined;
@@ -113,16 +123,18 @@ export function holdInputsOf(deps: {
   dir: string;
   indexDir: string;
   job(): Pick<HoldInputs, "config" | "cellsDir" | "leafZoom" | "source">;
+  odc?: OdcSource;
 }): HoldInputs {
   const { config, cellsDir, leafZoom, source } = deps.job();
-  const { dir, indexDir } = deps;
+  const { dir, indexDir, odc } = deps;
   return {
     dir,
     indexDir,
     config,
     leafZoom,
     ...(cellsDir !== undefined && { cellsDir }),
-    ...(source !== undefined && { source })
+    ...(source !== undefined && { source }),
+    ...(odc && { odc })
   };
 }
 
@@ -138,7 +150,7 @@ export function recordHold(
   now: number,
   read: string | undefined
 ): void {
-  const stamp = holdStamp(d);
+  const stamp = holdStamp(d, held.bbox);
   // Taken after `stamp`, so a change up to the moment it was taken is seen.
   if (stamp === undefined || read === undefined || cellsStamp(d) !== read) {
     return;
@@ -174,7 +186,7 @@ function restorableHold(d: HoldInputs, now: number): SavedHold | undefined {
   if (!hold || now < hold.builtAt || now - hold.builtAt > RESTORE_MAX_AGE_MS) {
     return undefined;
   }
-  if (hold.stamp !== holdStamp(d)) {
+  if (hold.stamp !== holdStamp(d, hold.bbox)) {
     return undefined;
   }
   const box = savedIndexIsCurrent(d.indexDir) ? readBox(d.indexDir) : undefined;

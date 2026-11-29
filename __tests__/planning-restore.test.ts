@@ -215,13 +215,10 @@ describe("a planning index read back", () => {
       fs.writeFileSync(holdFile(indexDir), text);
       expect(readHold(indexDir)).toBeUndefined();
     }
-    const stamp = holdStamp({
-      dir,
-      indexDir,
-      config: { radiusKm: 10 },
-      cellsDir: CELLS,
-      leafZoom: 16
-    });
+    const stamp = holdStamp(
+      { dir, indexDir, config: { radiusKm: 10 }, cellsDir: CELLS, leafZoom: 16 },
+      REGION
+    );
     expect(typeof stamp).toBe("string");
   });
 

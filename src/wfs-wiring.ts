@@ -28,6 +28,7 @@ import { boxWarmer, startWarming } from "./cell-warm";
 import { inThreadSurveyor, workerSurveyor } from "./build-process";
 import { PlanningBoxes } from "./planning-box";
 import type { OdcTiles } from "./charts-provider-tiles";
+import type { OdcSource } from "./odc-box";
 import { chartsProviderOdc } from "./charts-provider-tiles";
 import type { AreaRequests, EncBoxConfig, IndexBuilder } from "./wfs-service";
 import {
@@ -313,9 +314,7 @@ export function startWfs(
     maxRadiusKm: w.config.boxMaxRadiusKm || autoCapKm(workerHeapLimitMb()),
     onIndex: (index, changed) => useIndex(w, index, changed),
     warm,
-    ...(w.config.openDataCharts
-      ? { odc: { tiles: w.odcTiles ?? chartsProviderOdc, catzoc: w.config.openDataCharts.catzoc } }
-      : {}),
+    ...(odcSource(w) && { odc: odcSource(w) }),
     error: (m) => {
       w.app.error(m);
       // With no index in use the failure is why the look-ahead is off: an error, not "waiting",
@@ -333,10 +332,17 @@ export function startWfs(
   return service;
 }
 
+/** The Open Data Charts depths the chart box and planning boxes read, when that source is on. */
+function odcSource(w: WfsWiring): OdcSource | undefined {
+  const odc = w.config.openDataCharts;
+  return odc && { tiles: w.odcTiles ?? chartsProviderOdc, catzoc: odc.catzoc };
+}
+
 /**
  * Planning boxes (`planning-box.ts`) beside the chart box `box`: built from the same cells,
- * cell cache, leaf zoom and Traficom WFS source, in directories of their own, up to the
- * chart box's area at its cap. None without a chart box: a whole index covers every region.
+ * cell cache, leaf zoom, Traficom WFS and Open Data Charts sources, in directories of their own,
+ * up to the chart box's area at its cap. None without a chart box: a whole index covers every
+ * region.
  */
 export function startPlanningBoxes(
   w: WfsWiring,
@@ -371,6 +377,7 @@ export function startPlanningBoxes(
       cacheDir: cellCacheDir(data),
       source: indexSource(w.config)
     }),
+    ...(odcSource(w) && { odc: odcSource(w) }),
     refresh: w.build === workerBuilder ? workerRefresher : inThreadRefresher(w.fetch, w.build),
     survey: w.build === workerBuilder ? workerSurveyor : inThreadSurveyor(w.fetch),
     surveyDir,

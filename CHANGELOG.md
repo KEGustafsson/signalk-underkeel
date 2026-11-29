@@ -14,6 +14,9 @@ All notable changes to signalk-underkeel are documented here.
   on the overlay.
   Survey quality is an assumed CATZOC, C by default (**Open Data Charts depths** in the
   settings). The box is built again when the charts meeting it change.
+- Planning boxes read the Open Data Charts depths of their box too, as the box around the vessel
+  does. A planning index saved on disk is read back only while the charts in its box are those it
+  was built with; one built while the charts could not be read is not read back.
 
 ### Fixed
 

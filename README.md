@@ -340,8 +340,8 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
   below every ENC band, level with the Traficom WFS, and fill only what ENC leaves. Where both they
   and the WFS cover, the shallower depth counts. Their survey quality is an assumed CATZOC (C by
   default). Nothing is downloaded by the plugin and no token is needed: Charts Provider hands the
-  tiles over in the server. They are read for the box only, so not with **Index box around the
-  vessel** at 0 and the Traficom WFS off.
+  tiles over in the server. They are read for the box around the vessel and each planning box
+  (below), so not with **Index box around the vessel** at 0 and the Traficom WFS off.
 
 ## Guarantees
 
@@ -536,12 +536,14 @@ A planner asks for a region past the chart box with `prepare(region)`. The index
 when the index is whole, or when the region lies inside the chart box less the widest chart
 position reach (1.86 km) inside its edge, where tiles still read past it. Any other region, one
 inside the chart box but within that band included, gets a planning box: the plugin builds one for
-it, in `planning-index/` under its data directory, from the same cells and cell cache, and the
+it, in `planning-index/` under its data directory, from the same cells and cell cache, with the
+Traficom WFS and Open Data Charts depths of its box when those sources are on, and the
 planner waits for that build or its error. The build runs at the lowest CPU priority and always
 gives way to the chart box around the vessel; a planning box is at most the chart box's area at its
 cap (`boxMaxRadiusKm`, or the automatic cap for the machine's memory), within the Traficom WFS's
 span when that source is on, and is released after 10 minutes unused. Its files stay: for up to
-7 days, while the charts and settings it was built from are unchanged, a region it covers is
+7 days, while the charts and settings it was built from, the Open Data Charts in its box
+included, are unchanged, a region it covers is
 served by reading it back, in about a second, also after a restart. The indexes of up to four
 regions built before it are kept beside it and read back the same way, so a plan back in an
 earlier region builds nothing. Planning boxes are off when
