@@ -24,7 +24,7 @@ export { WFS_LIMITS } from "./wfs-fetch";
  */
 
 export const WFS_SOURCE = "traficom-wfs";
-/** Band 1 (overview), so every ENC cell takes precedence where both cover. */
+/** Named as band 1; advisory, so it ranks below every ENC band (`rank` in `pyramid-build.ts`). */
 export const WFS_CELL_NAME = "FI1WFS01";
 export const DEFAULT_WFS_URL = "https://julkinen.traficom.fi/inspirepalvelu/rajoitettu/wfs";
 /**

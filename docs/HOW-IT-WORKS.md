@@ -817,7 +817,9 @@ flowchart TD
   Waddenzee box of ENC cells copied 66 % of the tiles' nodes and took 7 s instead of 12 s
   (x86). With `boxRadiusKm` 0 and the WFS on, a refresh copies the z10 roots (about 20 km
   square) that neither the old nor the new WFS box reaches.
-- **Priority:** the WFS cell is usage band 1, so any ENC cell wins where both cover.
+- **Priority:** the WFS cell is named as usage band 1 but ranks below every ENC band, so any ENC
+  cell, a band-1 overview cell included, wins where both cover. The Open Data Charts cell shares
+  that rank; where both cover, the shallower depth counts.
 - **Land:** the WFS has no land objects. Water that no depth area reaches is land, so a gap in
   the data never reads as open water.
 - **Survey quality:** the WFS has none. The plugin assumes the CATZOC set under **Survey quality

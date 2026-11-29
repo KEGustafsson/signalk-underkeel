@@ -318,29 +318,30 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 - **Grounding detector** (off by default). A sudden stop in water as shallow as the keel raises
   `notifications.grounding`.
 - **Traficom WFS depths** (off by default, needs internet). Depth areas and soundings from
-  Traficom's INSPIRE WFS for a box around the vessel fill gaps between ENC cells in Finnish
-  waters. The data is licensed **not for navigational purposes** and has no rocks, wrecks or
-  survey quality: water only it covers is at most `alert`, never `ok` in a route check and never
-  `clear` on the overlay. ENC cells of band 2 and up take precedence wherever they cover the water;
-  the WFS, read as band 1, fills only what they leave. With signalk-charts-provider-simple's local WFS proxy
-  (its release after 2.24.0) the WFS, and the FTIA's fairway lines, are read through the proxy
-  (**Via Charts Provider's WFS proxy**, on by default), which keeps each area downloaded and serves
-  it again. Charts Provider offers the proxy as its `chartsProviderWfs` PropertyValue, and keeps
-  only the WFS servers added in its WFS Data tab: the setup panel's Charts line names those this
-  plugin reads that it does not keep, and how to add them. The WFS is read
-  directly, bypassing that store, when the setting is off, Charts Provider runs no proxy or does
-  not keep that WFS, or asking it for the proxy fails.
+  Traficom's INSPIRE WFS for a box around the vessel fill gaps between ENC cells in Finnish waters.
+  The data is licensed **not for navigational purposes** and has no rocks, wrecks or survey quality:
+  water only it covers is at most `alert`, never `ok` in a route check and never `clear` on the
+  overlay. Every ENC cell, band-1 overview cells included, takes precedence wherever it covers the
+  water; the WFS ranks below every ENC band and fills only what they leave. With
+  signalk-charts-provider-simple's local WFS proxy (its release after 2.24.0) the WFS, and the
+  FTIA's fairway lines, are read through the proxy (**Via Charts Provider's WFS proxy**, on by
+  default), which keeps each area downloaded and serves it again. Charts Provider offers the proxy
+  as its `chartsProviderWfs` PropertyValue, and keeps only the WFS servers added in its WFS Data
+  tab: the setup panel's Charts line names those this plugin reads that it does not keep, and how to
+  add them. The WFS is read directly, bypassing that store, when the setting is off, Charts Provider
+  runs no proxy or does not keep that WFS, or asking it for the proxy fails.
 - **Open Data Charts depths** (off by default). The
   [Open Data Charts](https://github.com/dirkwa/open-data-charts) sets downloaded in
   signalk-charts-provider-simple's Open Data Charts tab (2.26.0 or later) are read for the box
-  around the vessel: depth areas, soundings, rocks, wrecks, obstructions and land, built from
-  open data for waters without free official ENC. They are **not for navigation**: water only
-  they cover is at most `alert`, never `ok` in a route check and never `clear` on the overlay.
-  Every ENC cell takes precedence wherever it covers the water; the charts, read as band 1, fill
-  only what ENC leaves. Their survey quality is an assumed CATZOC (C by default). Nothing is
-  downloaded by the plugin and no token is needed: Charts Provider hands the tiles over in the
-  server. They are read for the box only, so not with **Index box around the vessel** at 0 and
-  the Traficom WFS off.
+  around the vessel: depth areas, soundings, rocks, wrecks, obstructions and land, built from open
+  data for waters without free official ENC. They are **not for navigation**: water only they cover
+  is at most `alert`, never `ok` in a route check and never `clear` on the overlay. Every ENC cell,
+  band-1 overview cells included, takes precedence wherever it covers the water; the charts rank
+  below every ENC band, level with the Traficom WFS, and fill only what ENC leaves. Where both they
+  and the WFS cover, the shallower depth counts. Their survey quality is an assumed CATZOC (C by
+  default). Nothing is downloaded by the plugin and no token is needed: Charts Provider hands the
+  tiles over in the server. They are read for the box only, so not with **Index box around the
+  vessel** at 0 and the Traficom WFS off.
 
 ## Guarantees
 
