@@ -251,10 +251,10 @@ function catzocCode(v: unknown, fallback: number): number {
     : fallback;
 }
 
-/** On unless turned off: the charts are read only where Charts Provider has them. */
+/** Off until turned on, as the Traficom WFS: the charts are not for navigation. */
 function parseOdc(v: unknown): OdcConfig | undefined {
   const o = record(v);
-  if (v === false || o.enabled === false) {
+  if (o.enabled !== true) {
     return undefined;
   }
   return { catzoc: catzocCode(o.catzoc, 4) };
