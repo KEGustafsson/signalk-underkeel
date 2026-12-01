@@ -88,7 +88,23 @@ export function classify(items: Item[], rect: Rect): Hit[] {
 
 /** `areasCoverRect` over the hits' areas, through their indexed polygons. */
 export function hitsCover(hits: Hit[], rect: Rect): boolean {
-  return areasCover(coverAreas(hits.flatMap((h) => h.item.shape ?? [])), inWorld(rect));
+  const polys = hits.flatMap((h) => h.item.shape ?? []);
+  return areasCover(coverAreas(polys, seamOf(hits)), inWorld(rect));
+}
+
+/**
+ * The widest seam the hits' cells allow (`FeatureBase.seam`), when one states one: a gap
+ * between an Open Data Charts cell's areas and another's is that cell's to tell.
+ */
+export function seamOf(hits: readonly { item: { f: { seam?: number } } }[]): number | undefined {
+  let seam: number | undefined;
+  for (const h of hits) {
+    const s = h.item.f.seam;
+    if (s !== undefined && (seam === undefined || s > seam)) {
+      seam = s;
+    }
+  }
+  return seam;
 }
 
 /** A depth area: a polygon of charted depth, not a hazard's. */

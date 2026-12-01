@@ -30,6 +30,8 @@ export interface LayerContext {
   cellRef: number;
   band: number;
   advisory?: boolean;
+  /** The widest gap between the cell's areas read as a seam, Mercator metres (`FeatureBase.seam`). */
+  seam?: number;
   /** 1σ position of the cell's land and shoreline objects, metres (`DepthFeature.topoSigma`). */
   topoSigma?: number;
   /** The cell's compilation scale denominator (`FeatureBase.scale`). */

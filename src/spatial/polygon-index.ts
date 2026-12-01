@@ -493,9 +493,10 @@ export function ringEdgesNear(
 }
 
 /** The polygons as area-cover.ts `areasCover` reads them, only the edges near a rectangle walked. */
-export function coverAreas(polys: readonly PolygonIndex[]): CoverAreas {
+export function coverAreas(polys: readonly PolygonIndex[], seam?: number): CoverAreas {
   return {
     count: polys.length,
+    ...(seam !== undefined && { seam }),
     inside: (k, x, y) => inPolygon(x, y, polys[k] as PolygonIndex),
     edgesNear: (k, r, margin, each) => {
       const p = polys[k] as PolygonIndex;

@@ -24,6 +24,10 @@ All notable changes to signalk-underkeel are documented here.
   is bridged along the centre line with a strip at the shallower swept depth, as the Traficom WFS
   cell bridges the FTIA's gaps. Parainen–Nauvo now plans through the Lillholmen bridge on the
   charts alone, 12.88 nm, the same route as on the Traficom WFS with the FTIA's lines.
+- Open Data Charts: hairlines a few centimetres wide between the charts' areas, where each tile's
+  areas are simplified apart, no longer read as land. One closed the swept fairway into Stenskär.
+  The charts draw their land, so a gap of up to about 0.75 m between their areas is read as a seam;
+  ENC and Traficom WFS cells read every gap exactly, as before.
 - **Dredged and swept areas read as dredged** (Open Data Charts settings): the fairway
   authorities' (default), all with a stated depth, for other waters whose open data you trust, or
   none. Changing it builds the boxes again.

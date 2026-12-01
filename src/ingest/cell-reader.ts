@@ -8,6 +8,7 @@ import { parseRuleLayer, RULE_LAYERS } from "./rule-features";
 import type { GeoJsonFeatureCollection } from "./s57-geojson";
 import { parseLayer, POSITION_LAYER, S57_LAYERS } from "./s57-geojson";
 import { isAdvisorySource } from "./advisory";
+import { ODC_SEAM, ODC_SOURCE } from "./odc";
 
 /**
  * Reads one cell from its GeoJSON layers: a directory holding `<LAYER>.geojson` files
@@ -137,6 +138,7 @@ export function readCellLayers(
   }
   const info: CellInfo = { ...partial, band };
   const advisory = isAdvisorySource(info.source) ? true : undefined;
+  const seam = info.source === ODC_SOURCE ? ODC_SEAM : undefined;
   // Without the positional quality an approximate shoreline cannot be told
   // from a surveyed one, so the shoreline keeps the survey's σ.
   const topoSigma =
@@ -147,7 +149,7 @@ export function readCellLayers(
   for (const layer of S57_LAYERS) {
     const collection = layers(layer);
     if (collection) {
-      const ctx = { cellRef, band, advisory, topoSigma };
+      const ctx = { cellRef, band, advisory, topoSigma, ...(seam !== undefined && { seam }) };
       const scale = info.compilationScale;
       features.push(
         ...parseLayer(layer, collection, scale === undefined ? ctx : { ...ctx, scale })

@@ -1,6 +1,11 @@
 import type { Rect, XY } from "./geo";
 import type { Geom, PolygonGeom } from "./geometry";
-import { pointInPolygon, segmentIntersectsRect, segmentRectSpan } from "./geometry";
+import {
+  pointInPolygon,
+  pointSegmentDistance,
+  segmentIntersectsRect,
+  segmentRectSpan
+} from "./geometry";
 
 /** Whether areas together cover a rectangle, gaps of SEAM_TOLERANCE between them aside. */
 
@@ -25,6 +30,8 @@ const TOUCH_MARGIN = 1e-3;
  */
 export interface CoverAreas {
   readonly count: number;
+  /** The widest gap between the areas read as a seam, Mercator metres; absent, SEAM_TOLERANCE. */
+  readonly seam?: number;
   /** Inside area k's outer ring and outside its holes, as `pointInPolygon`. */
   inside(k: number, x: number, y: number): boolean;
   /**
@@ -128,8 +135,9 @@ function outsideCovered(
   const [t0, t1] = span;
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
-  const nx = (-dy / len) * SEAM_TOLERANCE * outward;
-  const ny = (dx / len) * SEAM_TOLERANCE * outward;
+  const seam = areas.seam ?? SEAM_TOLERANCE;
+  const nx = (-dy / len) * seam * outward;
+  const ny = (dx / len) * seam * outward;
   const p: XY = [a[0] + dx * t0 + nx, a[1] + dy * t0 + ny];
   const q: XY = [a[0] + dx * t1 + nx, a[1] + dy * t1 + ny];
   const ts = crossings(p, q, areas);
@@ -137,11 +145,33 @@ function outsideCovered(
     const m = ((ts[k] as number) + (ts[k + 1] as number)) / 2;
     const x = p[0] + (q[0] - p[0]) * m;
     const y = p[1] + (q[1] - p[1]) * m;
-    if (!someInside(areas, x, y)) {
+    if (!someInside(areas, x, y) && !inHairline(areas, x, y)) {
       return false;
     }
   }
   return true;
+}
+
+/**
+ * Whether (x, y), in none of the areas, lies within half their seam of one of their edges, for
+ * areas that state a seam of their own (`CoverAreas.seam`): where three areas meet with a
+ * hairline between each two, the line followed across one seam crosses the next, and its point
+ * there lies in a hairline, not open water. Areas that state none read every gap exactly.
+ */
+export function inHairline(areas: CoverAreas, x: number, y: number): boolean {
+  if (areas.seam === undefined) {
+    return false;
+  }
+  const reach = areas.seam / 2;
+  const box: Rect = { minX: x - reach, minY: y - reach, maxX: x + reach, maxY: y + reach };
+  let near = false;
+  for (let k = 0; k < areas.count && !near; k++) {
+    areas.edgesNear(k, box, 0, (a, b) => {
+      near = pointSegmentDistance([x, y], a, b) <= reach;
+      return !near;
+    });
+  }
+  return near;
 }
 
 /** 0, 1 and every fraction along p→q where it crosses an edge of the areas, in order. */

@@ -38,15 +38,26 @@ export const ODC_NOTICE =
 export const ODC_ZOOM = 15;
 
 /**
+ * The widest gap between the cell's areas read as a seam, Mercator metres (`FeatureBase.seam`):
+ * five steps of a z15 tile's 4096-unit grid. Each tile's areas are simplified on that grid on
+ * their own, and where a depth area was cut along a fairway the two outlines lie up to a few
+ * steps apart: in the swept fairway into Stenskär a sliver under 0.2 m wide made a 5 m tile of
+ * land and closed it, where the Traficom WFS cell, whose depth areas are not cut so, has none.
+ * The charts draw their land (LNDARE), so a hairline between two areas is no skerry.
+ */
+export const ODC_SEAM = 1.5;
+
+/**
  * How the cell is written from the tiles: raised whenever a change makes the cell of the same
  * tiles hold something else, so a box or planning index built with an earlier one is built
  * again rather than read back (`odc-box.ts`, `planning-restore.ts`). 2: areas overlap along tile
  * edges (SEAM_OVERLAP) and an authority's fairway is a dredged area (`authorityFairway`). 3: the
  * centre lines of the dredged and swept areas (`ingest/fairway-centre.ts`): the charts carry no
  * navigation lines, and a swept fairway a few tens of metres wide is planned through only along one.
- * 4: the lines across an authority fairway's gaps and their strips (`ingest/odc-gaps.ts`).
+ * 4: the lines across an authority fairway's gaps and their strips (`ingest/odc-gaps.ts`). 5: the
+ * index reads gaps up to ODC_SEAM between the cell's areas as seams.
  */
-export const ODC_READING = 4;
+export const ODC_READING = 5;
 
 /** The S-57 layers of a tile the index uses; coverage and quality come from the box. */
 export const ODC_LAYERS: ReadonlySet<string> = new Set([
