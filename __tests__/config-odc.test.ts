@@ -6,10 +6,12 @@ describe("Open Data Charts configuration", () => {
     expect(parseConfig({ openDataCharts: {} }).openDataCharts).toBeUndefined();
     expect(parseConfig({ openDataCharts: { catzoc: "U" } }).openDataCharts).toBeUndefined();
     expect(parseConfig({ openDataCharts: { enabled: true } }).openDataCharts).toEqual({
-      catzoc: 4
+      catzoc: 4,
+      dredged: "authorities"
     });
     expect(parseConfig({ openDataCharts: { enabled: true, catzoc: "U" } }).openDataCharts).toEqual({
-      catzoc: 6
+      catzoc: 6,
+      dredged: "authorities"
     });
     expect(
       parseConfig({ openDataCharts: { enabled: true, catzoc: "Z" } }).openDataCharts?.catzoc
@@ -20,8 +22,18 @@ describe("Open Data Charts configuration", () => {
     expect(
       parseConfig({ openDataCharts: { enabled: true, catzoc: "constructor" } }).openDataCharts
     ).toEqual({
-      catzoc: 4
+      catzoc: 4,
+      dredged: "authorities"
     });
     expect(parseConfig({ wfs: { enabled: true, catzoc: "toString" } }).wfs?.catzoc).toBe(3);
+  });
+
+  test("which dredged and swept areas are read as dredged: authorities' unless set", () => {
+    const dredged = (v: unknown) =>
+      parseConfig({ openDataCharts: { enabled: true, dredgedAreas: v } }).openDataCharts?.dredged;
+    expect(dredged(undefined)).toBe("authorities");
+    expect(dredged("all")).toBe("all");
+    expect(dredged("none")).toBe("none");
+    expect(dredged("everything")).toBe("authorities");
   });
 });

@@ -335,15 +335,8 @@ export function fairwayCentreLines(
   return linesOf(g, prune(g, trace(g), index), index).map((l) => l.map((p) => toLonLat(f, p)));
 }
 
-/** The centre lines of `areas` as the cell's FAIRWAY_LINES layer; undefined for none. */
-export function fairwayLineLayer(
-  areas: readonly Position[][][],
-  bbox: Bbox
-): GeoJsonFeatureCollection | undefined {
-  const lines = fairwayCentreLines(areas, bbox);
-  if (lines.length === 0) {
-    return undefined;
-  }
+/** `lines` as the cell's FAIRWAY_LINES layer, each marked derived. */
+export function fairwayLineLayer(lines: readonly Position[][]): GeoJsonFeatureCollection {
   return {
     type: "FeatureCollection",
     features: lines.map((coordinates) => ({

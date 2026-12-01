@@ -3,7 +3,7 @@ import type { Bbox } from "./wfs-fetch";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
 import type { TileId } from "./mvt-decode";
 import { decodeTile } from "./mvt-decode";
-import { FAIRWAY_LINES, fairwayLineLayer } from "./fairway-centre";
+import { odcLineLayers } from "./odc-gaps";
 import { clipFeature } from "./odc-clip";
 import { writeCell } from "./wfs";
 
@@ -44,8 +44,9 @@ export const ODC_ZOOM = 15;
  * edges (SEAM_OVERLAP) and an authority's fairway is a dredged area (`authorityFairway`). 3: the
  * centre lines of the dredged and swept areas (`ingest/fairway-centre.ts`): the charts carry no
  * navigation lines, and a swept fairway a few tens of metres wide is planned through only along one.
+ * 4: the lines across an authority fairway's gaps and their strips (`ingest/odc-gaps.ts`).
  */
-export const ODC_READING = 3;
+export const ODC_READING = 4;
 
 /** The S-57 layers of a tile the index uses; coverage and quality come from the box. */
 export const ODC_LAYERS: ReadonlySet<string> = new Set([
@@ -103,12 +104,29 @@ export function authorityFairway(f: GeoJsonFeature): boolean {
   );
 }
 
+/**
+ * Which of the charts' dredged and swept areas are read as dredged areas (plan §4.2, decision
+ * 2026-12-01): an authority's fairways alone (`authorityFairway`, the default), every one with a
+ * depth, for waters whose open data the user trusts where no authority is listed, or none.
+ */
+export type OdcDredged = "authorities" | "all" | "none";
+export const DEFAULT_DREDGED: OdcDredged = "authorities";
+
+/** Whether `f`, of a dredged or swept area layer, is read as a dredged area under `mode`. */
+export function readAsDredged(f: GeoJsonFeature, mode: OdcDredged): boolean {
+  const depth = f.properties?.DRVAL1;
+  if (mode === "all") {
+    return typeof depth === "number" && depth > 0;
+  }
+  return mode === "authorities" && authorityFairway(f);
+}
+
 /** The cell layer a decoded feature of tile layer `name` is written to. */
-function cellLayer(name: string, f: GeoJsonFeature): string {
+function cellLayer(name: string, f: GeoJsonFeature, mode: OdcDredged): string {
   if (!AS_DEPTH_AREA.has(name)) {
     return name;
   }
-  return authorityFairway(f) ? "DRGARE" : "DEPARE";
+  return readAsDredged(f, mode) ? "DRGARE" : "DEPARE";
 }
 
 /** A tile as Charts Provider served it, and where it lies. */
@@ -317,7 +335,7 @@ const ring = ([w, s, e, n]: Bbox): number[][][] => [
  * Each tile's features cut to the tile and `bbox`, its lines and areas SEAM_OVERLAP past the
  * tile, by layer; a tile that does not decode is left out.
  */
-function readTiles(tiles: readonly StagedTile[], bbox: Bbox) {
+function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged) {
   const byLayer = new Map<string, GeoJsonFeature[]>();
   const read: TileId[] = [];
   const counts: OdcCounts = { tiles: 0, features: 0, skipped: 0 };
@@ -346,7 +364,7 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox) {
           if (AS_DEPTH_AREA.has(name) && clipped.geometry?.type === "MultiPolygon") {
             fairways.push(...(clipped.geometry.coordinates as number[][][][]));
           }
-          const layer = cellLayer(name, f);
+          const layer = cellLayer(name, f, dredged);
           const out = byLayer.get(layer);
           if (out) {
             out.push(clipped);
@@ -373,9 +391,10 @@ export function odcCellLayers(
   tiles: readonly StagedTile[],
   bbox: Bbox,
   fetchedAt: Date,
-  catzoc = 6
+  catzoc = 6,
+  dredged: OdcDredged = DEFAULT_DREDGED
 ): { layers: Record<string, GeoJsonFeatureCollection>; counts: OdcCounts } {
-  const { byLayer, read, counts, fairways } = readTiles(tiles, bbox);
+  const { byLayer, read, counts, fairways } = readTiles(tiles, bbox, dredged);
   const parts = coverageParts(read, bbox);
   const layers: Record<string, GeoJsonFeatureCollection> = {
     DSID: collection([
@@ -411,10 +430,7 @@ export function odcCellLayers(
   for (const [layer, list] of byLayer) {
     layers[layer] = collection(list);
   }
-  const lines = fairwayLineLayer(fairways, bbox);
-  if (lines) {
-    layers[FAIRWAY_LINES] = lines;
-  }
+  Object.assign(layers, odcLineLayers(fairways, byLayer.get("DRGARE") ?? [], bbox));
   return { layers, counts };
 }
 
@@ -427,6 +443,8 @@ export interface OdcCellJob {
   /** ISO time the tiles were read. */
   now: string;
   catzoc?: number;
+  /** Which dredged and swept areas are read as dredged; absent, DEFAULT_DREDGED. */
+  dredged?: OdcDredged;
 }
 
 /** Writes the cell of `job`'s tiles; it holds coverage only where a tile was read. */
@@ -435,7 +453,8 @@ export function writeOdcCell(job: OdcCellJob): OdcCounts {
     readStagedTiles(job.tiles),
     job.bbox,
     new Date(job.now),
-    job.catzoc
+    job.catzoc,
+    job.dredged
   );
   writeCell(job.dir, layers);
   return counts;

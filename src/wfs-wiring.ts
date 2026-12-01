@@ -335,7 +335,9 @@ export function startWfs(
 /** The Open Data Charts depths the chart box and planning boxes read, when that source is on. */
 function odcSource(w: WfsWiring): OdcSource | undefined {
   const odc = w.config.openDataCharts;
-  return odc && { tiles: w.odcTiles ?? chartsProviderOdc, catzoc: odc.catzoc };
+  return (
+    odc && { tiles: w.odcTiles ?? chartsProviderOdc, catzoc: odc.catzoc, dredged: odc.dredged }
+  );
 }
 
 /**

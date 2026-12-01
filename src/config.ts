@@ -1,4 +1,6 @@
 import type { GroundingOptions } from "./engine/grounding-detect";
+import type { OdcDredged } from "./ingest/odc";
+import { DEFAULT_DREDGED } from "./ingest/odc";
 import { DEFAULT_GROUNDING } from "./engine/grounding-detect";
 import type { LookaheadOptions } from "./engine/lookahead";
 import type { LivechartConfig } from "./livechart-service";
@@ -97,6 +99,8 @@ export interface WfsConfig {
 export interface OdcConfig {
   /** CATZOC assumed for Open Data Charts depths, 1–6; the charts state none. */
   catzoc: number;
+  /** Which of the charts' dredged and swept areas are read as dredged (`ingest/odc.ts`). */
+  dredged: OdcDredged;
 }
 
 export interface WaterLevelConfig {
@@ -257,7 +261,8 @@ function parseOdc(v: unknown): OdcConfig | undefined {
   if (o.enabled !== true) {
     return undefined;
   }
-  return { catzoc: catzocCode(o.catzoc, 4) };
+  const dredged = (["authorities", "all", "none"] as const).find((m) => m === o.dredgedAreas);
+  return { catzoc: catzocCode(o.catzoc, 4), dredged: dredged ?? DEFAULT_DREDGED };
 }
 
 function parseGrounding(g: Record<string, unknown>): GroundingOptions | undefined {

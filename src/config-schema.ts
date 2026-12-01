@@ -198,6 +198,19 @@ const ODC_FIELDS = {
     default: "C",
     description:
       "Sets each sounding's danger radius (2 × position σ: B 50 m, C 500 m, U 1000 m) and the depth σ. The charts mix surveys with depth models of 100 m cells; C suits that mix, U is the most cautious."
+  },
+  dredgedAreas: {
+    type: "string",
+    title: "Dredged and swept areas read as dredged",
+    enum: ["authorities", "all", "none"],
+    enumNames: [
+      "Fairway authorities' only (the FTIA in Finland)",
+      "All with a stated depth (waters whose open data you trust)",
+      "None: only add caution"
+    ],
+    default: "authorities",
+    description:
+      "A dredged area's depth replaces the depth area under it, as on an ENC; read otherwise, the shallower holds and a channel through a shoal reads at the shoal's depth. Fairways an authority publishes are read so by default; elsewhere the charts' dredged and swept areas come from open data without such a guarantee. Gaps of up to 150 m in such a fairway (under a bridge) are bridged along its centre line at the shallower depth either side."
   }
 };
 
