@@ -3,6 +3,7 @@ import os from "os";
 import path from "path";
 import type { OdcTiles } from "../src/charts-provider-tiles";
 import type { Bbox } from "../src/ingest/wfs";
+import { ODC_READING } from "../src/ingest/odc";
 import { OdcBox } from "../src/odc-box";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-odc-box-unit-"));
@@ -58,7 +59,13 @@ describe("the Open Data Charts box cell", () => {
     const staged = await box.stage(BOX, clock, signal);
     const record = box.built(staged, { tiles: 1, features: 3, skipped: 0 });
     await OdcBox.whileStaged(staged, () => Promise.resolve());
-    expect(record).toEqual({ odc: KEY, odcTiles: 1, odcCatzoc: 4, odcAt: clock });
+    expect(record).toEqual({
+      odc: KEY,
+      odcTiles: 1,
+      odcCatzoc: 4,
+      odcAt: clock,
+      odcReading: ODC_READING
+    });
     expect(box.note(clock)).toBeUndefined();
     fail = true;
     const again = await box.stage(BOX, clock, signal);
@@ -85,7 +92,7 @@ describe("the Open Data Charts box cell", () => {
       catzoc: 4,
       tiles: { key: () => KEY, unrevised: () => unrevised, stage: () => Promise.resolve(0) }
     });
-    const record = { odc: KEY, odcTiles: 4, odcCatzoc: 4, odcAt: 0 };
+    const record = { odc: KEY, odcTiles: 4, odcCatzoc: 4, odcAt: 0, odcReading: ODC_READING };
     const WEEK = 7 * 86_400_000;
     expect(box.changed(BOX, record, WEEK - 1)).toBe(false);
     expect(box.changed(BOX, record, WEEK)).toBe(true);
@@ -99,13 +106,24 @@ describe("the Open Data Charts box cell", () => {
       catzoc: 4,
       tiles: { key: () => key, stage: () => Promise.resolve(0) }
     });
-    const record = { odc: KEY, odcTiles: 4, odcCatzoc: 4 };
+    const record = { odc: KEY, odcTiles: 4, odcCatzoc: 4, odcReading: ODC_READING };
     // No offer yet after a restart, or a list that cannot be read.
     expect(box.changed(BOX, record, 0)).toBe(false);
     key = KEY;
     expect(box.changed(BOX, record, 0)).toBe(false);
     key = null;
     expect(box.changed(BOX, record, 0)).toBe(true);
+  });
+
+  test("a box whose cell an earlier reading wrote is built again from the same charts", () => {
+    const box = new OdcBox(TMP, {
+      catzoc: 4,
+      tiles: { key: () => KEY, stage: () => Promise.resolve(0) }
+    });
+    const record = { odc: KEY, odcTiles: 4, odcCatzoc: 4, odcAt: 0 };
+    expect(box.changed(BOX, record, 0)).toBe(true);
+    expect(box.changed(BOX, { ...record, odcReading: ODC_READING - 1 }, 0)).toBe(true);
+    expect(box.changed(BOX, { ...record, odcReading: ODC_READING }, 0)).toBe(false);
   });
 
   test("an aborted build's cleanup leaves the staging of the build that replaced it", async () => {

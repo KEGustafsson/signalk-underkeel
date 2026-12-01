@@ -35,6 +35,14 @@ export const ODC_NOTICE =
  */
 export const ODC_ZOOM = 15;
 
+/**
+ * How the cell is written from the tiles: raised whenever a change makes the cell of the same
+ * tiles hold something else, so a box or planning index built with an earlier one is built
+ * again rather than read back (`odc-box.ts`, `planning-restore.ts`). 2: areas overlap along tile
+ * edges (SEAM_OVERLAP) and an authority's fairway is a dredged area (`authorityFairway`).
+ */
+export const ODC_READING = 2;
+
 /** The S-57 layers of a tile the index uses; coverage and quality come from the box. */
 export const ODC_LAYERS: ReadonlySet<string> = new Set([
   "DEPARE",
