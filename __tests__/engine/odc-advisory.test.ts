@@ -212,3 +212,59 @@ describe("Open Data Charts dredged and swept areas", () => {
     }
   });
 });
+
+describe("Open Data Charts fairway areas of a fairway authority", () => {
+  const dir = path.join(TMP, "authority", ODC_CELL_NAME);
+  const tiles = path.join(TMP, "authority-tiles.bin");
+  const [w, s, e, n] = tileBbox(WEST);
+  const frac = (fx: number, fy: number): LonLatPoint => [w + (e - w) * fx, s + (n - s) * fy];
+  const part = (fw: number, fe: number): LonLatPoint[] => [
+    frac(fw, 0.2),
+    frac(fe, 0.2),
+    frac(fe, 0.8),
+    frac(fw, 0.8),
+    frac(fw, 0.2)
+  ];
+  const lnam = (id: number) => `ftia-fairway.${id}-e22n60`;
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const fd = fs.openSync(tiles, "w");
+  writeStagedTile(fd, {
+    ...WEST,
+    data: encodeTile(WEST, {
+      DEPARE: [{ polygon: [[square([w, s, e, n])]], properties: { DRVAL1: 0, DRVAL2: 3 } }],
+      // The FTIA's fairways over the 0 m area, as the charts carry them in the Turku archipelago.
+      DRGARE: [
+        { polygon: [[part(0.05, 0.25)]], properties: { DRVAL1: 3.2, LNAM: lnam(1) } },
+        // No depth stated: no guarantee to give way to.
+        { polygon: [[part(0.4, 0.55)]], properties: { LNAM: lnam(2) } }
+      ],
+      SWPARE: [{ polygon: [[part(0.7, 0.9)]], properties: { DRVAL1: 3.2, LNAM: lnam(3) } }]
+    })
+  });
+  fs.closeSync(fd);
+  // CATZOC A1, as the Turku charts are read: within a few metres a point sees no area beside.
+  writeOdcCell({ tiles, dir, bbox: [w, s, e, n], now: new Date(NOW).toISOString(), catzoc: 1 });
+  // Leaves of the plugin's zoom, about 25 m here: several lie whole in each strip.
+  const index = buildChartIndex([readCellDirectory(dir, 0)], { minZoom: 12, leafZoom: 20 });
+  const over = (fx: number) =>
+    minDepthOver(index.pyramid, footprintGeom([[w + (e - w) * fx, s + (n - s) * 0.5]]));
+
+  test("the depth area under one gives way to its depth, dredged, with no sweep's σ", () => {
+    for (const fx of [0.15, 0.8]) {
+      const leaf = over(fx);
+      expect(leaf.dMin).toBe(3.2);
+      expect(leaf.flags & FLAGS.DREDGED).toBe(FLAGS.DREDGED);
+      expect(leaf.flags & FLAGS.SWEPT).toBe(0);
+      expect(leaf.flags & FLAGS.NOT_FOR_NAVIGATION).toBe(FLAGS.NOT_FOR_NAVIGATION);
+      expect(leaf.sigmaD).toBeGreaterThan(0.1);
+    }
+  });
+
+  test("one with no depth is a plain depth area, and the water beside them reads its own", () => {
+    for (const fx of [0.475, 0.33]) {
+      const leaf = over(fx);
+      expect(leaf.dMin).toBe(0);
+      expect(leaf.flags & (FLAGS.DREDGED | FLAGS.SWEPT)).toBe(0);
+    }
+  });
+});
