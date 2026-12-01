@@ -263,8 +263,33 @@ function clipLine(line: Position[], box: Bbox): Position[][] {
 const pointIn = (p: Position, [w, s, e, n]: Bbox): boolean =>
   (p[0] as number) >= w && (p[0] as number) < e && (p[1] as number) >= s && (p[1] as number) < n;
 
-/** `g` cut to `box`; null when nothing of it is inside. */
-function clipGeometry(g: GeoJsonGeometry, box: Bbox): GeoJsonGeometry | null {
+/**
+ * How far past its tile a tile's lines and areas are kept, degrees: about 0.1 m. Cut exactly
+ * at the tile, the depth areas of two tiles met along the edge they share, and the edge in
+ * Web Mercator metres fell a few nanometres from the index's own tile edge. A leaf beside it
+ * whose build had kept only its own side's area (`forChildren` in `spatial/pyramid-build.ts`
+ * drops the other where it adds nothing to the parent) found that sliver open, and a cell that
+ * charts no land reads open water as land (`spatial/shore.ts`): in the Turku archipelago a
+ * line of land along tile edges across open water, which closed passages to the planner.
+ * Overlapping, each area reaches past the edge; the shallower depth holds where they overlap.
+ */
+export const SEAM_OVERLAP = 1e-6;
+
+/** `box` grown by SEAM_OVERLAP on every side, within `limit`. */
+function grown([w, s, e, n]: Bbox, limit: Bbox): Bbox {
+  return [
+    Math.max(w - SEAM_OVERLAP, limit[0]),
+    Math.max(s - SEAM_OVERLAP, limit[1]),
+    Math.min(e + SEAM_OVERLAP, limit[2]),
+    Math.min(n + SEAM_OVERLAP, limit[3])
+  ];
+}
+
+/**
+ * `g` cut to `box`, its lines and areas to `reach` (`box` and some past it); null when nothing
+ * of it is inside. Points stay in `box` alone, so no sounding is read by two tiles.
+ */
+function clipGeometry(g: GeoJsonGeometry, box: Bbox, reach: Bbox): GeoJsonGeometry | null {
   const c = g.coordinates;
   switch (g.type) {
     case "Point":
@@ -276,14 +301,14 @@ function clipGeometry(g: GeoJsonGeometry, box: Bbox): GeoJsonGeometry | null {
     case "LineString":
     case "MultiLineString": {
       const lines = (g.type === "LineString" ? [c] : c) as Position[][];
-      const parts = lines.flatMap((l) => clipLine(l, box));
+      const parts = lines.flatMap((l) => clipLine(l, reach));
       return parts.length > 0 ? { type: "MultiLineString", coordinates: parts } : null;
     }
     case "Polygon":
     case "MultiPolygon": {
       const polys = (g.type === "Polygon" ? [c] : c) as Position[][][];
       const parts = polys
-        .map((rings) => rings.map((r) => clipRing(r, box)))
+        .map((rings) => rings.map((r) => clipRing(r, reach)))
         .filter((rings) => (rings[0]?.length ?? 0) > 0)
         .map((rings) => rings.filter((r) => r.length > 0));
       return parts.length > 0 ? { type: "MultiPolygon", coordinates: parts } : null;
@@ -293,9 +318,9 @@ function clipGeometry(g: GeoJsonGeometry, box: Bbox): GeoJsonGeometry | null {
   }
 }
 
-/** `f`'s geometry cut to `box`; null when nothing of it is inside. */
-function clipFeature(f: GeoJsonFeature, box: Bbox): GeoJsonFeature | null {
-  const geometry = f.geometry ? clipGeometry(f.geometry, box) : null;
+/** `f`'s geometry cut as `clipGeometry` cuts it; null when nothing of it is inside. */
+function clipFeature(f: GeoJsonFeature, box: Bbox, reach: Bbox): GeoJsonFeature | null {
+  const geometry = f.geometry ? clipGeometry(f.geometry, box, reach) : null;
   return geometry ? { type: "Feature", geometry, properties: f.properties } : null;
 }
 
@@ -348,7 +373,10 @@ const ring = ([w, s, e, n]: Bbox): number[][][] => [
   ]
 ];
 
-/** Each tile's features cut to the tile and `bbox`, by layer; a tile that does not decode is left out. */
+/**
+ * Each tile's features cut to the tile and `bbox`, its lines and areas SEAM_OVERLAP past the
+ * tile, by layer; a tile that does not decode is left out.
+ */
 function readTiles(tiles: readonly StagedTile[], bbox: Bbox) {
   const byLayer = new Map<string, GeoJsonFeature[]>();
   const read: TileId[] = [];
@@ -368,11 +396,12 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox) {
       continue;
     }
     read.push(tile);
+    const reach = grown(box, bbox);
     for (const [name, list] of decoded) {
       const layer = AS_DEPTH_AREA.has(name) ? "DEPARE" : name;
       const out = byLayer.get(layer) ?? [];
       for (const f of list) {
-        const clipped = clipFeature(f, box);
+        const clipped = clipFeature(f, box, reach);
         if (clipped) {
           out.push(clipped);
           counts.features++;
@@ -387,7 +416,8 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox) {
 
 /**
  * The cell's GeoJSON layers from `tiles`, each tile's features cut to the tile and `bbox`, so
- * the buffer a tile carries past its edge is read once, from the tile it belongs to. With
+ * the buffer a tile carries past its edge is read once, from the tile it belongs to, but for
+ * the SEAM_OVERLAP its lines and areas keep past it. With
  * `catzoc` other than 6 (U) the coverage carries it as an assumed M_QUAL zone, as the
  * Traficom WFS cell does; the tiles state none.
  */

@@ -2,6 +2,16 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- Open Data Charts: the edges between the charts' z15 tiles no longer read as land. Each tile's
+  depth areas were cut exactly at the tile, and leaves along one side of the edge two tiles share
+  read as land, in lines across open water; in the Turku archipelago they closed the passages
+  from Parainen to Nauvo and to GK Port for the route planner. A tile's lines
+  and areas now reach about 0.1 m past it, so neighbouring tiles' areas overlap.
+
 ## [0.9.0] - 2026-11-30
 
 ### Added

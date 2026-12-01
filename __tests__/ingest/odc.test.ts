@@ -8,6 +8,7 @@ import {
   coverageTiles,
   ODC_CELL_NAME,
   ODC_SOURCE,
+  SEAM_OVERLAP,
   odcCellLayers,
   readStagedTiles,
   tileBbox,
@@ -109,7 +110,7 @@ describe("Open Data Charts tiles to read", () => {
 describe("the Open Data Charts cell", () => {
   const box = bboxOf(tileBbox(A), tileBbox(B));
 
-  test("each feature is read once, from the tile it lies in, and cut to that tile", () => {
+  test("each feature is read once, from the tile it lies in, and cut just past that tile", () => {
     const { layers, counts } = odcCellLayers(staged(), box, new Date(0));
     expect(counts.tiles).toBe(2);
     expect(layers.SOUNDG?.features).toHaveLength(2);
@@ -122,11 +123,13 @@ describe("the Open Data Charts cell", () => {
         throw new Error("no exterior ring");
       }
       expect(ring.length).toBeGreaterThanOrEqual(4);
+      // SEAM_OVERLAP past the tile, so the areas of two tiles overlap along the edge they share.
+      const reach = SEAM_OVERLAP + 1e-9;
       for (const [lon, lat] of ring) {
-        expect(lon).toBeGreaterThanOrEqual(w - 1e-9);
-        expect(lon).toBeLessThanOrEqual(e + 1e-9);
-        expect(lat).toBeGreaterThanOrEqual(s - 1e-9);
-        expect(lat).toBeLessThanOrEqual(n + 1e-9);
+        expect(lon).toBeGreaterThanOrEqual(w - reach);
+        expect(lon).toBeLessThanOrEqual(e + reach);
+        expect(lat).toBeGreaterThanOrEqual(s - reach);
+        expect(lat).toBeLessThanOrEqual(n + reach);
       }
     }
     // Contour lines are not read by the index.

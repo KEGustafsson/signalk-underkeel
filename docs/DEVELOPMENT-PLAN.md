@@ -426,7 +426,10 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    charts that meet the box inside their coverage, about 700 for a 10 km box at 50° N, yielding
    every 32, and stages them in one file; the box's child process decodes them (Mapbox Vector
    Tile 2.1, `ingest/mvt-decode.ts`), cuts each tile's features to the tile so its buffer is read
-   once, and writes them as one cell directory, `OD1ODC01`, in the layer layout of the WFS cell
+   once (its lines and areas 10⁻⁶° past it, so the depth areas of two tiles overlap along the
+   edge they share instead of meeting on it: met exactly, the edge fell nanometres from the
+   index's own tile edge in Web Mercator, and the leaves beside it read the sliver between as
+   open water's shore, so as land), and writes them as one cell directory, `OD1ODC01`, in the layer layout of the WFS cell
    (`ingest/odc.ts`). Its dredged and swept areas are written as plain depth areas: open data's are no authority's guarantee, so they only add caution and never displace another depth area or carry a sweep's σ, unlike the WFS's swept fairways. Past a chart's coverage Charts Provider answers a missing tile from its
    nearest ancestor, a smaller-scale overview re-sliced to the tile asked for, so only covered
    tiles of charts that state a maxzoom of 15 or more are read. From z15 a unit
