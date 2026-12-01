@@ -6,8 +6,10 @@ import {
   CENTRE_CELL,
   FAIRWAY_LINE_INFORM,
   FAIRWAY_LINES,
-  fairwayCentreLines
+  fairwayCentreLines,
+  simplify
 } from "../../src/ingest/fairway-centre";
+import { extent } from "../../src/ingest/fairway-grid";
 import {
   ODC_CELL_NAME,
   odcCellLayers,
@@ -139,5 +141,32 @@ describe("an Open Data Charts cell's fairway lines", () => {
     const tracks = readCellDirectory(dir, 0).rules.filter((r) => r.objectClass === "RECTRC");
     expect(tracks.length).toBeGreaterThan(0);
     expect(tracks.every((r) => r.twoWay === undefined && r.designDraft === undefined)).toBe(true);
+  });
+});
+
+describe("fairway centre line geometry", () => {
+  test("the bounds of more vertices than a call takes as arguments", () => {
+    const many: [number, number][] = Array.from({ length: 300_000 }, (_, i) => [i % 1000, i]);
+    expect(extent(many)).toEqual([0, 0, 999, 299_999]);
+  });
+
+  test("a closed line keeps its shape when simplified, not a line of no length", () => {
+    const loop: [number, number][] = [
+      [0, 0],
+      [100, 0],
+      [100, 100],
+      [0, 100],
+      [0, 0]
+    ];
+    const out = simplify(loop, 1);
+    expect(out[0]).toEqual([0, 0]);
+    expect(out[out.length - 1]).toEqual([0, 0]);
+    expect(out).toEqual(
+      expect.arrayContaining([
+        [100, 0],
+        [100, 100],
+        [0, 100]
+      ])
+    );
   });
 });

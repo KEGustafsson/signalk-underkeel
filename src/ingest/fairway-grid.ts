@@ -34,7 +34,22 @@ export function emptyGrid(lo: XY, hi: XY, cell: number): Grid {
   };
 }
 
-/** The centre of square p. */
+/**
+ * The bounds of `points`, [minX, minY, maxX, maxY], by a loop: a box's fairway outlines hold
+ * more vertices than `Math.min(...xs)` may take as arguments.
+ */
+export function extent(points: Iterable<XY>): [number, number, number, number] {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of points) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return [x0, y0, x1, y1];
+}
+
+/** Square p's centre in the plane: where a traced line's point lies before it is centred. */
 export const centreOf = (g: Grid, p: number): XY => [
   g.x0 + ((p % g.cols) + 0.5) * g.cell,
   g.y0 + (Math.floor(p / g.cols) + 0.5) * g.cell
@@ -77,9 +92,9 @@ function crossings(rings: readonly (readonly XY[])[], y: number): number[] {
 /** Marks the squares whose centre the polygon holds. */
 function fillCentres(g: Grid, poly: PolygonGeom): void {
   const rings = [poly.outer, ...poly.holes];
-  const ys = poly.outer.map((p) => p[1]);
-  const r0 = Math.max(0, Math.floor((Math.min(...ys) - g.y0) / g.cell));
-  const r1 = Math.min(g.rows - 1, Math.floor((Math.max(...ys) - g.y0) / g.cell));
+  const [, south, , north] = extent(poly.outer);
+  const r0 = Math.max(0, Math.floor((south - g.y0) / g.cell));
+  const r1 = Math.min(g.rows - 1, Math.floor((north - g.y0) / g.cell));
   for (let r = r0; r <= r1; r++) {
     const xs = crossings(rings, g.y0 + (r + 0.5) * g.cell);
     for (let k = 0; k + 1 < xs.length; k += 2) {
@@ -208,7 +223,7 @@ function redundant(g: Grid, n: number[], p: number): boolean {
   return seen.size === set.length;
 }
 
-/** The marked squares, in order. */
+/** The marked squares, by index: the thinning's and the tracing's starting points. */
 export function marked(g: Grid): number[] {
   const out: number[] = [];
   for (let p = 0; p < g.on.length; p++) {
@@ -239,7 +254,10 @@ export function thin(g: Grid): void {
   }
 }
 
-/** How many of square p's neighbours are marked. */
+/**
+ * How many of square p's eight neighbours are marked: 1 at a line's end, 2 along it, more at a
+ * junction. Every marked square lies inside the grid's empty border, so p's neighbours do too.
+ */
 export function degree(g: Grid, p: number): number {
   let d = 0;
   for (const o of ringOffsets(g.cols)) {

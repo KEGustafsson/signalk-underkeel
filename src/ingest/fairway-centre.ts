@@ -2,7 +2,7 @@ import type { XY } from "../foundation/geo";
 import type { PolygonGeom } from "../foundation/geometry";
 import { pointInPolygon } from "../foundation/geometry";
 import type { Grid, Path } from "./fairway-grid";
-import { centreOf, degree, emptyGrid, fill, thin, trace } from "./fairway-grid";
+import { centreOf, degree, emptyGrid, extent, fill, thin, trace } from "./fairway-grid";
 import type { GeoJsonFeatureCollection } from "./s57-geojson";
 import type { Bbox } from "./wfs-fetch";
 
@@ -82,9 +82,7 @@ class Areas {
 
   constructor(readonly polys: PolygonGeom[]) {
     this.boxes = polys.map((p) => {
-      const xs = p.outer.map((q) => q[0]);
-      const ys = p.outer.map((q) => q[1]);
-      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      return extent(p.outer);
     });
     this.boxes.forEach(([x0, y0, x1, y1], i) => {
       for (let by = Math.floor(y0 / BUCKET); by <= Math.floor(y1 / BUCKET); by++) {
@@ -146,8 +144,31 @@ function centred(areas: Areas, p: XY, d: XY): XY {
   return [p[0] + u[0] * shift, p[1] + u[1] * shift];
 }
 
-/** Douglas–Peucker over `pts`, its ends kept, within `tol` metres. */
-function simplify(pts: XY[], tol: number): XY[] {
+/**
+ * Douglas–Peucker over `pts`, its ends kept, within `tol` metres. A closed line (a loop round an
+ * island, its ends one point) is split at its point farthest from the ends and each half
+ * simplified: measured from a base of no length, every point would lie on it and go.
+ */
+export function simplify(pts: XY[], tol: number): XY[] {
+  const first = pts[0] as XY;
+  const last = pts[pts.length - 1] as XY;
+  if (pts.length > 2 && first[0] === last[0] && first[1] === last[1]) {
+    const far = pts.reduce(
+      (best, p, k) =>
+        Math.hypot(p[0] - first[0], p[1] - first[1]) > best.d
+          ? { k, d: Math.hypot(p[0] - first[0], p[1] - first[1]) }
+          : best,
+      { k: 0, d: -1 }
+    ).k;
+    return far === 0
+      ? pts
+      : [...simplify(pts.slice(0, far + 1), tol), ...simplify(pts.slice(far), tol).slice(1)];
+  }
+  return openSimplified(pts, tol);
+}
+
+/** Douglas–Peucker over an open line. */
+function openSimplified(pts: XY[], tol: number): XY[] {
   const keep = new Uint8Array(pts.length);
   keep[0] = 1;
   keep[pts.length - 1] = 1;
@@ -249,10 +270,9 @@ function prune(g: Grid, paths: Path[], areas: Areas): Path[] {
 /** The grid over the polygons within the box, in squares of `cell` or coarser; none if none meet it. */
 function gridOver(polys: PolygonGeom[], bbox: Bbox, f: Frame, cell: number): Grid | undefined {
   const [bx1, by1] = toXY(f, [bbox[2], bbox[3]]);
-  const xs = polys.flatMap((p) => p.outer.map((q) => q[0]));
-  const ys = polys.flatMap((p) => p.outer.map((q) => q[1]));
-  const lo: XY = [Math.max(0, Math.min(...xs)), Math.max(0, Math.min(...ys))];
-  const hi: XY = [Math.min(bx1, Math.max(...xs)), Math.min(by1, Math.max(...ys))];
+  const [x0, y0, x1, y1] = extent(polys.flatMap((p) => p.outer));
+  const lo: XY = [Math.max(0, x0), Math.max(0, y0)];
+  const hi: XY = [Math.min(bx1, x1), Math.min(by1, y1)];
   if (!(lo[0] < hi[0] && lo[1] < hi[1])) {
     return undefined;
   }
