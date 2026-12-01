@@ -92,6 +92,44 @@ describe("fairway centre lines", () => {
     expect(far).toEqual([]);
   });
 
+  test("a channel round an island, an area with a hole, has a closed line round the hole", () => {
+    // A square 400 m across with a hole 340 m across: a channel 30 m wide all round.
+    const ring = [
+      ...rect(0, 0, 400, 400),
+      [ll(30, 30), ll(30, 370), ll(370, 370), ll(370, 30), ll(30, 30)]
+    ];
+    const lines = fairwayCentreLines([ring], BOX).map((l) => l.map(xy));
+    expect(lines.length).toBeGreaterThan(0);
+    // No end left alone: the lines close on themselves.
+    const ends = lines.flatMap((l) => [l[0], l[l.length - 1]]).map((p) => (p as number[]).join());
+    expect(ends.filter((e) => ends.indexOf(e) === ends.lastIndexOf(e))).toEqual([]);
+    // Every point within 2 m of the channel's middle, the square 15–385, cut corners aside.
+    const middle: [number, number][] = [
+      [15, 15],
+      [385, 15],
+      [385, 385],
+      [15, 385]
+    ];
+    const toMiddle = (p: [number, number]): number =>
+      Math.min(...middle.map((a, i) => toSegment(p, a, middle[(i + 1) % 4] as [number, number])));
+    const corner = ([x, y]: [number, number]): boolean =>
+      Math.min(x, 400 - x) < 40 && Math.min(y, 400 - y) < 40;
+    expect(lines.flat().filter((p) => !corner(p) && toMiddle(p) > 2)).toEqual([]);
+    // And all the way round: each side's middle has a line within 2 m of it, so the hole lies
+    // inside the closed line.
+    const legs = lines.flatMap((l) => l.slice(1).map((b, i) => [l[i], b] as [number, number][]));
+    const reached = ([x, y]: [number, number]): boolean =>
+      legs.some(([a, b]) => toSegment([x, y], a as [number, number], b as [number, number]) < 2);
+    expect(
+      [
+        [200, 15],
+        [385, 200],
+        [200, 385],
+        [15, 200]
+      ].every((p) => reached(p as [number, number]))
+    ).toBe(true);
+  });
+
   test("no areas, no lines", () => {
     expect(fairwayCentreLines([], BOX)).toEqual([]);
   });
