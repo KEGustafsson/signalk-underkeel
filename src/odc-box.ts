@@ -3,7 +3,7 @@ import path from "path";
 import type { OdcTiles } from "./charts-provider-tiles";
 import { readCellInfo } from "./ingest/cell-reader";
 import type { OdcCellJob, OdcCounts } from "./ingest/odc";
-import { ODC_CELL_NAME } from "./ingest/odc";
+import { ODC_CELL_NAME, ODC_READING } from "./ingest/odc";
 import type { Bbox } from "./ingest/wfs";
 import { isAlive } from "./spatial/chart-index";
 import { spoken } from "./engine/chart-box";
@@ -29,6 +29,8 @@ export interface OdcRecord {
   odcCatzoc?: number;
   /** When they were read, ms. */
   odcAt?: number;
+  /** How the cell was written from them (`ODC_READING`), with `odc`; absent before reading 2. */
+  odcReading?: number;
 }
 
 /** The tiles staged for one build: the job writing them, how many, and the charts' key. */
@@ -96,8 +98,9 @@ export class OdcBox {
   }
 
   /**
-   * Whether the charts meeting the box, or the quality assumed for them, differ from those it
-   * was built with; after a failed read, only once the retry wait is over. While the charts
+   * Whether the charts meeting the box, the quality assumed for them or how their cell is
+   * written differ from those it was built with; after a failed read, only once the retry wait
+   * is over. While the charts
    * cannot be known (Charts Provider not started yet, or its list unreadable) the box stays.
    */
   changed(box: Bbox, record: OdcRecord, now: number): boolean {
@@ -111,7 +114,9 @@ export class OdcBox {
     }
     return (
       charts !== undefined &&
-      (record.odcCatzoc !== this.source.catzoc || this.aged(box, record, now))
+      (record.odcCatzoc !== this.source.catzoc ||
+        record.odcReading !== ODC_READING ||
+        this.aged(box, record, now))
     );
   }
 
@@ -210,7 +215,9 @@ export class OdcBox {
       ? `Open Data Charts: ${read.skipped} tile(s) left out, unreadable: ${read.error}`
       : undefined;
     return {
-      ...(stage.key === undefined ? {} : { odc: stage.key, odcAt: this.clock() }),
+      ...(stage.key === undefined
+        ? {}
+        : { odc: stage.key, odcAt: this.clock(), odcReading: ODC_READING }),
       ...(stage.count === undefined ? {} : { odcTiles: stage.count }),
       ...(stage.catzoc === undefined ? {} : { odcCatzoc: stage.catzoc })
     };

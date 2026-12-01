@@ -11,6 +11,13 @@ All notable changes to signalk-underkeel are documented here.
   read as land, in lines across open water; in the Turku archipelago they closed the passages
   from Parainen to Nauvo and to GK Port for the route planner. A tile's lines
   and areas now reach about 0.1 m past it, so neighbouring tiles' areas overlap.
+- Open Data Charts: the FTIA's fairway areas the charts carry (`ftia-fairway.*`, each swept to a
+  stated depth) are read as dredged areas, as the Traficom WFS cell reads the same fairways: the
+  depth area under one gives way to its depth. They keep the charts' assumed survey quality,
+  not a sweep's. Every other dredged or swept area of the charts stays a plain depth area. The
+  0 m area the charts lay over Stenskär's channel had left GK Port–Stenskär with no route.
+- A box or planning index built from Open Data Charts before these fixes is built again on the
+  first start, though its charts have not changed.
 
 ## [0.9.0] - 2026-11-30
 

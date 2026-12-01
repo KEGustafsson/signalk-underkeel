@@ -3,6 +3,7 @@ import path from "path";
 import type { WfsConfig } from "./config";
 import { writeFileDurable } from "./foundation/durable-file";
 import { cellSources, sourceKeys } from "./index-loader";
+import { ODC_READING } from "./ingest/odc";
 import type { Bbox } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { readBox } from "./spatial/build-box";
@@ -52,7 +53,7 @@ export interface HoldInputs {
 /**
  * The stamp of what a build of `d` in `bbox` would read now: every source's edition and update,
  * the leaf zoom, the ENC source, the WFS depth settings, and the Open Data Charts meeting `bbox`
- * with the CATZOC assumed for them. Undefined when a source cannot be read, or the charts meeting
+ * with the CATZOC assumed for them and how their cell is written. Undefined when a source cannot be read, or the charts meeting
  * `bbox` cannot be known yet.
  */
 export function holdStamp(d: HoldInputs, bbox: Bbox): string | undefined {
@@ -68,7 +69,7 @@ export function holdStamp(d: HoldInputs, bbox: Bbox): string | undefined {
       leafZoom: d.leafZoom,
       source: d.source ?? null,
       wfs: wfs ? { url: wfs.url, catzoc: wfs.catzoc, via: wfs.viaChartsProvider } : null,
-      ...(d.odc && { odc: { charts, catzoc: d.odc.catzoc } })
+      ...(d.odc && { odc: { charts, catzoc: d.odc.catzoc, reading: ODC_READING } })
     });
   } catch {
     return undefined;

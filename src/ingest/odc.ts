@@ -35,6 +35,14 @@ export const ODC_NOTICE =
  */
 export const ODC_ZOOM = 15;
 
+/**
+ * How the cell is written from the tiles: raised whenever a change makes the cell of the same
+ * tiles hold something else, so a box or planning index built with an earlier one is built
+ * again rather than read back (`odc-box.ts`, `planning-restore.ts`). 2: areas overlap along tile
+ * edges (SEAM_OVERLAP) and an authority's fairway is a dredged area (`authorityFairway`).
+ */
+export const ODC_READING = 2;
+
 /** The S-57 layers of a tile the index uses; coverage and quality come from the box. */
 export const ODC_LAYERS: ReadonlySet<string> = new Set([
   "DEPARE",
@@ -56,9 +64,48 @@ export const ODC_LAYERS: ReadonlySet<string> = new Set([
 /**
  * Layers written as plain depth areas: open data's dredged and swept areas are no authority's
  * guarantee, so they only add caution (the shallowest depth wins) and never displace another
- * depth area or carry the sweep's σ, as the Traficom WFS's swept fairways do.
+ * depth area or carry the sweep's σ, as the Traficom WFS's swept fairways do. An authority's
+ * own fairway is the exception (`authorityFairway`).
  */
 const AS_DEPTH_AREA: ReadonlySet<string> = new Set(["DRGARE", "SWPARE"]);
+
+/**
+ * Fairway authorities whose fairway areas an Open Data Charts set carries, by the source the
+ * area's LNAM names: the charts state no S-57 source indication (SORIND), and name each
+ * feature's source as its LNAM's prefix (`ftia-fairway.174330-e22n60`, `traficom-DepthArea_A…`).
+ */
+export const FAIRWAY_AUTHORITIES: readonly { name: string; lnam: RegExp }[] = [
+  // The fairway areas of the FTIA's open data, each with the depth it is swept to.
+  { name: "Finnish Transport Infrastructure Agency", lnam: /^ftia-fairway\./ }
+];
+
+/**
+ * Whether `f`, of a dredged or swept area layer, is a fairway area of an authority in
+ * FAIRWAY_AUTHORITIES with a depth. It is written as a dredged area, which the depth area
+ * under it gives way to (`spatial/give-way.ts`), as the Traficom WFS cell's swept fairways
+ * from the same authority are: in the Turku archipelago the charts lay a 0 m depth area over
+ * a channel swept to 3.2 m. It is not written as a swept area, so it keeps the cell's assumed
+ * survey quality and not a sweep's σ: its depth is below the authority's reference level
+ * (MW2008), which the cell, on no stated datum, does not relate to its own (plan §4.2).
+ */
+export function authorityFairway(f: GeoJsonFeature): boolean {
+  const lnam = f.properties?.LNAM;
+  const depth = f.properties?.DRVAL1;
+  return (
+    typeof lnam === "string" &&
+    typeof depth === "number" &&
+    depth > 0 &&
+    FAIRWAY_AUTHORITIES.some((a) => a.lnam.test(lnam))
+  );
+}
+
+/** The cell layer a decoded feature of tile layer `name` is written to. */
+function cellLayer(name: string, f: GeoJsonFeature): string {
+  if (!AS_DEPTH_AREA.has(name)) {
+    return name;
+  }
+  return authorityFairway(f) ? "DRGARE" : "DEPARE";
+}
 
 /** A tile as Charts Provider served it, and where it lies. */
 export interface StagedTile extends TileId {
@@ -398,16 +445,19 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox) {
     read.push(tile);
     const reach = grown(box, bbox);
     for (const [name, list] of decoded) {
-      const layer = AS_DEPTH_AREA.has(name) ? "DEPARE" : name;
-      const out = byLayer.get(layer) ?? [];
       for (const f of list) {
         const clipped = clipFeature(f, box, reach);
         if (clipped) {
-          out.push(clipped);
+          const layer = cellLayer(name, f);
+          const out = byLayer.get(layer);
+          if (out) {
+            out.push(clipped);
+          } else {
+            byLayer.set(layer, [clipped]);
+          }
           counts.features++;
         }
       }
-      byLayer.set(layer, out);
     }
   }
   counts.tiles = read.length;

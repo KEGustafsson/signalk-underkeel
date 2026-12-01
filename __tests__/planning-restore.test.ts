@@ -2,6 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { parseConfig } from "../src/config";
+import { ODC_READING } from "../src/ingest/odc";
 import type { LonLat } from "../src/foundation/geo";
 import type { Bbox } from "../src/ingest/wfs";
 import type { PlanningApiV1, Prepared, Session } from "../src/planning-api";
@@ -220,6 +221,24 @@ describe("a planning index read back", () => {
       REGION
     );
     expect(typeof stamp).toBe("string");
+  });
+
+  test("with Open Data Charts on, the stamp names how their cell is written", () => {
+    const indexDir = path.join(dir, "planning-index");
+    const odc = {
+      catzoc: 1,
+      tiles: { key: () => "set@1 9/287/147", stage: () => Promise.resolve(0) }
+    };
+    const stamp = holdStamp(
+      { dir, indexDir, config: { radiusKm: 10 }, cellsDir: CELLS, leafZoom: 16, odc },
+      REGION
+    );
+    // An index built before the reading changed was stamped without it, and is not read back.
+    expect(JSON.parse(stamp as string).odc).toEqual({
+      charts: "set@1 9/287/147",
+      catzoc: 1,
+      reading: ODC_READING
+    });
   });
 
   test("a build that fails leaves no record of the index it was replacing", async () => {
