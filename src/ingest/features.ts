@@ -23,7 +23,8 @@ interface FeatureBase {
    * The widest gap between this cell's areas that is a seam, not open water, Mercator metres;
    * absent, SEAM_TOLERANCE (`foundation/area-cover.ts`). An Open Data Charts cell draws each
    * area of each z15 tile on a grid of 0.3 m, simplified apart, so two that meet leave
-   * hairlines between them (`ODC_SEAM` in `ingest/odc.ts`); it charts its land itself.
+   * hairlines between them (`SEAM_STEPS` in `ingest/odc.ts`, stated as the cell's `UK_SEAM`); it
+   * charts its land itself.
    */
   seam?: number;
   /**

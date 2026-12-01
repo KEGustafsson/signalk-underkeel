@@ -67,18 +67,22 @@ describe("an Open Data Charts fairway's gaps", () => {
     expect(odcLineLayers([WEST, EAST], levels, BOX).FAIRWAYGAP).toBeUndefined();
   });
 
-  test("without a name, the same swept depth makes one fairway, outside Finland too", () => {
-    const strips = odcLineLayers([WEST, EAST], [area(WEST, {}), area(EAST, {})], BOX).FAIRWAYGAP;
-    expect(strips?.features).toHaveLength(1);
-    const other = [area(WEST, {}), area(EAST, { DRVAL1: 4 })];
-    expect(odcLineLayers([WEST, EAST], other, BOX).FAIRWAYGAP).toBeUndefined();
+  test("areas the charts do not name are never bridged, whatever their depth", () => {
+    const unnamed = odcLineLayers([WEST, EAST], [area(WEST, {}), area(EAST, {})], BOX);
+    expect(unnamed.FAIRWAYGAP).toBeUndefined();
+  });
+
+  test("a named fairway is bridged outside Finland too, on the cell's own level", () => {
+    const props = named("Kanal A");
+    const layers = odcLineLayers([WEST, EAST], [area(WEST, props), area(EAST, props)], BOX);
+    expect(layers.FAIRWAYGAP?.features).toHaveLength(1);
   });
 
   test("a gap wider than 150 m is not bridged", () => {
     const far = rect(220, -18, 620, 18);
-    expect(
-      odcLineLayers([WEST, far], [area(WEST, {}), area(far, {})], BOX).FAIRWAYGAP
-    ).toBeUndefined();
+    const props = named("Kanal A");
+    const layers = odcLineLayers([WEST, far], [area(WEST, props), area(far, props)], BOX);
+    expect(layers.FAIRWAYGAP).toBeUndefined();
   });
 
   test("with no lines to bridge, nothing is drawn", () => {

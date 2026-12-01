@@ -361,7 +361,7 @@ function readLayer(
   r: Reader,
   id: TileId,
   wanted: ReadonlySet<string> | undefined
-): { name: string; features: GeoJsonFeature[] } | undefined {
+): { name: string; features: GeoJsonFeature[]; extent: number } | undefined {
   const layer = readRawLayer(r);
   if (wanted && !wanted.has(layer.name)) {
     return undefined;
@@ -377,19 +377,21 @@ function readLayer(
       features.push({ type: "Feature", geometry, properties: propertiesOf(f, layer) });
     }
   }
-  return { name: layer.name, features };
+  return { name: layer.name, features, extent: layer.extent };
 }
 
 const isGzip = (data: Uint8Array): boolean => data[0] === 0x1f && data[1] === 0x8b;
 
 /**
  * The features of the tile `data` at `id`, by layer, of the `wanted` layers or every one. Throws
- * on a body that is not a vector tile.
+ * on a body that is not a vector tile. With `grid`, its `extent` is set to the coarsest grid of
+ * the layers read: the fewest units across the tile any of them is drawn on.
  */
 export function decodeTile(
   data: Uint8Array,
   id: TileId,
-  wanted?: ReadonlySet<string>
+  wanted?: ReadonlySet<string>,
+  grid?: { extent?: number }
 ): Map<string, GeoJsonFeature[]> {
   const buf = isGzip(data) ? new Uint8Array(gunzipSync(data)) : data;
   const r = new Reader(buf);
@@ -400,6 +402,9 @@ export function decodeTile(
     const wire = tag % 8;
     if (field === 3 && wire === WIRE_BYTES) {
       const layer = readLayer(r.sub(), id, wanted);
+      if (layer && grid) {
+        grid.extent = Math.min(grid.extent ?? Infinity, layer.extent);
+      }
       if (layer) {
         const list = layers.get(layer.name) ?? [];
         for (const f of layer.features) {

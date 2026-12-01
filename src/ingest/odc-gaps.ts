@@ -12,7 +12,7 @@ import type { Bbox, WfsFeature } from "./wfs-fetch";
  * areas but no navigation lines, here or in any other waters, so the centre lines derived from
  * the areas (`fairway-centre.ts`) end on both sides. The areas read as dredged (`readAsDredged`
  * in `odc.ts`: an authority's, or every one the user trusts) are bridged: where two dead ends lie
- * at most GAP_MAX apart, each in an area of the same fairway (`fairwayOf`) on the same reference
+ * at most GAP_MAX apart, each in an area of the same named fairway (`fairwayOf`) on the same reference
  * level, with no swept area between them, a line is drawn across: the last BRIDGE_RUN metres of
  * one, the first of the other. It carries the shallower of the two areas' swept depths as the
  * depth it is kept to, and `fairwayGaps` makes the strip along it as for the WFS cell: as wide
@@ -51,16 +51,13 @@ export function referenceOfInform(inform: unknown): string {
 export const CELL_LEVEL = "CELL";
 
 /**
- * Which fairway an area is part of: its OBJNAM where the charts name it, else its swept depth,
- * so two parts of one unnamed sweep join and a sweep to another depth does not.
+ * Which fairway an area is part of: the name the charts give it (OBJNAM). An area they do not
+ * name is no fairway's that can be told: two sweeps to one depth side by side may be two
+ * fairways, so a gap between unnamed areas is never bridged.
  */
 const fairwayOf = (f: GeoJsonFeature): string | undefined => {
   const name = f.properties?.OBJNAM;
-  const depth = f.properties?.DRVAL1;
-  if (typeof name === "string" && name.trim() !== "") {
-    return `name:${name.trim()}`;
-  }
-  return typeof depth === "number" ? `depth:${depth}` : undefined;
+  return typeof name === "string" && name.trim() !== "" ? name.trim() : undefined;
 };
 
 const metres = (a: Position, b: Position): number => {

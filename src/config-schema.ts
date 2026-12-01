@@ -210,7 +210,7 @@ const ODC_FIELDS = {
     ],
     default: "authorities",
     description:
-      "A dredged area's depth replaces the depth area under it, as on an ENC; read otherwise, the shallower holds and a channel through a shoal reads at the shoal's depth. Fairways an authority publishes are read so by default; elsewhere the charts' dredged and swept areas come from open data without such a guarantee. Gaps of up to 150 m in such a fairway (under a bridge) are bridged along its centre line at the shallower depth either side."
+      "A dredged area's depth replaces the depth area under it, as on an ENC; read otherwise, the shallower holds and a channel through a shoal reads at the shoal's depth. Fairways an authority publishes are read so by default; elsewhere the charts' dredged and swept areas come from open data without such a guarantee. Gaps of up to 150 m between two areas of one named fairway (under a bridge) are bridged along its centre line at the shallower depth either side."
   }
 };
 

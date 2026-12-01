@@ -38,14 +38,22 @@ export const ODC_NOTICE =
 export const ODC_ZOOM = 15;
 
 /**
- * The widest gap between the cell's areas read as a seam, Mercator metres (`FeatureBase.seam`):
- * five steps of a z15 tile's 4096-unit grid. Each tile's areas are simplified on that grid on
- * their own, and where a depth area was cut along a fairway the two outlines lie up to a few
- * steps apart: in the swept fairway into Stenskär a sliver under 0.2 m wide made a 5 m tile of
- * land and closed it, where the Traficom WFS cell, whose depth areas are not cut so, has none.
- * The charts draw their land (LNDARE), so a hairline between two areas is no skerry.
+ * The widest gap between the cell's areas read as a seam, in steps of the coarsest grid its tiles
+ * are drawn on (a tile's width over its layers' extent, Mercator metres): each tile's areas are
+ * simplified on that grid apart, and where a depth area was cut along a fairway the two outlines
+ * lie up to a few steps apart. In the swept fairway into Stenskär a sliver under 0.2 m wide made
+ * a 5 m tile of land and closed it, where the Traficom WFS cell, whose depth areas are not cut so,
+ * has none. The charts draw their land (LNDARE), so a hairline between two areas is no skerry.
+ * The cell states its seam in its DSID (`UK_SEAM`), so the reader takes it from the cell.
  */
-export const ODC_SEAM = 1.5;
+export const SEAM_STEPS = 5;
+
+/** The seam of a cell whose coarsest tile grid step is `step` Mercator metres. */
+export const seamOfGrid = (step: number): number => SEAM_STEPS * step;
+
+/** A tile's grid step, Mercator metres: its width at zoom `z` over `extent` units. */
+export const gridStep = (z: number, extent: number): number =>
+  (2 * Math.PI * 6378137) / 2 ** z / extent;
 
 /**
  * How the cell is written from the tiles: raised whenever a change makes the cell of the same
@@ -55,7 +63,7 @@ export const ODC_SEAM = 1.5;
  * centre lines of the dredged and swept areas (`ingest/fairway-centre.ts`): the charts carry no
  * navigation lines, and a swept fairway a few tens of metres wide is planned through only along one.
  * 4: the lines across an authority fairway's gaps and their strips (`ingest/odc-gaps.ts`). 5: the
- * index reads gaps up to ODC_SEAM between the cell's areas as seams.
+ * index reads gaps up to the cell's seam (SEAM_STEPS of its tiles' grid) between its areas as seams.
  */
 export const ODC_READING = 5;
 
@@ -343,6 +351,26 @@ const ring = ([w, s, e, n]: Bbox): number[][][] => [
 ];
 
 /**
+ * A staged tile's layers and its grid step, Mercator metres (`gridStep`); undefined, counted as
+ * skipped with the first error, for a tile that does not decode: left out with no coverage, so
+ * one bad tile never holds up the rest of the box.
+ */
+function decodedTile(
+  tile: StagedTile,
+  counts: OdcCounts
+): { layers: Map<string, GeoJsonFeature[]>; step: number } | undefined {
+  try {
+    const grid: { extent?: number } = {};
+    const layers = decodeTile(tile.data, tile, ODC_LAYERS, grid);
+    return { layers, step: grid.extent === undefined ? 0 : gridStep(tile.z, grid.extent) };
+  } catch (err) {
+    counts.skipped++;
+    counts.error ??= `Open Data Charts tile ${tile.z}/${tile.x}/${tile.y}: ${(err as Error).message}`;
+    return undefined;
+  }
+}
+
+/**
  * Each tile's features cut to the tile and `bbox`, its lines and areas SEAM_OVERLAP past the
  * tile, by layer; a tile that does not decode is left out.
  */
@@ -352,23 +380,21 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged
   const counts: OdcCounts = { tiles: 0, features: 0, skipped: 0 };
   // Every dredged and swept area's polygons, however written, for the centre lines.
   const fairways: number[][][][] = [];
+  // The coarsest grid step of the tiles read, Mercator metres (`SEAM_STEPS`).
+  let step = 0;
   for (const tile of tiles) {
     const box = intersect(tileBbox(tile), bbox);
     if (!box) {
       continue;
     }
-    let decoded: Map<string, GeoJsonFeature[]>;
-    try {
-      decoded = decodeTile(tile.data, tile, ODC_LAYERS);
-    } catch (err) {
-      // Left out with no coverage, so one bad tile never holds up the rest of the box.
-      counts.skipped++;
-      counts.error ??= `Open Data Charts tile ${tile.z}/${tile.x}/${tile.y}: ${(err as Error).message}`;
+    const decoded = decodedTile(tile, counts);
+    if (!decoded) {
       continue;
     }
+    step = Math.max(step, decoded.step);
     read.push(tile);
     const reach = grown(box, bbox);
-    for (const [name, list] of decoded) {
+    for (const [name, list] of decoded.layers) {
       for (const f of list) {
         const clipped = clipFeature(f, box, reach);
         if (clipped) {
@@ -388,7 +414,7 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged
     }
   }
   counts.tiles = read.length;
-  return { byLayer, read, counts, fairways };
+  return { byLayer, read, counts, fairways, step };
 }
 
 /**
@@ -405,7 +431,7 @@ export function odcCellLayers(
   catzoc = 6,
   dredged: OdcDredged = DEFAULT_DREDGED
 ): { layers: Record<string, GeoJsonFeatureCollection>; counts: OdcCounts } {
-  const { byLayer, read, counts, fairways } = readTiles(tiles, bbox, dredged);
+  const { byLayer, read, counts, fairways, step } = readTiles(tiles, bbox, dredged);
   const parts = coverageParts(read, bbox);
   const layers: Record<string, GeoJsonFeatureCollection> = {
     DSID: collection([
@@ -417,7 +443,8 @@ export function odcCellLayers(
           DSID_EDTN: "1",
           DSID_UPDN: "0",
           DSID_ISDT: fetchedAt.toISOString().slice(0, 10).replace(/-/g, ""),
-          UK_SOURCE: ODC_SOURCE
+          UK_SOURCE: ODC_SOURCE,
+          ...(step > 0 && { UK_SEAM: seamOfGrid(step) })
         }
       }
     ]),

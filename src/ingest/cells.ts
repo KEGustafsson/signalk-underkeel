@@ -24,6 +24,12 @@ export interface CellInfo {
   /** Set for cells built from a non-ENC source, e.g. "traficom-wfs". */
   source?: string;
   /**
+   * The widest gap between the cell's areas that is a seam, Mercator metres, when the cell
+   * states one (`UK_SEAM`: an Open Data Charts cell, from its tiles' grid); absent, every gap is
+   * read exactly (`FeatureBase.seam`).
+   */
+  seam?: number;
+  /**
    * Hash of the names, sizes and modification times of an S-57 cell's `.000` and update
    * files, for a cell read from them: a saved index whose entry matches needs no new read.
    */
