@@ -250,9 +250,12 @@ export function measureGeom(geom: Geom): MeasuredGeom {
   };
 }
 
+/** The geometry of a layout that holds none. */
+const NO_GEOM: Geom = { type: "polygon", polygons: [] };
+
 /** A layout of nothing, for `measureGeomInto` to lay a geometry out in. */
 export function emptyMeasured(): MeasuredGeom {
-  return { geom: { type: "polygon", polygons: [] }, polygons: [], line: NO_LINE };
+  return { geom: NO_GEOM, polygons: [], line: NO_LINE };
 }
 
 /** A layout kept for reuse holds at most this many polygons, each of at most this many edge values. */
@@ -267,7 +270,9 @@ const KEPT_EDGE_VALUES = 4096 * 9;
  */
 export function measureGeomInto(geom: Geom, into: MeasuredGeom): MeasuredGeom {
   if (geom.type !== "polygon" || geom.polygons.length > KEPT_POLYGONS) {
+    // Nothing of the geometry laid out before is kept: neither its layouts nor its coordinates.
     into.polygons.length = 0;
+    into.geom = NO_GEOM;
     return measureGeom(geom);
   }
   const n = geom.polygons.length;
