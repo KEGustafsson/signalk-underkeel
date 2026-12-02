@@ -1,6 +1,7 @@
 import type { Rect, XY } from "../foundation/geo";
 import type { CoverAreas } from "../foundation/area-cover";
-import { seamAt, sideCovered, widestSeam } from "../foundation/area-cover";
+import { SEAM_TOLERANCE, widestSeam } from "../foundation/area-cover";
+import { seamOpenAt, widestStated } from "../foundation/area-seam";
 import { segmentIntersectsRect, segmentRectSpan } from "../foundation/geometry";
 import type { PolygonIndex, RingIndex } from "./polygon-index";
 import { coverAreas, inPolygon, ringEdgesNear } from "./polygon-index";
@@ -53,8 +54,11 @@ export interface Shore {
   polys: readonly PolygonIndex[];
   /** The polygons as `areasCover` reads them, each with its own cell's seam (`FeatureBase.seam`). */
   areas: CoverAreas;
-  /** The widest gap beside any of them read as a seam (`widestSeam`). */
-  reach: number;
+  /**
+   * Where an area states a seam: the widest gap beside any read as a seam (`widestSeam`) and
+   * the widest stated. None: every gap is read within SEAM_TOLERANCE, exactly as `areasCover`.
+   */
+  seams: { reach: number; widest: number } | undefined;
   /** Undefined when an edge in the tile is too short to match: `areasCover` then decides. */
   alone: Edge[] | undefined;
 }
@@ -115,7 +119,8 @@ export function shoreOf(
   seams?: readonly (number | undefined)[]
 ): Shore {
   const areas = coverAreas(polys, seams);
-  const reach = widestSeam(areas);
+  const widest = widestStated(areas);
+  const read = widest === undefined ? undefined : { reach: widestSeam(areas), widest };
   const edges: Edge[] = [];
   let matched = true;
   for (const [k, p] of polys.entries()) {
@@ -129,11 +134,16 @@ export function shoreOf(
         return matched;
       });
       if (!matched) {
-        return { polys, areas, reach, alone: undefined };
+        return { polys, areas, seams: read, alone: undefined };
       }
     }
   }
-  return { polys, areas, reach, alone: edges.filter((e) => e.sides !== (LEFT | RIGHT)) };
+  return {
+    polys,
+    areas,
+    seams: read,
+    alone: edges.filter((e) => e.sides !== (LEFT | RIGHT))
+  };
 }
 
 const inside = (polys: readonly PolygonIndex[], x: number, y: number): boolean =>
@@ -154,11 +164,13 @@ function openBeside(e: Edge, shore: Shore, rect: Rect): boolean {
   const len = Math.hypot(dx, dy);
   const out = e.sides === LEFT ? -1 : 1;
   const t = (span[0] + span[1]) / 2;
-  const seam = seamAt(shore.areas, e.k);
-  const x = e.ax + dx * t + (-dy / len) * seam * out;
-  const y = e.ay + dy * t + (dx / len) * seam * out;
-  const n: XY = [(-dy / len) * out, (dx / len) * out];
-  return !sideCovered(shore.areas, x, y, n, e.k, shore.reach);
+  if (shore.seams) {
+    const edge = { a: [e.ax, e.ay] as XY, b: [e.bx, e.by] as XY, len, outward: out, k: e.k };
+    return seamOpenAt(shore.areas, edge, t, shore.seams);
+  }
+  const x = e.ax + dx * t + (-dy / len) * SEAM_TOLERANCE * out;
+  const y = e.ay + dy * t + (dx / len) * SEAM_TOLERANCE * out;
+  return !inside(shore.polys, x, y);
 }
 
 const edgesIn = (edges: readonly Edge[], rect: Rect): Edge[] =>

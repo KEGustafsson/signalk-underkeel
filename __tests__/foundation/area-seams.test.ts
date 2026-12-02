@@ -150,6 +150,45 @@ describe("hairlines between areas", () => {
     expect(areasCover(areas([west, tall], [undefined, 1.5]), tile)).toBe(true);
   });
 
+  test("a hairline is a cross-section: open water along the edge past a sliver's end is open", () => {
+    // West (1.5 m seam) to a sliver x 0.9–1.4 up to y = 1 (no seam): within the seam. Above it the
+    // gap to the east area (x 1.8, 1.5 m seam) is 1.8 m, though the line 1.5 m out lies 0.3 m
+    // from the east area all along.
+    const rect = (x0: number, x1: number, y1: number): PolygonGeom =>
+      poly([
+        [x0, -20],
+        [x1, -20],
+        [x1, y1],
+        [x0, y1]
+      ]);
+    const tile: Rect = { minX: -4.75, minY: -2.5, maxX: 0.25, maxY: 2.5 };
+    const three = [rect(-20, 0, 20), rect(0.9, 1.4, 1), rect(1.8, 20, 20)];
+    expect(areasCover(areas(three, [1.5, undefined, 1.5]), tile)).toBe(false);
+    // The sliver the tile's full height: within the west area's seam all along.
+    const tall = [rect(-20, 0, 20), rect(0.9, 1.4, 20), rect(1.8, 20, 20)];
+    expect(areasCover(areas(tall, [1.5, undefined, 1.5]), tile)).toBe(true);
+  });
+
+  test("an area thinner than the seam within it closes the gap, measured from the edge", () => {
+    // West ends at x = 0 (1.5 m seam); east is x 1–1.125 alone (no seam): a 1 m gap.
+    const west = poly([
+      [-20, -20],
+      [0, -20],
+      [0, 20],
+      [-20, 20]
+    ]);
+    const thin = poly([
+      [1, -20],
+      [1.125, -20],
+      [1.125, 20],
+      [1, 20]
+    ]);
+    const tile: Rect = { minX: -4.75, minY: -2.5, maxX: 0.25, maxY: 2.5 };
+    expect(areasCover(areas([west, thin], [1.5, undefined]), tile)).toBe(true);
+    // Without the west area's seam, 1 m is open water.
+    expect(areasCover(areas([west, thin]), tile)).toBe(false);
+  });
+
   test("a hairline does not depend on which of two areas at one distance comes first", () => {
     // Two areas west of x = 0, one stating no seam, one 1.5 m; an area east of x = 1 stating none.
     const west = poly([
