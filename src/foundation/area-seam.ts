@@ -73,18 +73,33 @@ export function crossings(p: XY, q: XY, areas: CoverAreas): number[] {
   return [0, 1, ...edgeCrossings(p, q, areas).map((c) => c.t)].sort((x, y) => x - y);
 }
 
-/**
- * Where p→q first crosses an edge of the areas: the fraction along it and the edge's area.
- * From a point in no area, that is where an area starts.
- */
-function firstCrossing(p: XY, q: XY, areas: CoverAreas): { t: number; k: number } | undefined {
-  let first: { t: number; k: number } | undefined;
-  for (const c of edgeCrossings(p, q, areas)) {
-    if (first === undefined || c.t < first.t) {
-      first = c;
+/** The widest seam (`seamAt`) of the areas holding (x, y); undefined where none holds it. */
+function seamHolding(areas: CoverAreas, x: number, y: number): number | undefined {
+  let seam: number | undefined;
+  for (let k = 0; k < areas.count; k++) {
+    if (areas.inside(k, x, y)) {
+      seam = Math.max(seam ?? 0, seamAt(areas, k));
     }
   }
-  return first;
+  return seam;
+}
+
+/**
+ * Where p→q, from a point in no area, first enters one: the fraction along it, and the widest
+ * seam of the areas it enters. A crossing past which the line is in no area, as where it only
+ * touches a vertex, enters none.
+ */
+function firstEntry(p: XY, q: XY, areas: CoverAreas): { t: number; seam: number } | undefined {
+  const step = BESIDE / Math.hypot(q[0] - p[0], q[1] - p[1]);
+  const ts = [...new Set(edgeCrossings(p, q, areas).map((c) => c.t))].sort((x, y) => x - y);
+  for (const t of ts) {
+    const u = Math.min(1, t + step);
+    const seam = seamHolding(areas, p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u);
+    if (seam !== undefined) {
+      return { t, seam };
+    }
+  }
+  return undefined;
 }
 
 export function someInside(areas: CoverAreas, x: number, y: number): boolean {
@@ -121,58 +136,6 @@ export function widestStated(areas: CoverAreas): number | undefined {
 export const widestSeam = (areas: CoverAreas): number =>
   Math.max(SEAM_TOLERANCE, widestStated(areas) ?? SEAM_TOLERANCE);
 
-/** The point of segment a–b nearest p. */
-function nearestOn(p: XY, a: XY, b: XY): XY {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const l2 = dx * dx + dy * dy;
-  const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
-  return [a[0] + dx * t, a[1] + dy * t];
-}
-
-/**
- * Whether (x, y), in none of the areas, lies in a hairline: a gap across it no wider than a
- * seam one of the two areas bounding it states (`CoverAreas.seamOf`). Where three areas meet
- * with a hairline between each two, the line followed across one seam crosses the next, and
- * its point there lies in a hairline, not open water. The gap is measured from the nearest edge
- * (within half the widest seam stated) straight away from it to the next edge, from every edge
- * at that distance, each with its own area's seam. Areas that state no seam read every gap
- * exactly.
- */
-export function inHairline(areas: CoverAreas, x: number, y: number): boolean {
-  const stated = widestStated(areas);
-  if (stated === undefined) {
-    return false;
-  }
-  const half = stated / 2;
-  const p: XY = [x, y];
-  const box: Rect = { minX: x - half, minY: y - half, maxX: x + half, maxY: y + half };
-  let nearest: { d: number; c: XY; k: number }[] = [];
-  for (let k = 0; k < areas.count; k++) {
-    areas.edgesNear(k, box, 0, (a, b) => {
-      const c = nearestOn(p, a, b);
-      const d = Math.hypot(x - c[0], y - c[1]);
-      const best = nearest[0]?.d ?? half;
-      if (d < best) {
-        nearest = [{ d, c, k }];
-      } else if (d === best) {
-        nearest.push({ d, c, k });
-      }
-      return true;
-    });
-  }
-  return nearest.some((near) => {
-    if (near.d === 0) {
-      return true;
-    }
-    const own = areas.seamOf?.(near.k) ?? 0;
-    const u: XY = [(x - near.c[0]) / near.d, (y - near.c[1]) / near.d];
-    const far = stated - near.d;
-    const hit = firstCrossing(p, [x + u[0] * far, y + u[1] * far], areas);
-    return hit !== undefined && near.d + hit.t * far <= Math.max(own, areas.seamOf?.(hit.k) ?? 0);
-  });
-}
-
 /** An edge of area k that bounds it on one side: the other side, `outward`, +1 left, −1 right. */
 export interface SeamEdge {
   a: XY;
@@ -193,13 +156,69 @@ function frame(e: SeamEdge, t: number): { n: XY; f: XY } {
 }
 
 /**
- * Whether the water beside edge `e` of area k, at the fraction `t` along it, is open: no area
- * starts across the gap from it within a seam (`seamAt`) of the edge's area or of the area
- * entered, measured from the edge itself along its outward normal out to `reach`, the widest
- * seam of any area; and it is no hairline (`inHairline`) the line a seam out crosses between
- * two edges no farther apart than the widest seam stated (`widest`). A thin area within the seam
- * closes the gap however thin; a gap past the seam is open however near another area lies
- * beside it; a hairline is a cross-section, never a stretch of open water along the edge.
+ * The seam an edge's gap is read by on its own side, at `f`: the widest of the areas just inside
+ * it there. A coincident copy of a boundary, stating no seam or another, then reads it alike
+ * whichever comes first.
+ */
+function ownSeam(areas: CoverAreas, e: SeamEdge, f: XY, n: XY): number {
+  return seamHolding(areas, f[0] - n[0] * BESIDE, f[1] - n[1] * BESIDE) ?? seamAt(areas, e.k);
+}
+
+/**
+ * The stretch of the line `seam` out from edge `e` that holds the fraction `t` (in no area),
+ * between where it leaves an area before t and enters one after it, each with the widest seam
+ * of the areas there; undefined when it does not within `widest` of t on both sides.
+ */
+function crossSection(
+  areas: CoverAreas,
+  e: SeamEdge,
+  [t, seam]: [number, number],
+  widest: number
+): { length: number; seam: number } | undefined {
+  const { n } = frame(e, t);
+  const lo = Math.max(0, t - widest / e.len);
+  const hi = Math.min(1, t + widest / e.len);
+  const point = (u: number): XY => {
+    const { f } = frame(e, u);
+    return [f[0] + n[0] * seam, f[1] + n[1] * seam];
+  };
+  const ts = edgeCrossings(point(lo), point(hi), areas).map((x) => lo + (hi - lo) * x.t);
+  const step = BESIDE / e.len;
+  const side = (u: number): number | undefined => {
+    const [x, y] = point(u);
+    return seamHolding(areas, x, y);
+  };
+  let before: { u: number; seam: number } | undefined;
+  for (const u of ts.filter((x) => x <= t).sort((x, y) => y - x)) {
+    const held = side(u - step);
+    if (held !== undefined) {
+      before = { u, seam: held };
+      break;
+    }
+  }
+  let after: { u: number; seam: number } | undefined;
+  for (const u of ts.filter((x) => x >= t).sort((x, y) => x - y)) {
+    const held = side(u + step);
+    if (held !== undefined) {
+      after = { u, seam: held };
+      break;
+    }
+  }
+  return before && after
+    ? { length: (after.u - before.u) * e.len, seam: Math.max(before.seam, after.seam) }
+    : undefined;
+}
+
+/**
+ * Whether the water beside edge `e`, at the fraction `t` along it, is open: no area starts
+ * across the gap from it, measured from the edge itself along its outward normal out to
+ * `reach` (the widest seam of any area), within the seam of the edge's side (`ownSeam`) or of
+ * the area entered; and the line that seam out does not cross a hairline there, a stretch in
+ * no area between two areas no longer than the seam of either (`crossSection`). The hairline's
+ * stretch is never shorter than its width, so one no wider than a seam closes only where it is
+ * crossed within one; it is the same all along an interval of `seamCuts`. A thin area within
+ * the seam closes the gap however thin; a gap past the seam is open however near another area
+ * lies beside it.
  */
 export function seamOpenAt(
   areas: CoverAreas,
@@ -208,35 +227,18 @@ export function seamOpenAt(
   c: { reach: number; widest: number }
 ): boolean {
   const { n, f } = frame(e, t);
-  const seam = seamAt(areas, e.k);
+  const own = ownSeam(areas, e, f, n);
   const s: XY = [f[0] + n[0] * BESIDE, f[1] + n[1] * BESIDE];
   if (someInside(areas, s[0], s[1])) {
     return false;
   }
   const far = c.reach - BESIDE;
-  const hit = firstCrossing(s, [s[0] + n[0] * far, s[1] + n[1] * far], areas);
-  if (hit && BESIDE + hit.t * far <= Math.max(seam, seamAt(areas, hit.k))) {
+  const hit = firstEntry(s, [s[0] + n[0] * far, s[1] + n[1] * far], areas);
+  if (hit && BESIDE + hit.t * far <= Math.max(own, hit.seam)) {
     return false;
   }
-  // The stretch of the line a seam out that holds t, between two of its crossings: a
-  // cross-section no longer than the widest seam, so both lie within that of t.
-  const w = c.widest / e.len;
-  const lo = Math.max(0, t - w);
-  const hi = Math.min(1, t + w);
-  const p: XY = [
-    e.a[0] + (e.b[0] - e.a[0]) * lo + n[0] * seam,
-    e.a[1] + (e.b[1] - e.a[1]) * lo + n[1] * seam
-  ];
-  const q: XY = [
-    e.a[0] + (e.b[0] - e.a[0]) * hi + n[0] * seam,
-    e.a[1] + (e.b[1] - e.a[1]) * hi + n[1] * seam
-  ];
-  const ts = edgeCrossings(p, q, areas).map((x) => lo + (hi - lo) * x.t);
-  const before = Math.max(...ts.filter((x) => x <= t));
-  const after = Math.min(...ts.filter((x) => x >= t));
-  const across =
-    Number.isFinite(before) && Number.isFinite(after) && (after - before) * e.len <= c.widest;
-  return !(across && inHairline(areas, f[0] + n[0] * seam, f[1] + n[1] * seam));
+  const across = crossSection(areas, e, [t, own], c.widest);
+  return !(across && across.length <= across.seam);
 }
 
 /** An area's edge near a seam edge's band, with its area's seam (`seamAt`). */
@@ -265,7 +267,7 @@ function bandOf(
   const along = (x: number, y: number): number =>
     (((x - e.a[0]) * dx + (y - e.a[1]) * dy) / (e.len * e.len) - t0) / (t1 - t0);
   const out = (x: number, y: number): number => (x - e.a[0]) * n[0] + (y - e.a[1]) * n[1];
-  const corners = [at(t0, 0), at(t1, 0), at(t0, reach), at(t1, reach)];
+  const corners = [at(t0, -BESIDE), at(t1, -BESIDE), at(t0, reach), at(t1, reach)];
   const box: Rect = {
     minX: Math.min(...corners.map((p) => p[0])),
     minY: Math.min(...corners.map((p) => p[1])),
@@ -278,7 +280,7 @@ function bandOf(
     const [oc, od] = [out(c[0], c[1]), out(d[0], d[1])];
     const [mc, md] = [along(c[0], c[1]), along(d[0], d[1])];
     return !(
-      (oc < 0 && od < 0) ||
+      (oc < -BESIDE && od < -BESIDE) ||
       (oc > reach && od > reach) ||
       (mc < 0 && md < 0) ||
       (mc > 1 && md > 1)
@@ -321,11 +323,13 @@ function seamCrossings(edges: readonly BandEdge[]): XY[] {
 
 /**
  * The fractions along the stretch t0–t1 of edge `e` (0 to 1 of the stretch) between which
- * `seamOpenAt` holds alike: where the lines just beside the edge, at each seam's distance out
- * and at `reach` cross an area's edge (an area starting there, a gap passing a seam's width, a
- * hairline's bounds); where an area's vertex lies in the band out to `reach`; and where two
- * areas' edges cross in it (the area the normal enters first changes). Between two of them the
- * normal meets the same edge first, nearer or farther than each seam alike.
+ * `seamOpenAt` holds alike: where the lines just inside and just beside the edge, at each
+ * seam's distance out and at `reach` cross an area's edge (the areas on the edge's side, an
+ * area starting there, a gap passing a seam's width, a hairline's stretch ending); where an
+ * area's vertex lies in the band out to `reach`; and where two areas' edges of different seams
+ * cross in it (the area the normal enters first changes). Between two of them the normal meets
+ * the same edge first, nearer or farther than each seam alike, and the line a seam out lies
+ * in the same stretch.
  */
 export function seamCuts(
   areas: CoverAreas,
@@ -336,9 +340,9 @@ export function seamCuts(
 ): number[] {
   const { at, along, out, edges } = bandOf(areas, e, [t0, t1], reach);
   // Where the lines beside the edge, at each seam's distance out and at `reach`, cross them.
-  const offsets = [...new Set([BESIDE, SEAM_TOLERANCE, ...statedSeams(areas), reach])].filter(
-    (v) => v <= reach
-  );
+  const offsets = [
+    ...new Set([-BESIDE, BESIDE, SEAM_TOLERANCE, ...statedSeams(areas), reach])
+  ].filter((v) => v <= reach);
   const cuts: number[] = [];
   for (const v of offsets) {
     const p = at(t0, v);
@@ -353,7 +357,7 @@ export function seamCuts(
   // The band's vertices, and where its edges of different seams cross.
   for (const [x, y] of [...edges.flatMap(({ c, d }) => [c, d]), ...seamCrossings(edges)]) {
     const o = out(x, y);
-    if (o >= 0 && o <= reach) {
+    if (o >= -BESIDE && o <= reach) {
       cuts.push(along(x, y));
     }
   }

@@ -249,6 +249,13 @@ describe("a seam between two depth areas is not land", () => {
     expect(depthAlong(alone, [east(-40), AT[1]], [east(50), AT[1]])).toBe(-Infinity);
   });
 
+  test("0.5 m apart, two copies of one side, one stating the seam: water, whichever comes first", () => {
+    const [west, eastward] = sides(0.5);
+    const stated = { ...(west as ChartFeature), seam: 1.5 };
+    seamIsWater([stated, west as ChartFeature, eastward as ChartFeature]);
+    seamIsWater([west as ChartFeature, stated, eastward as ChartFeature]);
+  });
+
   test("an area laid over another, as a dredged channel over its depth area", () => {
     const store = buildPyramid(
       cell([area(BOX, 3), area([east(-20), BOX[1], east(20), BOX[3]], 2.7, { dredged: true })]),

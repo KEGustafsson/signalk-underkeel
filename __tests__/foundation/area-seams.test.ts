@@ -1,6 +1,7 @@
 import type { Rect, XY } from "../../src/foundation/geo";
 import type { CoverAreas } from "../../src/foundation/area-cover";
-import { areasCover, inHairline } from "../../src/foundation/area-cover";
+import { areasCover } from "../../src/foundation/area-cover";
+import { seamOpenAt } from "../../src/foundation/area-seam";
 import type { PolygonGeom } from "../../src/foundation/geometry";
 import { pointInPolygon } from "../../src/foundation/geometry";
 
@@ -189,8 +190,8 @@ describe("hairlines between areas", () => {
     expect(areasCover(areas([west, thin]), tile)).toBe(false);
   });
 
-  test("a hairline does not depend on which of two areas at one distance comes first", () => {
-    // Two areas west of x = 0, one stating no seam, one 1.5 m; an area east of x = 1 stating none.
+  test("a coincident copy of a boundary does not change the reading, whichever comes first", () => {
+    // Two copies of the area west of x = 0, one stating a 1.5 m seam, one none; east of x = 1.
     const west = poly([
       [-20, -20],
       [0, -20],
@@ -203,23 +204,52 @@ describe("hairlines between areas", () => {
       [20, 20],
       [1, 20]
     ]);
-    expect(inHairline(areas([west, west, east], [undefined, 1.5, undefined]), 0.3, 0)).toBe(true);
-    expect(inHairline(areas([west, west, east], [1.5, undefined, undefined]), 0.3, 0)).toBe(true);
-    expect(inHairline(areas([west, west, east], [undefined, undefined, 0.5]), 0.3, 0)).toBe(false);
+    const tile: Rect = { minX: -4.75, minY: -2.5, maxX: 0.25, maxY: 2.5 };
+    expect(areasCover(areas([west, east], [1.5, undefined]), tile)).toBe(true);
+    expect(areasCover(areas([west, west, east], [1.5, undefined, undefined]), tile)).toBe(true);
+    expect(areasCover(areas([west, west, east], [undefined, 1.5, undefined]), tile)).toBe(true);
+    // Neither stating one: 1 m is open water.
+    expect(areasCover(areas([west, west, east], [undefined, undefined, 0.5]), tile)).toBe(false);
   });
 
-  test("a point is in a hairline only within half the seam of an edge", () => {
-    const a = areas([WEST, EAST], 1.5);
-    expect(inHairline(a, 0.05, -3)).toBe(true);
-    expect(inHairline(a, 0.05, 3)).toBe(false);
-    expect(inHairline(areas([WEST, EAST]), 0.05, -3)).toBe(false);
-    // Near an edge, but the gap across is wider than the seam: no hairline.
-    const wide = poly([
-      [2, -20],
-      [20, -20],
-      [20, 0],
-      [2, 0]
+  test("a gap is closed only by an area the normal enters, not one it touches at a vertex", () => {
+    const west = poly([
+      [-20, -20],
+      [0, -20],
+      [0, 20],
+      [-20, 20]
     ]);
-    expect(inHairline(areas([WEST, wide], 1.5), 1.5, -3)).toBe(false);
+    // A triangle whose tip at (1, 0) the normal from (0, 0) touches, all else above y = 0.
+    const touched = poly([
+      [1, 0],
+      [3, 5],
+      [0.5, 5]
+    ]);
+    const edge = { a: [0, -20] as XY, b: [0, 20] as XY, len: 40, outward: -1, k: 0 };
+    const read = { reach: 1.5, widest: 1.5 };
+    expect(seamOpenAt(areas([west, touched], [1.5, undefined]), edge, 0.5, read)).toBe(true);
+    // The tip below y = 0 as well: the normal enters it at 1 m, within the seam.
+    const entered = poly([
+      [1, -1],
+      [3, 5],
+      [0.5, 5]
+    ]);
+    expect(seamOpenAt(areas([west, entered], [1.5, undefined]), edge, 0.5, read)).toBe(false);
+  });
+
+  test("a hairline is crossed within the seam or not at all", () => {
+    // West and east (1.5 m seams) 1.6 m apart below y = 0, north above y = 0.1: the line 1.5 m
+    // out from north's edge crosses a gap 1.6 m wide, no hairline.
+    const wide = [
+      WEST,
+      poly([
+        [1.6, -20],
+        [20, -20],
+        [20, 0],
+        [1.6, 0]
+      ]),
+      NORTH
+    ];
+    expect(areasCover(areas(wide, 1.5), TILE)).toBe(false);
   });
 });

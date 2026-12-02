@@ -13,7 +13,7 @@ import {
   widestStated
 } from "./area-seam";
 
-export { inHairline, SEAM_TOLERANCE, seamAt, widestSeam } from "./area-seam";
+export { SEAM_TOLERANCE, seamAt, widestSeam } from "./area-seam";
 
 /** Whether areas together cover a rectangle, gaps of SEAM_TOLERANCE between them aside. */
 
@@ -113,6 +113,10 @@ function seamCovered(
   const ts = crossings(p, q, areas);
   let settled = true;
   for (let i = 0; i + 1 < ts.length; i++) {
+    // A stretch of no length, two crossings at one point, holds no water.
+    if ((ts[i + 1] as number) <= (ts[i] as number)) {
+      continue;
+    }
     const m = ((ts[i] as number) + (ts[i + 1] as number)) / 2;
     if (someInside(areas, p[0] + (q[0] - p[0]) * m, p[1] + (q[1] - p[1]) * m)) {
       continue;
@@ -127,6 +131,9 @@ function seamCovered(
   }
   const cuts = [0, 1, ...seamCuts(areas, edge, t0, t1, seams.reach)].sort((x, y) => x - y);
   for (let i = 0; i + 1 < cuts.length; i++) {
+    if ((cuts[i + 1] as number) <= (cuts[i] as number)) {
+      continue;
+    }
     const m = ((cuts[i] as number) + (cuts[i + 1] as number)) / 2;
     if (seamOpenAt(areas, edge, t0 + (t1 - t0) * m, seams)) {
       return false;
