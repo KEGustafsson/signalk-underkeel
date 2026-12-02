@@ -492,11 +492,18 @@ export function ringEdgesNear(
   return go;
 }
 
-/** The polygons as area-cover.ts `areasCover` reads them, only the edges near a rectangle walked. */
-export function coverAreas(polys: readonly PolygonIndex[], seam?: number): CoverAreas {
+/** Each polygon's seam, as its cell states it (`FeatureBase.seam`). */
+type Seams = readonly (number | undefined)[];
+
+/**
+ * The polygons as area-cover.ts `areasCover` reads them, only the edges near a rectangle walked.
+ * `seams[k]` is the seam polygon k's cell states (`FeatureBase.seam`); none, or no `seams`, for
+ * a cell that states none.
+ */
+export function coverAreas(polys: readonly PolygonIndex[], seams?: Seams): CoverAreas {
   return {
     count: polys.length,
-    ...(seam !== undefined && { seam }),
+    ...(seams?.some((s) => s !== undefined) && { seamOf: (k: number) => seams[k] }),
     inside: (k, x, y) => inPolygon(x, y, polys[k] as PolygonIndex),
     edgesNear: (k, r, margin, each) => {
       const p = polys[k] as PolygonIndex;

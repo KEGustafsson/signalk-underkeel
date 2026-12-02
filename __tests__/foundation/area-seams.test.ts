@@ -9,10 +9,12 @@ import { pointInPolygon } from "../../src/foundation/geometry";
  * meet, simplified apart, leave a gap a few centimetres wide between each two. Mercator metres.
  */
 
-function areas(polys: PolygonGeom[], seam?: number): CoverAreas {
+/** The polygons as `areasCover` reads them; `seam` the seam each states, one for all or each its own. */
+function areas(polys: PolygonGeom[], seam?: number | (number | undefined)[]): CoverAreas {
+  const seams = Array.isArray(seam) ? seam : polys.map(() => seam);
   return {
     count: polys.length,
-    ...(seam !== undefined && { seam }),
+    ...(seams.some((x) => x !== undefined) && { seamOf: (k: number) => seams[k] }),
     inside: (k, x, y) => pointInPolygon([x, y], polys[k] as PolygonGeom),
     edgesNear: (k, _r, _m, each) => {
       const p = polys[k] as PolygonGeom;
@@ -68,10 +70,71 @@ describe("hairlines between areas", () => {
     expect(areasCover(areas([WEST, far, NORTH], 1.5), TILE)).toBe(false);
   });
 
+  test("a gap wider than the seam but within half again of it is open water", () => {
+    // West of x = 0 and east of x = 2, both past the tile north and south: a gap of 2 m. The
+    // line 1.5 m out from either lies 0.5 m from the other, but the gap is wider than 1.5 m.
+    const east2 = poly([
+      [2, -20],
+      [20, -20],
+      [20, 20],
+      [2, 20]
+    ]);
+    const west = poly([
+      [-20, -20],
+      [0, -20],
+      [0, 20],
+      [-20, 20]
+    ]);
+    expect(areasCover(areas([west, east2], 1.5), TILE)).toBe(false);
+    // 1.4 m: a seam.
+    const east14 = poly([
+      [1.4, -20],
+      [20, -20],
+      [20, 20],
+      [1.4, 20]
+    ]);
+    expect(areasCover(areas([west, east14], 1.5), TILE)).toBe(true);
+  });
+
+  test("a gap takes a seam only from an area that bounds it, never another cell's", () => {
+    const west = poly([
+      [-20, -20],
+      [0, -20],
+      [0, 20],
+      [-20, 20]
+    ]);
+    const east = poly([
+      [1, -20],
+      [20, -20],
+      [20, 20],
+      [1, 20]
+    ]);
+    // An Open Data Charts area away off the tile, its cell's seam 1.5 m.
+    const away = poly([
+      [100, 100],
+      [120, 100],
+      [120, 120],
+      [100, 120]
+    ]);
+    // Two ENC areas 1 m apart: open water, whatever another cell states.
+    expect(areasCover(areas([west, east, away], [undefined, undefined, 1.5]), TILE)).toBe(false);
+    // An ENC area 1 m from an Open Data Charts area: the gap is that cell's seam to tell.
+    expect(areasCover(areas([west, east], [undefined, 1.5]), TILE)).toBe(true);
+    expect(areasCover(areas([west, east], [1.5, undefined]), TILE)).toBe(true);
+  });
+
   test("a point is in a hairline only within half the seam of an edge", () => {
     const a = areas([WEST, EAST], 1.5);
     expect(inHairline(a, 0.05, -3)).toBe(true);
     expect(inHairline(a, 0.05, 3)).toBe(false);
     expect(inHairline(areas([WEST, EAST]), 0.05, -3)).toBe(false);
+    // Near an edge, but the gap across is wider than the seam: no hairline.
+    const wide = poly([
+      [2, -20],
+      [20, -20],
+      [20, 0],
+      [2, 0]
+    ]);
+    expect(inHairline(areas([WEST, wide], 1.5), 1.5, -3)).toBe(false);
   });
 });

@@ -151,13 +151,56 @@ function runTo(l: Position[], first: boolean): Position[] {
   return out;
 }
 
-/** Whether the straight way a–b crosses a fairway area halfway: then the gap is no gap. */
+/** Where segment a–b crosses segment c–d, as a fraction along a–b; undefined when it does not. */
+function crossingAt(a: Position, b: Position, c: Position, d: Position): number | undefined {
+  const [ax, ay, bx, by] = [a[0], a[1], b[0], b[1]] as number[] as [number, number, number, number];
+  const [cx, cy, dx, dy] = [c[0], c[1], d[0], d[1]] as number[] as [number, number, number, number];
+  const rx = bx - ax;
+  const ry = by - ay;
+  const sx = dx - cx;
+  const sy = dy - cy;
+  const den = rx * sy - ry * sx;
+  if (den === 0) {
+    return undefined;
+  }
+  const t = ((cx - ax) * sy - (cy - ay) * sx) / den;
+  const u = ((cx - ax) * ry - (cy - ay) * rx) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : undefined;
+}
+
+/**
+ * Whether the straight way a–b crosses a fairway area between the areas its ends lie in: then
+ * the gap is no gap, or more than one. The way is cut where it crosses an area's edge, and each
+ * stretch but the first and the last, which run in or up to the ends' own areas, is swept when
+ * its middle lies in an area.
+ */
 const sweptBetween = (areas: readonly GeoJsonFeature[], a: Position, b: Position): boolean => {
-  const mid = [
-    ((a[0] as number) + (b[0] as number)) / 2,
-    ((a[1] as number) + (b[1] as number)) / 2
+  const ts = [0, 1];
+  for (const f of areas) {
+    for (const ring of polygonsOf(f).flat()) {
+      for (let i = 1; i < ring.length; i++) {
+        const t = crossingAt(a, b, ring[i - 1] as Position, ring[i] as Position);
+        if (t !== undefined) {
+          ts.push(t);
+        }
+      }
+    }
+  }
+  ts.sort((x, y) => x - y);
+  const at = (t: number): Position => [
+    (a[0] as number) + ((b[0] as number) - (a[0] as number)) * t,
+    (a[1] as number) + ((b[1] as number) - (a[1] as number)) * t
   ];
-  return areas.some((f) => polygonsOf(f).some((rings) => inPolygon(mid, rings)));
+  const inArea = (p: Position): boolean =>
+    areas.some((f) => polygonsOf(f).some((rings) => inPolygon(p, rings)));
+  for (let i = 1; i + 2 < ts.length; i++) {
+    const t0 = ts[i] as number;
+    const t1 = ts[i + 1] as number;
+    if (t1 > t0 && inArea(at((t0 + t1) / 2))) {
+      return true;
+    }
+  }
+  return false;
 };
 
 /**

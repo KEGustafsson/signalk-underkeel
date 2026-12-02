@@ -1,9 +1,10 @@
 import type { Rect, XY } from "../foundation/geo";
-import { inHairline, SEAM_TOLERANCE } from "../foundation/area-cover";
+import type { CoverAreas } from "../foundation/area-cover";
+import { sideCovered, widestSeam } from "../foundation/area-cover";
 import { segmentIntersectsRect, segmentRectSpan } from "../foundation/geometry";
 import type { PolygonIndex, RingIndex } from "./polygon-index";
 import { coverAreas, inPolygon, ringEdgesNear } from "./polygon-index";
-import { inWorld, seamOf } from "./tile-hits";
+import { inWorld, seamsOf } from "./tile-hits";
 
 /**
  * The shore of a cell that charts no land (the Traficom WFS): there the land is what the depth
@@ -43,13 +44,17 @@ interface Edge {
   bx: number;
   by: number;
   sides: number;
+  /** A polygon the edge bounds, by index in `Shore.polys`: the first on its `sides`. */
+  k: number;
 }
 
 /** The depth areas reaching a tile, and their edges in it that bound an area on one side only. */
 export interface Shore {
   polys: readonly PolygonIndex[];
-  /** The widest gap between the areas read as a seam, Mercator metres (`FeatureBase.seam`). */
-  seam: number;
+  /** The polygons as `areasCover` reads them, each with its own cell's seam (`FeatureBase.seam`). */
+  areas: CoverAreas;
+  /** The widest gap beside any of them read as a seam (`widestSeam`). */
+  reach: number;
   /** Undefined when an edge in the tile is too short to match: `areasCover` then decides. */
   alone: Edge[] | undefined;
 }
@@ -78,7 +83,7 @@ function turnsLeft(ri: RingIndex): boolean {
  * Adds the edge p→q, its polygon on its `left` or right, to `edges`: one entry for edges that
  * run between the same two vertices. False for one too short to match.
  */
-function addEdge(edges: Edge[], p: XY, q: XY, left: boolean, rect: Rect): boolean {
+function addEdge(edges: Edge[], p: XY, q: XY, left: boolean, rect: Rect, k: number): boolean {
   const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
   if (len === 0 || !segmentIntersectsRect(p, q, rect)) {
     return true;
@@ -96,7 +101,7 @@ function addEdge(edges: Edge[], p: XY, q: XY, left: boolean, rect: Rect): boolea
       return true;
     }
   }
-  edges.push({ ax: a[0], ay: a[1], bx: b[0], by: b[1], sides: side });
+  edges.push({ ax: a[0], ay: a[1], bx: b[0], by: b[1], sides: side, k });
   return true;
 }
 
@@ -107,37 +112,39 @@ function addEdge(edges: Edge[], p: XY, q: XY, left: boolean, rect: Rect): boolea
 export function shoreOf(
   polys: readonly PolygonIndex[],
   rect: Rect,
-  seam: number = SEAM_TOLERANCE
+  seams?: readonly (number | undefined)[]
 ): Shore {
+  const areas = coverAreas(polys, seams);
+  const reach = widestSeam(areas);
   const edges: Edge[] = [];
   let matched = true;
-  for (const p of polys) {
+  for (const [k, p] of polys.entries()) {
     const rings: [RingIndex, boolean][] = [
       [p.outer, turnsLeft(p.outer)],
       ...p.holes.map((h): [RingIndex, boolean] => [h, !turnsLeft(h)])
     ];
     for (const [ring, left] of rings) {
       ringEdgesNear(ring, rect, TOUCH_MARGIN, (a, b) => {
-        matched = addEdge(edges, a, b, left, rect);
+        matched = addEdge(edges, a, b, left, rect, k);
         return matched;
       });
       if (!matched) {
-        return { polys, seam, alone: undefined };
+        return { polys, areas, reach, alone: undefined };
       }
     }
   }
-  return { polys, seam, alone: edges.filter((e) => e.sides !== (LEFT | RIGHT)) };
+  return { polys, areas, reach, alone: edges.filter((e) => e.sides !== (LEFT | RIGHT)) };
 }
 
 const inside = (polys: readonly PolygonIndex[], x: number, y: number): boolean =>
   polys.some((p) => inPolygon(x, y, p));
 
 /**
- * Whether no area holds the point SEAM_TOLERANCE off the middle of what `rect` holds of the
- * edge, on the side its own area is not: the areas then leave the tile open there by more than
- * a seam. A point of the line `areasCover` follows along that side, so open here is open there.
+ * Whether the areas leave the tile open beside the middle of what `rect` holds of the edge, on
+ * the side its own area is not, by more than a seam (area-cover.ts `sideCovered`, the test
+ * `areasCover` makes along that side, so open here is open there).
  */
-function openBeside(e: Edge, polys: readonly PolygonIndex[], rect: Rect, seam: number): boolean {
+function openBeside(e: Edge, shore: Shore, rect: Rect): boolean {
   const span = segmentRectSpan([e.ax, e.ay], [e.bx, e.by], rect);
   if (!span) {
     return false;
@@ -147,11 +154,9 @@ function openBeside(e: Edge, polys: readonly PolygonIndex[], rect: Rect, seam: n
   const len = Math.hypot(dx, dy);
   const out = e.sides === LEFT ? -1 : 1;
   const t = (span[0] + span[1]) / 2;
-  const x = e.ax + dx * t + (-dy / len) * seam * out;
-  const y = e.ay + dy * t + (dx / len) * seam * out;
-  return (
-    !inside(polys, x, y) && !(seam > SEAM_TOLERANCE && inHairline(coverAreas(polys, seam), x, y))
-  );
+  const f: XY = [e.ax + dx * t, e.ay + dy * t];
+  const n: XY = [(-dy / len) * out, (dx / len) * out];
+  return !sideCovered(shore.areas, f, n, e.k, shore.reach);
 }
 
 const edgesIn = (edges: readonly Edge[], rect: Rect): Edge[] =>
@@ -181,9 +186,7 @@ export function shoreAt(shore: Shore, rect: Rect, covers: (rect: Rect) => boolea
     const cy = (rect.minY + rect.maxY) / 2;
     return inside(shore.polys, cx, cy) ? COVERED : OPEN;
   }
-  return near.some((e) => openBeside(e, shore.polys, rect, shore.seam)) || !covers(rect)
-    ? MIXED
-    : COVERED;
+  return near.some((e) => openBeside(e, shore, rect)) || !covers(rect) ? MIXED : COVERED;
 }
 
 /** A tile's depth areas in a cell that charts no land, and their edges in it. */
@@ -200,7 +203,7 @@ const gathered = <H extends Reaching>(areas: H[], rect: Rect): ShoreIn<H> => ({
   edges: shoreOf(
     areas.flatMap((h) => h.item.shape ?? []),
     rect,
-    seamOf(areas) ?? SEAM_TOLERANCE
+    seamsOf(areas)
   )
 });
 

@@ -89,22 +89,21 @@ export function classify(items: Item[], rect: Rect): Hit[] {
 /** `areasCoverRect` over the hits' areas, through their indexed polygons. */
 export function hitsCover(hits: Hit[], rect: Rect): boolean {
   const polys = hits.flatMap((h) => h.item.shape ?? []);
-  return areasCover(coverAreas(polys, seamOf(hits)), inWorld(rect));
+  return areasCover(coverAreas(polys, seamsOf(hits)), inWorld(rect));
 }
 
 /**
- * The widest seam the hits' cells allow (`FeatureBase.seam`), when one states one: a gap
- * between an Open Data Charts cell's areas and another's is that cell's to tell.
+ * The seam each of the hits' polygons takes from its own cell (`FeatureBase.seam`), in the
+ * order of `hits.flatMap(shape)`; undefined when no cell states one. A gap is a seam only by an
+ * area that bounds it (area-cover.ts `sideCovered`), never by another cell's.
  */
-export function seamOf(hits: readonly { item: { f: { seam?: number } } }[]): number | undefined {
-  let seam: number | undefined;
-  for (const h of hits) {
-    const s = h.item.f.seam;
-    if (s !== undefined && (seam === undefined || s > seam)) {
-      seam = s;
-    }
+export function seamsOf(
+  hits: readonly { item: { shape?: readonly unknown[] | undefined; f: { seam?: number } } }[]
+): (number | undefined)[] | undefined {
+  if (!hits.some((h) => h.item.f.seam !== undefined)) {
+    return undefined;
   }
-  return seam;
+  return hits.flatMap((h) => (h.item.shape ?? []).map(() => h.item.f.seam));
 }
 
 /** A depth area: a polygon of charted depth, not a hazard's. */

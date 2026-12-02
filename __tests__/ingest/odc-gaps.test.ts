@@ -85,6 +85,22 @@ describe("an Open Data Charts fairway's gaps", () => {
     expect(layers.FAIRWAYGAP).toBeUndefined();
   });
 
+  test("a gap with another swept area across it, off its middle, is not bridged", () => {
+    // The ends 100 m apart, another fairway's area 20–30 m from the west end: the gap's middle
+    // is clear of it, but the way across is not one gap.
+    const east = rect(100, -18, 500, 18);
+    const across = rect(20, -40, 30, 40);
+    const props = named("Kanal A");
+    const clear = odcLineLayers([WEST, east], [area(WEST, props), area(east, props)], BOX);
+    expect(clear.FAIRWAYGAP?.features).toHaveLength(1);
+    const swept = odcLineLayers(
+      [WEST, east],
+      [area(WEST, props), area(east, props), area(across, named("Kanal B"))],
+      BOX
+    );
+    expect(swept.FAIRWAYGAP).toBeUndefined();
+  });
+
   test("with no lines to bridge, nothing is drawn", () => {
     expect(odcFairwayGaps([], [area(WEST, {})])).toEqual({ bridges: [], strips: [] });
   });
