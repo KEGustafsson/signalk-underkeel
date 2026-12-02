@@ -202,15 +202,11 @@ const ODC_FIELDS = {
   dredgedAreas: {
     type: "string",
     title: "Dredged and swept areas read as dredged",
-    enum: ["authorities", "all", "none"],
-    enumNames: [
-      "Fairway authorities' only (the FTIA in Finland)",
-      "All with a stated depth (waters whose open data you trust)",
-      "None: only add caution"
-    ],
-    default: "authorities",
+    enum: ["all", "none"],
+    enumNames: ["All with a stated depth", "None: only add caution"],
+    default: "all",
     description:
-      "A dredged area's depth replaces the depth area under it, as on an ENC; read otherwise, the shallower holds and a channel through a shoal reads at the shoal's depth. Fairways an authority publishes are read so by default; elsewhere the charts' dredged and swept areas come from open data without such a guarantee. Gaps of up to 150 m between two areas of one named fairway (under a bridge) are bridged along its centre line at the shallower depth either side."
+      "A dredged area's depth replaces the depth area under it, as on an ENC; read otherwise, the shallower holds and a channel through a shoal reads at the shoal's depth. By default every dredged or swept area the charts state a depth for is read so, in any country's charts; None reads them as plain depth areas. Gaps of up to 150 m between two areas of one named fairway (under a bridge) are bridged along its centre line at the shallower depth either side."
   }
 };
 

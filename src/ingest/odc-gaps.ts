@@ -5,14 +5,14 @@ import type { GeoJsonFeature, GeoJsonFeatureCollection } from "./s57-geojson";
 import type { Bbox, WfsFeature } from "./wfs-fetch";
 
 /**
- * Gaps in an authority's swept fairway on Open Data Charts (plan §4.2, decision 2026-12-01). The
- * FTIA publishes no swept area under a bridge (`fairway-gaps.ts`: at Lillholmen, Pargas, boat
- * route 3530 leaves about 70 m), and the Traficom WFS cell bridges the gap along the FTIA's
- * navigation line, whose own safe clearance depth answers for it. The charts carry the swept
- * areas but no navigation lines, here or in any other waters, so the centre lines derived from
+ * Gaps in a swept fairway on Open Data Charts (plan §4.2, decisions 2026-12-01 and 2026-12-02). A
+ * fairway's swept areas may stop under a bridge (in Finland the FTIA's do: `fairway-gaps.ts`, at
+ * Lillholmen, Pargas, boat route 3530 leaves about 70 m), and the Traficom WFS cell bridges the
+ * gap along the FTIA's navigation line, whose own safe clearance depth answers for it. The charts
+ * carry the swept areas but no navigation lines, in any waters, so the centre lines derived from
  * the areas (`fairway-centre.ts`) end on both sides. The areas read as dredged (`readAsDredged`
- * in `odc.ts`: an authority's, or every one the user trusts) are bridged: where two dead ends lie
- * at most GAP_MAX apart, each in an area of the same named fairway (`fairwayOf`) on the same reference
+ * in `odc.ts`: every one with a stated depth, unless the user reads none so) are bridged: where
+ * two dead ends lie at most GAP_MAX apart, each in an area of the same named fairway (`fairwayOf`) on the same reference
  * level, with no swept area between them, a line is drawn across: the last BRIDGE_RUN metres of
  * one, the first of the other. It carries the shallower of the two areas' swept depths as the
  * depth it is kept to, and `fairwayGaps` makes the strip along it as for the WFS cell: as wide
@@ -41,8 +41,8 @@ interface End {
 }
 
 /**
- * The level an area's swept depth is below: the one its INFORM states (the FTIA's `… below
- * MW2020`), else CELL_LEVEL, the cell's own, the same for every area that states none.
+ * The level an area's swept depth is below: the one its INFORM states (`… below MW2020`, as the
+ * FTIA's say), else CELL_LEVEL, the cell's own, the same for every area that states none.
  */
 export function referenceOfInform(inform: unknown): string {
   const m = typeof inform === "string" ? /below\s+(\S+?)\.?$/i.exec(inform.trim()) : null;
@@ -214,7 +214,7 @@ const sweptBetween = (
 };
 
 /**
- * The lines across the gaps of the authority fairway areas `areas` between the derived centre
+ * The lines across the gaps of the dredged fairway areas `areas` between the derived centre
  * lines' dead ends, and the strips along them (`FAIRWAYGAP`, `fairway-gaps.ts`).
  */
 export function odcFairwayGaps(
@@ -260,7 +260,7 @@ export function odcFairwayGaps(
 
 /**
  * The cell's line layers: the centre lines of the dredged and swept areas `fairways`
- * (`fairway-centre.ts`) with the lines across the authority fairway areas' gaps (`dredged`, the
+ * (`fairway-centre.ts`) with the lines across the dredged fairway areas' gaps (`dredged`, the
  * cell's DRGARE), and the strips along those (`FAIRWAYGAP`). None for no lines.
  */
 export function odcLineLayers(

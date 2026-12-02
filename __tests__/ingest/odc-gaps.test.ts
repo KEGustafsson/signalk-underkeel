@@ -125,19 +125,29 @@ describe("an Open Data Charts fairway's gaps", () => {
 });
 
 describe("which dredged and swept areas are read as dredged", () => {
-  const ftia = area(WEST, { LNAM: "ftia-fairway.1-e22n60" });
-  const open = area(WEST, { LNAM: "OSM00001" });
-  const noDepth = area(WEST, { LNAM: "OSM00002", DRVAL1: undefined });
+  // Areas of several producers, as Open Data Charts name them in their LNAM.
+  const sources = [
+    "ftia-fairway.1-e22n60",
+    "DE00001",
+    "SE00001",
+    "SHOM00001",
+    "OSM00001",
+    undefined
+  ];
+  const of = (lnam: string | undefined, depth: number | undefined) =>
+    area(WEST, { ...(lnam !== undefined && { LNAM: lnam }), DRVAL1: depth });
 
-  test("by default an authority's alone", () => {
-    expect(DEFAULT_DREDGED).toBe("authorities");
-    expect(readAsDredged(ftia, "authorities")).toBe(true);
-    expect(readAsDredged(open, "authorities")).toBe(false);
+  test("by default every one with a stated depth, whoever published it", () => {
+    expect(DEFAULT_DREDGED).toBe("all");
+    expect(sources.every((s) => readAsDredged(of(s, 3.2), DEFAULT_DREDGED))).toBe(true);
   });
 
-  test("with all, every one with a depth; with none, not one", () => {
-    expect(readAsDredged(open, "all")).toBe(true);
-    expect(readAsDredged(noDepth, "all")).toBe(false);
-    expect(readAsDredged(ftia, "none")).toBe(false);
+  test("one with no depth, or none above 0 m, states no guarantee and is a depth area", () => {
+    expect(sources.some((s) => readAsDredged(of(s, undefined), "all"))).toBe(false);
+    expect(sources.some((s) => readAsDredged(of(s, 0), "all"))).toBe(false);
+  });
+
+  test("with none, not one", () => {
+    expect(sources.some((s) => readAsDredged(of(s, 3.2), "none"))).toBe(false);
   });
 });

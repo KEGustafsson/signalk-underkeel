@@ -11,11 +11,12 @@ All notable changes to signalk-underkeel are documented here.
   read as land, in lines across open water; in the Turku archipelago they closed the passages
   from Parainen to Nauvo and to GK Port for the route planner. A tile's lines
   and areas now reach about 0.1 m past it, so neighbouring tiles' areas overlap.
-- Open Data Charts: the FTIA's fairway areas the charts carry (`ftia-fairway.*`, each swept to a
-  stated depth) are read as dredged areas, as the Traficom WFS cell reads the same fairways: the
-  depth area under one gives way to its depth. They keep the charts' assumed survey quality,
-  not a sweep's. Every other dredged or swept area of the charts stays a plain depth area. The
-  0 m area the charts lay over Stenskär's channel had left GK Port–Stenskär with no route.
+- Open Data Charts: a dredged or swept area with a stated depth is read as a dredged area, as on
+  an ENC, in any country's charts: the depth area under it gives way to its depth. Which areas
+  are read so follows the charts' own S-57 classes and depths, not a list of publishers, so the
+  rule is the same in Finland, Sweden, Germany or any other waters the charts cover. They keep
+  the charts' assumed survey quality, not a sweep's; one with no depth stays a plain depth area.
+  The 0 m area the charts lay over Stenskär's channel had left GK Port–Stenskär with no route.
 - Open Data Charts cells carry the centre lines of their dredged and swept areas as recommended
   tracks, marked derived, since the charts have no navigation lines: the route planner threads a
   fairway a few tens of metres wide, such as the 22.6 m Haverö–Högen strait west of Parainen,
@@ -31,9 +32,9 @@ All notable changes to signalk-underkeel are documented here.
   and Traficom WFS cells keep their 0.5 Mercator metre tolerance, as before. A gap takes the seam
   of an area that bounds it only: an Open Data Charts cell's seam never closes a gap between ENC
   areas.
-- **Dredged and swept areas read as dredged** (Open Data Charts settings): the fairway
-  authorities' (default), all with a stated depth, for other waters whose open data you trust, or
-  none. Changing it builds the boxes again.
+- **Dredged and swept areas read as dredged** (Open Data Charts settings): all with a stated
+  depth (default) or none. Changing it builds the boxes again. A setting saved as the former
+  "fairway authorities'" reads as the default.
 - A box or planning index built from Open Data Charts before these fixes is built again on the
   first start, though its charts have not changed.
 
