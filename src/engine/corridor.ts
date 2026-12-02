@@ -95,12 +95,23 @@ function alongGreatCircle(a: LonLat, b: LonLat, t: number): LonLat {
   return [Math.atan2(y, x) * deg, Math.atan2(z, Math.hypot(x, y)) * deg];
 }
 
+/** The last leg measured: a check asks for its gap and its rings several times over. */
+const last = {
+  gap: { a0: NaN, a1: NaN, b0: NaN, b1: NaN, value: 0 },
+  rings: { a0: NaN, a1: NaN, b0: NaN, b1: NaN, r: NaN, value: [] as LonLat[][] }
+};
+
 /** Upper bound of the gap between a leg's rhumb line and its great circle, metres. */
 export function greatCircleOffset(a: LonLat, b: LonLat): number {
+  const m = last.gap;
+  if (m.a0 === a[0] && m.a1 === a[1] && m.b0 === b[0] && m.b1 === b[1]) {
+    return m.value;
+  }
   let gap = 0;
   for (let i = 1; i < 8; i++) {
     gap = Math.max(gap, haversine(alongRhumb(a, b, i / 8), alongGreatCircle(a, b, i / 8)));
   }
+  last.gap = { a0: a[0], a1: a[1], b0: b[0], b1: b[1], value: gap };
   return gap;
 }
 
@@ -140,15 +151,23 @@ function chordGap(along: Line, a: LonLat, b: LonLat, points: LonLat[]): number {
  * on b, and each ring is widened by how far its line strays from the chord.
  */
 export function legCorridors(a: LonLat, b: LonLat, r: number): LonLat[][] {
+  // A leg's check reads its corridor through the index, again in swept water, and once more
+  // for the rules: the rings are the same each time, and no reader writes to them.
+  const m = last.rings;
+  if (m.a0 === a[0] && m.a1 === a[1] && m.b0 === b[0] && m.b1 === b[1] && m.r === r) {
+    return m.value;
+  }
   const n = Math.max(1, Math.ceil(haversine(a, b) / Math.max(SEGMENT_METRES, 4 * r)));
   const gap = greatCircleOffset(a, b);
   const apart = gap > Math.max(GREAT_CIRCLE_TOLERANCE, r / 4);
   const lines = apart ? [alongRhumb, alongGreatCircle] : [alongRhumb];
-  return lines.flatMap((along) => {
+  const value = lines.flatMap((along) => {
     const points = Array.from({ length: n + 1 }, (_, i) =>
       i === 0 ? a : i === n ? b : along(a, b, i / n)
     );
     const width = (apart ? r : r + gap) + chordGap(along, a, b, points);
     return points.slice(1).map((q, i) => corridorRing(points[i] as LonLat, q, width));
   });
+  last.rings = { a0: a[0], a1: a[1], b0: b[0], b1: b[1], r, value };
+  return value;
 }

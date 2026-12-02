@@ -30,7 +30,8 @@ import { queryWork } from "./work";
 /** Sampling step along a leg, ground metres. */
 const STEP = 0.5;
 
-interface Strip {
+/** A fairway gap strip: its polygons, Mercator, their bounds and the depth it is kept clear to. */
+export interface Strip {
   depth: number;
   cellRef: number;
   polygons: readonly PolygonGeom[];
@@ -70,19 +71,26 @@ function stripsNear(index: ChartIndex, r: Rect): Strip[] {
   });
 }
 
-/** Distance from `p` to the edge of `poly`, when `p` is inside it; else -1. */
+/**
+ * How far `p` lies from the edge of `poly`: positive inside it, negative outside. It changes by
+ * no more than the distance `p` moves.
+ */
 function clearance(p: XY, poly: PolygonGeom): number {
-  if (!pointInPolygon(p, poly)) {
-    return -1;
-  }
   let d = Infinity;
   for (const ring of [poly.outer, ...poly.holes]) {
     for (let i = 0; i < ring.length; i++) {
       d = Math.min(d, pointSegmentDistance(p, ring[i] as XY, ring[(i + 1) % ring.length] as XY));
     }
   }
-  return d;
+  return pointInPolygon(p, poly) ? d : -d;
 }
+
+/**
+ * A sample whose clearance is this far, Mercator metres, on either side of what it needs
+ * settles its neighbours within the rest of that margin: far above what rounding moves a
+ * distance by, a nanometre at these coordinates.
+ */
+const SETTLED_MARGIN = 1e-3;
 
 /** The fractions of segment a→b inside `r`, or undefined when it misses `r` (Liang–Barsky). */
 function fractionsIn(a: XY, b: XY, r: Rect): [number, number] | undefined {
@@ -116,7 +124,7 @@ function fractionsIn(a: XY, b: XY, r: Rect): [number, number] | undefined {
  * it lies inside one polygon of `strip`. Samples at most `step` apart each clear the edge by
  * `reach` and half their spacing: between two, every point is within half the spacing of one.
  */
-function spansIn(a: XY, b: XY, strip: Strip, reach: number, step: number): StripSpan[] {
+export function spansIn(a: XY, b: XY, strip: Strip, reach: number, step: number): StripSpan[] {
   const range = fractionsIn(a, b, strip.bounds);
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (range === undefined || length === 0) {
@@ -127,12 +135,26 @@ function spansIn(a: XY, b: XY, strip: Strip, reach: number, step: number): Strip
   const out: StripSpan[] = [];
   let open: number | undefined;
   let last = range[0];
+  const need = reach + spacing / 2;
+  const at = (k: number): number => range[0] + ((range[1] - range[0]) * k) / n;
   for (let k = 0; k <= n; k++) {
-    const t = range[0] + ((range[1] - range[0]) * k) / n;
+    const t = at(k);
     const p: XY = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    if (strip.polygons.some((poly) => clearance(p, poly) >= reach + spacing / 2)) {
+    let most = -Infinity;
+    for (const poly of strip.polygons) {
+      most = Math.max(most, clearance(p, poly));
+    }
+    // A clearance changes by at most the distance between two samples, so the samples within
+    // the margin this one has, over or under what it needs, pass or fail as it does: they are
+    // not measured.
+    const settled = Math.min(
+      n - k,
+      Math.max(0, Math.floor((Math.abs(most - need) - SETTLED_MARGIN) / spacing))
+    );
+    k += settled;
+    if (most >= need) {
       open ??= t;
-      last = t;
+      last = at(k);
       continue;
     }
     if (open !== undefined && last > open) {
