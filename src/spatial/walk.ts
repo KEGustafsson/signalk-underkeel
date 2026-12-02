@@ -22,7 +22,7 @@ export interface Walk {
   bounds: Rect;
   /** `bounds` grown by `buffer`: every tile within the buffer of the footprint lies in it. */
   hold: Rect;
-  vertex?: XY;
+  vertex: XY | undefined;
   /** Mercator reach of a tile without chart position, and of any tile at most. */
   buffer: number;
   /**
@@ -52,28 +52,30 @@ export interface Walk {
   rect: Rect;
   coveredDMin: number;
   cells: CellSet;
-  worst?: { z: number; x: number; y: number };
+  worst: { z: number; x: number; y: number } | undefined;
   visits: number;
-  risk?: { threshold: number; sigmaExtra: number };
+  risk: { threshold: number; sigmaExtra: number } | undefined;
   maxRisk: number;
-  riskTile?: {
-    v: NodeValues;
-    z: number;
-    x: number;
-    y: number;
-    risk: number;
-    chart?: Omit<ChartReach, "extent">;
-  };
+  riskTile:
+    | {
+        v: NodeValues;
+        z: number;
+        x: number;
+        y: number;
+        risk: number;
+        chart?: Omit<ChartReach, "extent">;
+      }
+    | undefined;
   stopWhenCertain: boolean;
   /**
    * With `sweptOnly` (`pyramid.ts`): whether a tile within the buffer is water no sweep or
    * dredging covers. A split tile carrying SWEPT or DREDGED is then descended, so every tile
    * taken answers for itself.
    */
-  sweptOnly?: boolean;
-  unswept?: boolean;
+  sweptOnly: boolean;
+  unswept: boolean;
   /** With chart position: the survey shadow around the footprint, searched on first use. */
-  shadow?: ShadowOf;
+  shadow: ShadowOf | undefined;
   /** The source of the last P counted beyond the buffer (`pyramid.ts` reachRisk). */
   reachSource: ChartReach["source"];
 }
