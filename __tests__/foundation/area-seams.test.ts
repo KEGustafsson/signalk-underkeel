@@ -237,6 +237,23 @@ describe("hairlines between areas", () => {
     expect(seamOpenAt(areas([west, entered], [1.5, undefined]), edge, 0.5, read)).toBe(false);
   });
 
+  test("a vertex on a straight edge does not change the reading of a hairline it ends over", () => {
+    // North's edge split at x = 0.05, over the hairline between west and east: the line 1.5 m out
+    // from the piece ending there crosses the hairline past the piece's end.
+    const split = poly([
+      [-20, 0.1],
+      [0.05, 0.1],
+      [20, 0.1],
+      [20, 20],
+      [-20, 20]
+    ]);
+    expect(areasCover(areas([WEST, EAST, split], 1.5), TILE)).toBe(true);
+    const edge = { a: [-20, 0.1] as XY, b: [0.05, 0.1] as XY, len: 20.05, outward: -1, k: 2 };
+    const read = { reach: 1.5, widest: 1.5 };
+    // Over the hairline, at x = 0.025, as on the unsplit edge.
+    expect(seamOpenAt(areas([WEST, EAST, split], 1.5), edge, 20.025 / 20.05, read)).toBe(false);
+  });
+
   test("a hairline is crossed within the seam or not at all", () => {
     // West and east (1.5 m seams) 1.6 m apart below y = 0, north above y = 0.1: the line 1.5 m
     // out from north's edge crosses a gap 1.6 m wide, no hairline.

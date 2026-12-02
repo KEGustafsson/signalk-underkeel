@@ -167,7 +167,9 @@ function ownSeam(areas: CoverAreas, e: SeamEdge, f: XY, n: XY): number {
 /**
  * The stretch of the line `seam` out from edge `e` that holds the fraction `t` (in no area),
  * between where it leaves an area before t and enters one after it, each with the widest seam
- * of the areas there; undefined when it does not within `widest` of t on both sides.
+ * of the areas there; undefined when it does not within `widest` of t on both sides. The line runs
+ * past the edge's ends: a vertex on a straight boundary, which leaves the area the same, must not
+ * leave the reading other, and a stretch reaching that far is too long to close anyway.
  */
 function crossSection(
   areas: CoverAreas,
@@ -176,8 +178,8 @@ function crossSection(
   widest: number
 ): { length: number; seam: number } | undefined {
   const { n } = frame(e, t);
-  const lo = Math.max(0, t - widest / e.len);
-  const hi = Math.min(1, t + widest / e.len);
+  const lo = t - widest / e.len;
+  const hi = t + widest / e.len;
   const point = (u: number): XY => {
     const { f } = frame(e, u);
     return [f[0] + n[0] * seam, f[1] + n[1] * seam];

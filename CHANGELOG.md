@@ -26,9 +26,11 @@ All notable changes to signalk-underkeel are documented here.
   charts alone, 12.88 nm, the same route as on the Traficom WFS with the FTIA's lines.
 - Open Data Charts: hairlines a few centimetres wide between the charts' areas, where each tile's
   areas are simplified apart, no longer read as land. One closed the swept fairway into Stenskär.
-  The charts draw their land, so a gap of up to about 0.75 m between their areas is read as a seam;
-  ENC and Traficom WFS cells keep their 0.5 m tolerance, as before. A gap takes the seam of an area
-  that bounds it only: an Open Data Charts cell's seam never closes a gap between ENC areas.
+  The charts draw their land, so a gap of up to five steps of a z15 tile's 4096-unit grid between
+  their areas, 1.49 Mercator metres (about 0.75 m on the ground at 60° N), is read as a seam; ENC
+  and Traficom WFS cells keep their 0.5 Mercator metre tolerance, as before. A gap takes the seam
+  of an area that bounds it only: an Open Data Charts cell's seam never closes a gap between ENC
+  areas.
 - **Dredged and swept areas read as dredged** (Open Data Charts settings): the fairway
   authorities' (default), all with a stated depth, for other waters whose open data you trust, or
   none. Changing it builds the boxes again.
