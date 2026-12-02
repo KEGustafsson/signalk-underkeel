@@ -187,6 +187,71 @@ export function sideCovered(
   return inHairline(areas, x, y);
 }
 
+/** Every seam the areas state, each once. */
+function statedSeams(areas: CoverAreas): number[] {
+  const out = new Set<number>();
+  for (let k = 0; areas.seamOf && k < areas.count; k++) {
+    const s = areas.seamOf(k);
+    if (s !== undefined) {
+      out.add(s);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Where along the stretch t0–t1 of edge a→b (as fractions of that stretch) what lies farther
+ * out than `seam`, up to `reach`, can change `sideCovered`: where an area's edge crosses the
+ * line at each stated seam's distance out, and at `reach`, as a gap there passes a seam's
+ * width; and where an area's vertex lies in that band, as the edge the probe meets changes.
+ * Between two of these, and the offset line's own crossings, the probe meets the same edge,
+ * nearer or farther than each seam alike.
+ */
+function fartherCuts(
+  e: { a: XY; dx: number; dy: number; len: number; outward: number; t0: number; t1: number },
+  seam: number,
+  reach: number,
+  areas: CoverAreas
+): number[] {
+  const { a, dx, dy, len, outward, t0, t1 } = e;
+  const ux = (-dy / len) * outward;
+  const uy = (dx / len) * outward;
+  const along = (x: number, y: number): number =>
+    (((x - a[0]) * dx + (y - a[1]) * dy) / (len * len) - t0) / (t1 - t0);
+  const cuts: number[] = [];
+  for (const v of [...statedSeams(areas).filter((x) => x > seam && x < reach), reach]) {
+    const p: XY = [a[0] + dx * t0 + ux * v, a[1] + dy * t0 + uy * v];
+    const q: XY = [a[0] + dx * t1 + ux * v, a[1] + dy * t1 + uy * v];
+    cuts.push(...crossings(p, q, areas).filter((m) => m > 0 && m < 1));
+  }
+  // The band between the stretch and the line `reach` out from it.
+  const corners: XY[] = [t0, t1].flatMap((t): XY[] => [
+    [a[0] + dx * t, a[1] + dy * t],
+    [a[0] + dx * t + ux * reach, a[1] + dy * t + uy * reach]
+  ]);
+  const [minX, minY, maxX, maxY] = corners.reduce(
+    ([x0, y0, x1, y1], [x, y]) => [
+      Math.min(x0, x),
+      Math.min(y0, y),
+      Math.max(x1, x),
+      Math.max(y1, y)
+    ],
+    [Infinity, Infinity, -Infinity, -Infinity]
+  );
+  const band: Rect = { minX, minY, maxX, maxY };
+  for (let k = 0; k < areas.count; k++) {
+    areas.edgesNear(k, band, 0, (c) => {
+      const out = (c[0] - a[0]) * ux + (c[1] - a[1]) * uy;
+      const m = along(c[0], c[1]);
+      if (out >= seam && out <= reach && m > 0 && m < 1) {
+        cuts.push(m);
+      }
+      return true;
+    });
+  }
+  return cuts;
+}
+
 /**
  * Whether the line beside edge a→b of area k, on its `outward` side (+1 left, −1 right), lies
  * in the areas or their seams wherever the edge is in `r` (`sideCovered`). Along that line the
@@ -214,6 +279,10 @@ function outsideCovered(
   const p: XY = [a[0] + dx * t0 + nx, a[1] + dy * t0 + ny];
   const q: XY = [a[0] + dx * t1 + nx, a[1] + dy * t1 + ny];
   const ts = crossings(p, q, areas);
+  if (reach > seam) {
+    ts.push(...fartherCuts({ a, dx, dy, len, outward, t0, t1 }, seam, reach, areas));
+    ts.sort((x, y) => x - y);
+  }
   for (let i = 0; i + 1 < ts.length; i++) {
     const m = ((ts[i] as number) + (ts[i + 1] as number)) / 2;
     const x = p[0] + (q[0] - p[0]) * m;
@@ -250,28 +319,32 @@ export function inHairline(areas: CoverAreas, x: number, y: number): boolean {
   const half = stated / 2;
   const p: XY = [x, y];
   const box: Rect = { minX: x - half, minY: y - half, maxX: x + half, maxY: y + half };
-  let near: { d: number; c: XY; k: number } | undefined;
+  // Every edge at the nearest distance: which of them comes first is the index's order, not
+  // the water's, and each bounds the gap with its own area's seam.
+  let nearest: { d: number; c: XY; k: number }[] = [];
   for (let k = 0; k < areas.count; k++) {
     areas.edgesNear(k, box, 0, (a, b) => {
       const c = nearestOn(p, a, b);
       const d = Math.hypot(x - c[0], y - c[1]);
-      if (d <= half && (near === undefined || d < near.d)) {
-        near = { d, c, k };
+      const best = nearest[0]?.d ?? half;
+      if (d < best) {
+        nearest = [{ d, c, k }];
+      } else if (d === best) {
+        nearest.push({ d, c, k });
       }
       return true;
     });
   }
-  if (near === undefined) {
-    return false;
-  }
-  if (near.d === 0) {
-    return true;
-  }
-  const own = areas.seamOf?.(near.k) ?? 0;
-  const u: XY = [(x - near.c[0]) / near.d, (y - near.c[1]) / near.d];
-  const far = stated - near.d;
-  const hit = firstCrossing(p, [x + u[0] * far, y + u[1] * far], areas);
-  return hit !== undefined && near.d + hit.t * far <= Math.max(own, areas.seamOf?.(hit.k) ?? 0);
+  return nearest.some((near) => {
+    if (near.d === 0) {
+      return true;
+    }
+    const own = areas.seamOf?.(near.k) ?? 0;
+    const u: XY = [(x - near.c[0]) / near.d, (y - near.c[1]) / near.d];
+    const far = stated - near.d;
+    const hit = firstCrossing(p, [x + u[0] * far, y + u[1] * far], areas);
+    return hit !== undefined && near.d + hit.t * far <= Math.max(own, areas.seamOf?.(hit.k) ?? 0);
+  });
 }
 
 /** 0, 1 and every fraction along p→q where it crosses an edge of the areas, in order. */

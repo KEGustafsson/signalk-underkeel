@@ -123,6 +123,52 @@ describe("hairlines between areas", () => {
     expect(areasCover(areas([west, east], [1.5, undefined]), TILE)).toBe(true);
   });
 
+  test("a seam closes a gap only as far along it as the area stating it bounds it", () => {
+    // West of x = 0, no seam; east of x = 1 only up to y = 1, its seam 1.5 m. Above y = 1 the
+    // water east of the west area is open, though the probe at y = 0 meets the east area.
+    const west = poly([
+      [-20, -20],
+      [0, -20],
+      [0, 20],
+      [-20, 20]
+    ]);
+    const low = poly([
+      [1, -20],
+      [20, -20],
+      [20, 1],
+      [1, 1]
+    ]);
+    const tile: Rect = { minX: -4.75, minY: -2.5, maxX: 0.25, maxY: 2.5 };
+    expect(areasCover(areas([west, low], [undefined, 1.5]), tile)).toBe(false);
+    // The east area the tile's full height: the gap is its seam all along.
+    const tall = poly([
+      [1, -20],
+      [20, -20],
+      [20, 20],
+      [1, 20]
+    ]);
+    expect(areasCover(areas([west, tall], [undefined, 1.5]), tile)).toBe(true);
+  });
+
+  test("a hairline does not depend on which of two areas at one distance comes first", () => {
+    // Two areas west of x = 0, one stating no seam, one 1.5 m; an area east of x = 1 stating none.
+    const west = poly([
+      [-20, -20],
+      [0, -20],
+      [0, 20],
+      [-20, 20]
+    ]);
+    const east = poly([
+      [1, -20],
+      [20, -20],
+      [20, 20],
+      [1, 20]
+    ]);
+    expect(inHairline(areas([west, west, east], [undefined, 1.5, undefined]), 0.3, 0)).toBe(true);
+    expect(inHairline(areas([west, west, east], [1.5, undefined, undefined]), 0.3, 0)).toBe(true);
+    expect(inHairline(areas([west, west, east], [undefined, undefined, 0.5]), 0.3, 0)).toBe(false);
+  });
+
   test("a point is in a hairline only within half the seam of an edge", () => {
     const a = areas([WEST, EAST], 1.5);
     expect(inHairline(a, 0.05, -3)).toBe(true);

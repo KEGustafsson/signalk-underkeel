@@ -36,6 +36,8 @@ interface End {
   fairway: string;
   reference: string;
   depth: number;
+  /** The fairway area it lies in, or within AREA_REACH of. */
+  area: GeoJsonFeature;
 }
 
 /**
@@ -131,8 +133,8 @@ function deadEnds(lines: readonly Position[][], areas: readonly GeoJsonFeature[]
       const fairway = area && fairwayOf(area);
       const reference = referenceOfInform(area?.properties?.INFORM);
       const depth = area?.properties?.DRVAL1;
-      if (fairway !== undefined && typeof depth === "number" && depth > 0) {
-        out.push({ line, first, p, fairway, reference, depth });
+      if (area && fairway !== undefined && typeof depth === "number" && depth > 0) {
+        out.push({ line, first, p, fairway, reference, depth, area });
       }
     }
   });
@@ -168,13 +170,22 @@ function crossingAt(a: Position, b: Position, c: Position, d: Position): number 
   return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : undefined;
 }
 
+const inFeature = (f: GeoJsonFeature, p: Position): boolean =>
+  polygonsOf(f).some((rings) => inPolygon(p, rings));
+
 /**
- * Whether the straight way a–b crosses a fairway area between the areas its ends lie in: then
- * the gap is no gap, or more than one. The way is cut where it crosses an area's edge, and each
- * stretch but the first and the last, which run in or up to the ends' own areas, is swept when
- * its middle lies in an area.
+ * Whether the straight way a–b crosses a fairway area outside the areas its ends lie in
+ * (`own`): then the gap is no gap, or more than one. The way is cut where it crosses an area's
+ * edge, and a stretch is swept when its middle lies in an area but in neither end's own: water
+ * of an end's own area, and of any area laid over it, is where the way starts or ends, not
+ * across the gap.
  */
-const sweptBetween = (areas: readonly GeoJsonFeature[], a: Position, b: Position): boolean => {
+const sweptBetween = (
+  areas: readonly GeoJsonFeature[],
+  a: Position,
+  b: Position,
+  own: readonly GeoJsonFeature[]
+): boolean => {
   const ts = [0, 1];
   for (const f of areas) {
     for (const ring of polygonsOf(f).flat()) {
@@ -187,16 +198,15 @@ const sweptBetween = (areas: readonly GeoJsonFeature[], a: Position, b: Position
     }
   }
   ts.sort((x, y) => x - y);
-  const at = (t: number): Position => [
-    (a[0] as number) + ((b[0] as number) - (a[0] as number)) * t,
-    (a[1] as number) + ((b[1] as number) - (a[1] as number)) * t
-  ];
-  const inArea = (p: Position): boolean =>
-    areas.some((f) => polygonsOf(f).some((rings) => inPolygon(p, rings)));
-  for (let i = 1; i + 2 < ts.length; i++) {
+  for (let i = 0; i + 1 < ts.length; i++) {
     const t0 = ts[i] as number;
     const t1 = ts[i + 1] as number;
-    if (t1 > t0 && inArea(at((t0 + t1) / 2))) {
+    const t = (t0 + t1) / 2;
+    const m: Position = [
+      (a[0] as number) + ((b[0] as number) - (a[0] as number)) * t,
+      (a[1] as number) + ((b[1] as number) - (a[1] as number)) * t
+    ];
+    if (t1 > t0 && !own.some((f) => inFeature(f, m)) && areas.some((f) => inFeature(f, m))) {
       return true;
     }
   }
@@ -217,7 +227,7 @@ export function odcFairwayGaps(
   ends.forEach((a, i) => {
     for (const b of ends.slice(i + 1)) {
       const same = a.fairway === b.fairway && a.reference === b.reference && a.line !== b.line;
-      if (!same || metres(a.p, b.p) > GAP_MAX || sweptBetween(areas, a.p, b.p)) {
+      if (!same || metres(a.p, b.p) > GAP_MAX || sweptBetween(areas, a.p, b.p, [a.area, b.area])) {
         continue;
       }
       const tail = runTo(lines[a.line] as Position[], a.first);

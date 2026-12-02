@@ -101,6 +101,19 @@ describe("an Open Data Charts fairway's gaps", () => {
     expect(swept.FAIRWAYGAP).toBeUndefined();
   });
 
+  test("an area laid over an end's own area does not keep the gap from being bridged", () => {
+    // Another fairway's area inside the west area, by the west line's end: its water is the
+    // west area's, not across the gap.
+    const inside = rect(-10, -10, -2, 10);
+    const props = named("Kanal A");
+    const layers = odcLineLayers(
+      [WEST, EAST],
+      [area(WEST, props), area(inside, named("Kanal B")), area(EAST, props)],
+      BOX
+    );
+    expect(layers.FAIRWAYGAP?.features).toHaveLength(1);
+  });
+
   test("with no lines to bridge, nothing is drawn", () => {
     expect(odcFairwayGaps([], [area(WEST, {})])).toEqual({ bridges: [], strips: [] });
   });
