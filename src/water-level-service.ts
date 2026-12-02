@@ -133,16 +133,19 @@ export class WaterLevelService {
    * within the source's reach.
    */
   private distinct(at: readonly LonLat[], now: number): readonly LonLat[] {
-    const seen = new Set<number>();
-    return at.filter((p) => {
+    const out: LonLat[] = [];
+    // The sides are 0, 1 and 2 (`IntervalLevels.sideOf`): one bit each.
+    let seen = 0;
+    for (const p of at) {
       const k = this.intervals.sideOf(this.provider, p, now);
       if (k === undefined) {
-        return true;
+        out.push(p);
+      } else if ((seen & (1 << k)) === 0) {
+        seen |= 1 << k;
+        out.push(p);
       }
-      const fresh = !seen.has(k);
-      seen.add(k);
-      return fresh;
-    });
+    }
+    return out;
   }
 
   /**

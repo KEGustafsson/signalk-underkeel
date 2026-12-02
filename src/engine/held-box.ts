@@ -1,7 +1,12 @@
 import type { LonLat } from "../foundation/geo";
 import type { ChartIndex } from "../spatial/chart-index";
 import type { FootprintVerdict, RouteCheckInput } from "./route-check";
-import { checkFootprint, checkStripFootprint, FAIRWAY_GAP_FLAG } from "./route-check";
+import {
+  checkFootprint,
+  checkStripFootprint,
+  FAIRWAY_GAP_FLAG,
+  footprintLevel
+} from "./route-check";
 
 /**
  * A planning session's box (plan §4.11): its footprint `ring`, the box grown by the cross-track
@@ -19,17 +24,19 @@ export function heldBox(
   window: { start: number; end: number }
 ): FootprintVerdict {
   const at = { ...window, at: ring };
-  const v = checkFootprint(index, input, ring, speed, at);
+  // One level and scoring for the three readings.
+  const level = footprintLevel(input, speed, at);
+  const v = checkFootprint(index, input, ring, speed, at, false, level);
   let best = v;
   let work = v.work;
   if (v.flags.includes("SWEPT") || v.flags.includes("DREDGED")) {
-    const swept = checkFootprint(index, input, ring, speed, at, true);
+    const swept = checkFootprint(index, input, ring, speed, at, true, level);
     work += swept.work;
     if (!swept.unswept && swept.risk < best.risk) {
       best = swept;
     }
   }
-  const held = checkStripFootprint(index, input, ring, speed, at);
+  const held = checkStripFootprint(index, input, ring, speed, at, level);
   if (held) {
     work += held.work;
     if (!held.unswept && held.risk < best.risk) {
