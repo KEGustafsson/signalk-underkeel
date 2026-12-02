@@ -2,6 +2,18 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- A planning session is faster, for the same answers and the same work. A walk over the index
+  leaves a tile farther from the footprint than any node reaches unread, where it looked each
+  one up first, and reuses the footprint's layout and its scratch values between walks. A box's
+  three readings share one water level, a leg's check keeps its corridor rings, and a leg in a
+  fairway gap strip measures only the samples its neighbours do not settle. On the queries of a
+  GK Port–Stenskär plan, replayed on a Jetson Orin, a box takes 28 µs where it took 35–38 µs
+  and a leg 265–273 µs where it took 310–350 µs.
+
 ## [0.10.0] - 2026-12-02
 
 ### Fixed
