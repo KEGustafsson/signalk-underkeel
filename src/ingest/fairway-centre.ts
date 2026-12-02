@@ -267,10 +267,17 @@ function prune(g: Grid, paths: Path[], areas: Areas): Path[] {
   return live;
 }
 
+/** Every vertex of the polygons' outer rings, one at a time: no copy of them all. */
+function* outerVertices(polys: readonly PolygonGeom[]): Generator<XY> {
+  for (const p of polys) {
+    yield* p.outer;
+  }
+}
+
 /** The grid over the polygons within the box, in squares of `cell` or coarser; none if none meet it. */
 function gridOver(polys: PolygonGeom[], bbox: Bbox, f: Frame, cell: number): Grid | undefined {
   const [bx1, by1] = toXY(f, [bbox[2], bbox[3]]);
-  const [x0, y0, x1, y1] = extent(polys.flatMap((p) => p.outer));
+  const [x0, y0, x1, y1] = extent(outerVertices(polys));
   const lo: XY = [Math.max(0, x0), Math.max(0, y0)];
   const hi: XY = [Math.min(bx1, x1), Math.min(by1, y1)];
   if (!(lo[0] < hi[0] && lo[1] < hi[1])) {
