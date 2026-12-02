@@ -105,7 +105,7 @@ function crossingAt(a: XY, b: XY, c: XY, d: XY): number | undefined {
 }
 
 /** The widest gap beside area k read as a seam: its cell's own, else SEAM_TOLERANCE. */
-const seamAt = (areas: CoverAreas, k: number): number => areas.seamOf?.(k) ?? SEAM_TOLERANCE;
+export const seamAt = (areas: CoverAreas, k: number): number => areas.seamOf?.(k) ?? SEAM_TOLERANCE;
 
 /** The widest seam any of the areas states, or undefined when none states one. */
 function widestStated(areas: CoverAreas): number | undefined {
@@ -157,23 +157,30 @@ function firstCrossing(p: XY, q: XY, areas: CoverAreas): { t: number; k: number 
 }
 
 /**
- * Whether the point `seam` out from `f`, a point of an edge of area k, along the unit normal
- * `n` on the side the area is not, lies in the areas or in a seam: in an area; or with an area
- * starting farther out (within `reach`, the widest seam of any area) whose gap to the edge is
- * no wider than the seam of one of the two (`seamAt`); or in a hairline (`inHairline`). So a
- * gap takes a seam only from an area that bounds it: an Open Data Charts cell's seam never
- * closes a gap between two ENC areas, which read their gaps within SEAM_TOLERANCE.
+ * Whether (x, y), the point `seamAt(k)` out from an edge of area k along the unit normal `n` on
+ * the side the area is not, lies in the areas or in a seam: in an area; or with an area starting
+ * farther out (within `reach`, the widest seam of any area) whose gap to the edge is no wider
+ * than the seam of one of the two (`seamAt`); or in a hairline (`inHairline`). So a gap takes a
+ * seam only from an area that bounds it: an Open Data Charts cell's seam never closes a gap
+ * between two ENC areas, which read their gaps within SEAM_TOLERANCE. The caller places the
+ * point, so a rectangle on an edge reads it as the walk over the edges does, to the last bit.
  */
-export function sideCovered(areas: CoverAreas, f: XY, n: XY, k: number, reach: number): boolean {
-  const seam = seamAt(areas, k);
-  const x = f[0] + n[0] * seam;
-  const y = f[1] + n[1] * seam;
+export function sideCovered(
+  areas: CoverAreas,
+  x: number,
+  y: number,
+  n: XY,
+  k: number,
+  reach: number
+): boolean {
   if (someInside(areas, x, y)) {
     return true;
   }
+  const seam = seamAt(areas, k);
   if (reach > seam) {
-    const hit = firstCrossing([x, y], [f[0] + n[0] * reach, f[1] + n[1] * reach], areas);
-    if (hit && seam + hit.t * (reach - seam) <= Math.max(seam, seamAt(areas, hit.k))) {
+    const far = reach - seam;
+    const hit = firstCrossing([x, y], [x + n[0] * far, y + n[1] * far], areas);
+    if (hit && seam + hit.t * far <= Math.max(seam, seamAt(areas, hit.k))) {
       return true;
     }
   }
@@ -200,15 +207,18 @@ function outsideCovered(
   const [t0, t1] = span;
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
-  const n: XY = [(-dy / len) * outward, (dx / len) * outward];
   const seam = seamAt(areas, edge.k);
-  const p: XY = [a[0] + dx * t0 + n[0] * seam, a[1] + dy * t0 + n[1] * seam];
-  const q: XY = [a[0] + dx * t1 + n[0] * seam, a[1] + dy * t1 + n[1] * seam];
+  const nx = (-dy / len) * seam * outward;
+  const ny = (dx / len) * seam * outward;
+  const n: XY = [(-dy / len) * outward, (dx / len) * outward];
+  const p: XY = [a[0] + dx * t0 + nx, a[1] + dy * t0 + ny];
+  const q: XY = [a[0] + dx * t1 + nx, a[1] + dy * t1 + ny];
   const ts = crossings(p, q, areas);
   for (let i = 0; i + 1 < ts.length; i++) {
     const m = ((ts[i] as number) + (ts[i + 1] as number)) / 2;
-    const f: XY = [a[0] + dx * (t0 + (t1 - t0) * m), a[1] + dy * (t0 + (t1 - t0) * m)];
-    if (!sideCovered(areas, f, n, edge.k, reach)) {
+    const x = p[0] + (q[0] - p[0]) * m;
+    const y = p[1] + (q[1] - p[1]) * m;
+    if (!sideCovered(areas, x, y, n, edge.k, reach)) {
       return false;
     }
   }

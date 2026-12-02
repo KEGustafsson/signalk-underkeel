@@ -1,6 +1,6 @@
 import type { Rect, XY } from "../foundation/geo";
 import type { CoverAreas } from "../foundation/area-cover";
-import { sideCovered, widestSeam } from "../foundation/area-cover";
+import { seamAt, sideCovered, widestSeam } from "../foundation/area-cover";
 import { segmentIntersectsRect, segmentRectSpan } from "../foundation/geometry";
 import type { PolygonIndex, RingIndex } from "./polygon-index";
 import { coverAreas, inPolygon, ringEdgesNear } from "./polygon-index";
@@ -154,9 +154,11 @@ function openBeside(e: Edge, shore: Shore, rect: Rect): boolean {
   const len = Math.hypot(dx, dy);
   const out = e.sides === LEFT ? -1 : 1;
   const t = (span[0] + span[1]) / 2;
-  const f: XY = [e.ax + dx * t, e.ay + dy * t];
+  const seam = seamAt(shore.areas, e.k);
+  const x = e.ax + dx * t + (-dy / len) * seam * out;
+  const y = e.ay + dy * t + (dx / len) * seam * out;
   const n: XY = [(-dy / len) * out, (dx / len) * out];
-  return !sideCovered(shore.areas, f, n, e.k, shore.reach);
+  return !sideCovered(shore.areas, x, y, n, e.k, shore.reach);
 }
 
 const edgesIn = (edges: readonly Edge[], rect: Rect): Edge[] =>
