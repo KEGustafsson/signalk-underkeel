@@ -261,7 +261,7 @@ function parseOdc(v: unknown): OdcConfig | undefined {
   if (o.enabled !== true) {
     return undefined;
   }
-  const dredged = (["authorities", "all", "none"] as const).find((m) => m === o.dredgedAreas);
+  const dredged = (["all", "none"] as const).find((m) => m === o.dredgedAreas);
   return { catzoc: catzocCode(o.catzoc, 4), dredged: dredged ?? DEFAULT_DREDGED };
 }
 

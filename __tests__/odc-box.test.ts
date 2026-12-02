@@ -130,11 +130,14 @@ describe("the Open Data Charts box cell", () => {
     const tiles = { key: () => KEY, stage: () => Promise.resolve(0) };
     const record = { odc: KEY, odcTiles: 4, odcCatzoc: 4, odcAt: 0, odcReading: ODC_READING };
     expect(new OdcBox(TMP, { catzoc: 4, tiles }).changed(BOX, record, 0)).toBe(false);
-    expect(new OdcBox(TMP, { catzoc: 4, tiles, dredged: "all" }).changed(BOX, record, 0)).toBe(
+    expect(new OdcBox(TMP, { catzoc: 4, tiles, dredged: "none" }).changed(BOX, record, 0)).toBe(
       true
     );
-    const all = { ...record, odcDredged: "all" as const };
-    expect(new OdcBox(TMP, { catzoc: 4, tiles, dredged: "all" }).changed(BOX, all, 0)).toBe(false);
+    const none = { ...record, odcDredged: "none" as const };
+    expect(new OdcBox(TMP, { catzoc: 4, tiles, dredged: "none" }).changed(BOX, none, 0)).toBe(
+      false
+    );
+    expect(new OdcBox(TMP, { catzoc: 4, tiles }).changed(BOX, none, 0)).toBe(true);
   });
 
   test("an aborted build's cleanup leaves the staging of the build that replaced it", async () => {

@@ -175,7 +175,7 @@ describe("Open Data Charts depths are advisory", () => {
   });
 });
 
-describe("Open Data Charts dredged and swept areas", () => {
+describe("Open Data Charts dredged and swept areas, set to none", () => {
   const dir = path.join(TMP, "dredged", ODC_CELL_NAME);
   const tiles = path.join(TMP, "dredged-tiles.bin");
   const [w, s, e, n] = tileBbox(WEST);
@@ -198,7 +198,14 @@ describe("Open Data Charts dredged and swept areas", () => {
     })
   });
   fs.closeSync(fd);
-  writeOdcCell({ tiles, dir, bbox: [w, s, e, n], now: new Date(NOW).toISOString(), catzoc: 4 });
+  writeOdcCell({
+    tiles,
+    dir,
+    bbox: [w, s, e, n],
+    now: new Date(NOW).toISOString(),
+    catzoc: 4,
+    dredged: "none"
+  });
   const index = buildChartIndex([readCellDirectory(dir, 0)], { minZoom: 12, leafZoom: 18 });
   const over = (fx: number) =>
     minDepthOver(index.pyramid, footprintGeom([[w + (e - w) * fx, s + (n - s) * 0.5]]));
@@ -213,9 +220,9 @@ describe("Open Data Charts dredged and swept areas", () => {
   });
 });
 
-describe("Open Data Charts fairway areas of a fairway authority", () => {
-  const dir = path.join(TMP, "authority", ODC_CELL_NAME);
-  const tiles = path.join(TMP, "authority-tiles.bin");
+describe("Open Data Charts fairway areas, whoever published them", () => {
+  const dir = path.join(TMP, "fairways", ODC_CELL_NAME);
+  const tiles = path.join(TMP, "fairways-tiles.bin");
   const [w, s, e, n] = tileBbox(WEST);
   const frac = (fx: number, fy: number): LonLatPoint => [w + (e - w) * fx, s + (n - s) * fy];
   const part = (fw: number, fe: number): LonLatPoint[] => [
@@ -225,20 +232,20 @@ describe("Open Data Charts fairway areas of a fairway authority", () => {
     frac(fw, 0.8),
     frac(fw, 0.2)
   ];
-  const lnam = (id: number) => `ftia-fairway.${id}-e22n60`;
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   const fd = fs.openSync(tiles, "w");
   writeStagedTile(fd, {
     ...WEST,
     data: encodeTile(WEST, {
       DEPARE: [{ polygon: [[square([w, s, e, n])]], properties: { DRVAL1: 0, DRVAL2: 3 } }],
-      // The FTIA's fairways over the 0 m area, as the charts carry them in the Turku archipelago.
+      // Fairways over the 0 m area, as the charts carry them in the Turku archipelago, here of
+      // other producers: the class and depth decide, not the source the LNAM names.
       DRGARE: [
-        { polygon: [[part(0.05, 0.25)]], properties: { DRVAL1: 3.2, LNAM: lnam(1) } },
+        { polygon: [[part(0.05, 0.25)]], properties: { DRVAL1: 3.2, LNAM: "SE00000001" } },
         // No depth stated: no guarantee to give way to.
-        { polygon: [[part(0.4, 0.55)]], properties: { LNAM: lnam(2) } }
+        { polygon: [[part(0.4, 0.55)]], properties: { LNAM: "ftia-fairway.2-e22n60" } }
       ],
-      SWPARE: [{ polygon: [[part(0.7, 0.9)]], properties: { DRVAL1: 3.2, LNAM: lnam(3) } }]
+      SWPARE: [{ polygon: [[part(0.7, 0.9)]], properties: { DRVAL1: 3.2 } }]
     })
   });
   fs.closeSync(fd);

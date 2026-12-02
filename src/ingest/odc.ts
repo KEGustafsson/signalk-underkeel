@@ -59,13 +59,15 @@ export const gridStep = (z: number, extent: number): number =>
  * How the cell is written from the tiles: raised whenever a change makes the cell of the same
  * tiles hold something else, so a box or planning index built with an earlier one is built
  * again rather than read back (`odc-box.ts`, `planning-restore.ts`). 2: areas overlap along tile
- * edges (SEAM_OVERLAP) and an authority's fairway is a dredged area (`authorityFairway`). 3: the
+ * edges (SEAM_OVERLAP) and an authority's fairway is a dredged area. 3: the
  * centre lines of the dredged and swept areas (`ingest/fairway-centre.ts`): the charts carry no
  * navigation lines, and a swept fairway a few tens of metres wide is planned through only along one.
- * 4: the lines across an authority fairway's gaps and their strips (`ingest/odc-gaps.ts`). 5: the
+ * 4: the lines across a dredged fairway's gaps and their strips (`ingest/odc-gaps.ts`). 5: the
  * index reads gaps up to the cell's seam (SEAM_STEPS of its tiles' grid) between its areas as seams.
+ * 6: a dredged or swept area is read as dredged by its class and stated depth (`readAsDredged`),
+ * in any country's charts, no longer by a list of fairway authorities.
  */
-export const ODC_READING = 5;
+export const ODC_READING = 6;
 
 /** The S-57 layers of a tile the index uses; coverage and quality come from the box. */
 export const ODC_LAYERS: ReadonlySet<string> = new Set([
@@ -85,59 +87,30 @@ export const ODC_LAYERS: ReadonlySet<string> = new Set([
   "UNSARE"
 ]);
 
-/**
- * Layers written as plain depth areas: open data's dredged and swept areas are no authority's
- * guarantee, so they only add caution (the shallowest depth wins) and never displace another
- * depth area or carry the sweep's σ, as the Traficom WFS's swept fairways do. An authority's
- * own fairway is the exception (`authorityFairway`).
- */
+/** The S-57 classes of dredged and swept areas: each written by `readAsDredged`. */
 const AS_DEPTH_AREA: ReadonlySet<string> = new Set(["DRGARE", "SWPARE"]);
 
 /**
- * Fairway authorities whose fairway areas an Open Data Charts set carries, by the source the
- * area's LNAM names: the charts state no S-57 source indication (SORIND), and name each
- * feature's source as its LNAM's prefix (`ftia-fairway.174330-e22n60`, `traficom-DepthArea_A…`).
- */
-export const FAIRWAY_AUTHORITIES: readonly { name: string; lnam: RegExp }[] = [
-  // The fairway areas of the FTIA's open data, each with the depth it is swept to.
-  { name: "Finnish Transport Infrastructure Agency", lnam: /^ftia-fairway\./ }
-];
-
-/**
- * Whether `f`, of a dredged or swept area layer, is a fairway area of an authority in
- * FAIRWAY_AUTHORITIES with a depth. It is written as a dredged area, which the depth area
- * under it gives way to (`spatial/give-way.ts`), as the Traficom WFS cell's swept fairways
- * from the same authority are: in the Turku archipelago the charts lay a 0 m depth area over
- * a channel swept to 3.2 m. It is not written as a swept area, so it keeps the cell's assumed
- * survey quality and not a sweep's σ: its depth is below the authority's reference level
- * (MW2008), which the cell, on no stated datum, does not relate to its own (plan §4.2).
- */
-export function authorityFairway(f: GeoJsonFeature): boolean {
-  const lnam = f.properties?.LNAM;
-  const depth = f.properties?.DRVAL1;
-  return (
-    typeof lnam === "string" &&
-    typeof depth === "number" &&
-    depth > 0 &&
-    FAIRWAY_AUTHORITIES.some((a) => a.lnam.test(lnam))
-  );
-}
-
-/**
  * Which of the charts' dredged and swept areas are read as dredged areas (plan §4.2, decision
- * 2026-12-01): an authority's fairways alone (`authorityFairway`, the default), every one with a
- * depth, for waters whose open data the user trusts where no authority is listed, or none.
+ * 2026-12-02): every one with a stated depth (the default), or none.
  */
-export type OdcDredged = "authorities" | "all" | "none";
-export const DEFAULT_DREDGED: OdcDredged = "authorities";
+export type OdcDredged = "all" | "none";
+export const DEFAULT_DREDGED: OdcDredged = "all";
 
-/** Whether `f`, of a dredged or swept area layer, is read as a dredged area under `mode`. */
+/**
+ * Whether `f`, of a dredged or swept area layer, is read as a dredged area under `mode`: by what
+ * the charts state of it, in any country's charts, never by who published it. An area the
+ * charts class as dredged or swept with a depth (DRVAL1) is maintained or swept to that depth,
+ * which replaces the depth area under it, as on an ENC (`spatial/give-way.ts`): in the Turku
+ * archipelago the charts lay a 0 m depth area over a channel swept to 3.2 m. It is not written
+ * as a swept area, so it keeps the cell's assumed survey quality and not a sweep's σ: its depth
+ * may be below another reference level than the cell's, which states none (plan §4.2). One with
+ * no depth states no guarantee and is read as a plain depth area, as is every one under "none",
+ * where they only add caution (the shallowest depth wins).
+ */
 export function readAsDredged(f: GeoJsonFeature, mode: OdcDredged): boolean {
   const depth = f.properties?.DRVAL1;
-  if (mode === "all") {
-    return typeof depth === "number" && depth > 0;
-  }
-  return mode === "authorities" && authorityFairway(f);
+  return mode === "all" && typeof depth === "number" && depth > 0;
 }
 
 /** The cell layer a decoded feature of tile layer `name` is written to. */
