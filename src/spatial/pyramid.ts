@@ -7,7 +7,6 @@ import {
   rectContainsRect,
   rectGap,
   shiftRect,
-  tileKey,
   tileRange,
   tileRect,
   tileRectInto,
@@ -15,20 +14,31 @@ import {
   toMercator,
   worldShifts
 } from "../foundation/geo";
-import type { Geom } from "../foundation/geometry";
+import type { Geom, MeasuredGeom } from "../foundation/geometry";
 import {
+  emptyMeasured,
   geomBounds,
   measuredRectDistance,
+  measuredRectWithin,
   measureGeom,
+  measureGeomInto,
   pointRectDistance,
-  rectWithin,
   shiftGeom
 } from "../foundation/geometry";
 import type { NodeStore, NodeValues } from "./node-store";
 import { EMPTY, FLAGS, NO_DATA } from "./node-store";
 import type { Walk } from "./walk";
 import { addsNothing, canStop, PRECISE_FLAGS, RISK_STOP_BELOW } from "./stop";
-import { SWEPT_FLAGS, certain, foldFlags, riskAt, take, takeStandIn } from "./walk";
+import {
+  CellSet,
+  SWEPT_FLAGS,
+  certain,
+  foldFlags,
+  riskAt,
+  take,
+  takeAdjustments,
+  takeStandIn
+} from "./walk";
 
 export { RISK_STOP_BELOW } from "./stop";
 import { chartReach, chartSigma, flagReach, MAX_CHART_SIGMA } from "./chart-position";
@@ -287,7 +297,8 @@ function takeBeyond(
  * count, need no locating.
  */
 function visitBeyond(w: Walk, i: number, ground: number, z: number, x: number, y: number): void {
-  const v = w.store.values(i);
+  // Read before the children are visited, which overwrite it.
+  const v = w.store.valuesInto(i, w.values);
   if (!w.store.isSplit(i)) {
     takeBeyond(w, i, v, v.flags, ground, false, z, x, y);
     return;
@@ -317,10 +328,17 @@ function visitBeyond(w: Walk, i: number, ground: number, z: number, x: number, y
  * and has been counted there (or out of reach), true when it lies within.
  * Beyond the buffer the distance is ground metres past it at the reach's
  * poleward edge, at least 0: never more than the true distance, so the
- * weight is never less (invariant 2).
+ * weight is never less (invariant 2). `gap` is the tile's `rectGap` to the footprint's bounds.
  */
-function takeOutside(w: Walk, i: number, rect: Rect, z: number, x: number, y: number): boolean {
-  const gap = rectGap(w.bounds, rect);
+function takeOutside(
+  w: Walk,
+  i: number,
+  rect: Rect,
+  gap: number,
+  z: number,
+  x: number,
+  y: number
+): boolean {
   const reach = reachOf(w, i);
   if (gap > reach || negligible(w, i, gap)) {
     return false;
@@ -357,8 +375,24 @@ function negligible(w: Walk, i: number, gap: number): boolean {
   if (!w.risk) {
     return true;
   }
-  const bound = reachRisk(w, i, w.store.values(i), ground, w.store.isSplit(i));
+  const bound = reachRisk(w, i, w.store.valuesInto(i, w.values), ground, w.store.isSplit(i));
   return bound === NO_REACH || bound <= Math.max(w.maxRisk, RISK_STOP_BELOW);
+}
+
+/**
+ * The node of a tile not known to lie within the buffer, counted by `takeOutside`; undefined
+ * when the tile is out of reach. No node reaches past the walk's widest reach (`walkFor`): a
+ * tile farther than that from the footprint's bounds is left out by `takeOutside` whatever it
+ * holds, so it is not looked up. Three of a split tile's four children end there on the way
+ * down to a footprint.
+ */
+function outsideNode(w: Walk, rect: Rect, z: number, x: number, y: number): number | undefined {
+  const gap = rectGap(w.bounds, rect);
+  if (gap > w.farthest) {
+    return undefined;
+  }
+  const i = w.store.find(z, x, y);
+  return takeOutside(w, i, rect, gap, z, x, y) ? i : undefined;
 }
 
 /**
@@ -372,8 +406,8 @@ function visit(w: Walk, z: number, x: number, y: number, inside: boolean): void 
   }
   // Read before the children are visited, which overwrite it.
   const rect = tileRectInto(z, x, y, w.rect);
-  const i = w.store.find(z, x, y);
-  if (!inside && !takeOutside(w, i, rect, z, x, y)) {
+  const i = inside ? w.store.find(z, x, y) : outsideNode(w, rect, z, x, y);
+  if (i === undefined) {
     return;
   }
   w.visits++;
@@ -381,7 +415,8 @@ function visit(w: Walk, z: number, x: number, y: number, inside: boolean): void 
     take(w, NO_DATA, z, x, y);
     return;
   }
-  const v = w.store.values(i);
+  // Read before the children are visited, which overwrite it: nothing below keeps `v`.
+  const v = w.store.valuesInto(i, w.values);
   // A split tile's SWEPT or DREDGED is its children's union: descended to tell which are.
   const sweptToTell = w.sweptOnly === true && !w.unswept && (v.flags & SWEPT_FLAGS) !== 0;
   if (!w.store.isSplit(i) || (canStop(w, v) && !sweptToTell)) {
@@ -397,46 +432,12 @@ function visit(w: Walk, z: number, x: number, y: number, inside: boolean): void 
     return;
   }
   // Only a tile inside the footprint's bounds grown by the buffer can lie within the buffer.
-  const within = inside || (rectContainsRect(w.hold, rect) && rectWithin(w.geom, rect, w.buffer));
+  const within =
+    inside || (rectContainsRect(w.hold, rect) && measuredRectWithin(w.measured, rect, w.buffer));
   visit(w, z + 1, 2 * x, 2 * y, within);
   visit(w, z + 1, 2 * x + 1, 2 * y, within);
   visit(w, z + 1, 2 * x, 2 * y + 1, within);
   visit(w, z + 1, 2 * x + 1, 2 * y + 1, within);
-}
-
-/** Living-chart cells near the footprint are taken beside the charted tiles. */
-function takeAdjustments(w: Walk, reach: Rect): void {
-  const adj = w.store.adjustments;
-  if (adj.size === 0) {
-    return;
-  }
-  const z = w.store.adjustZoom;
-  const range = tileRange(z, reach);
-  const consider = (x: number, y: number, v: NodeValues): void => {
-    if (measuredRectDistance(w.measured, tileRect(z, x, y), w.buffer) <= w.buffer) {
-      take(w, v, z, x, y);
-    }
-  };
-  const tiles = (range.maxX - range.minX + 1) * (range.maxY - range.minY + 1);
-  if (tiles <= adj.size) {
-    for (let x = range.minX; x <= range.maxX; x++) {
-      for (let y = range.minY; y <= range.maxY; y++) {
-        const v = adj.get(tileKey(z, x, y));
-        if (v) {
-          consider(x, y, v);
-        }
-      }
-    }
-    return;
-  }
-  const n = 2 ** z;
-  for (const [key, v] of adj) {
-    const x = Math.floor(key / n);
-    const y = key % n;
-    if (x >= range.minX && x <= range.maxX && y >= range.minY && y <= range.maxY) {
-      consider(x, y, v);
-    }
-  }
 }
 
 function vertexOf(g: Geom): XY | undefined {
@@ -445,17 +446,29 @@ function vertexOf(g: Geom): XY | undefined {
 
 /** Mercator buffer for a ground buffer around `bounds`, sized at its poleward edge. */
 export function mercatorBuffer(bounds: Rect, metres: number): number {
+  // No ground metres span no Mercator metres at any latitude: none is looked up.
+  if (metres === 0) {
+    return 0;
+  }
   const first = groundToMercator(metres, maxAbsLat(bounds));
   return groundToMercator(metres, maxAbsLat(expandRect(bounds, first)));
 }
 
-function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions): Walk {
+/**
+ * The footprint's layout of the walk in progress, kept for the next: a walk lays its footprint
+ * out once and reads it for every tile, and a planning session makes tens of thousands of
+ * walks. Taken by one walk at a time; a walk started inside another lays out its own.
+ */
+const layout: { m: MeasuredGeom; taken: boolean } = { m: emptyMeasured(), taken: false };
+
+function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions, pooled: boolean): Walk {
   const bounds = geomBounds(geom);
   const bufferMetres = opts.bufferMetres ?? 0;
-  const graded = opts.chartPosition === true && chartSigma(store).max > 0;
+  const sigmaMax = opts.chartPosition === true ? chartSigma(store).max : 0;
+  const graded = sigmaMax > 0;
   // Sized for the widest reach, so every narrower one is converted at a
   // latitude at least as far poleward as its own edge.
-  const ground = bufferMetres + (graded ? chartReach(chartSigma(store).max) : 0);
+  const ground = bufferMetres + (graded ? chartReach(sigmaMax) : 0);
   const maxReach = mercatorBuffer(bounds, ground) * REACH_SLACK;
   const perMetre = ground > 0 ? maxReach / ground : 0;
   // Stopping early is only conservative for risk where the bound is at or
@@ -470,13 +483,16 @@ function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions): Walk {
   return {
     store,
     geom,
-    measured: measureGeom(geom),
+    measured: pooled ? measureGeomInto(geom, layout.m) : measureGeom(geom),
     bounds,
     hold: bounds,
     // The plain walk's buffer, so the tiles within it are the same with chart position or not.
     buffer: graded ? mercatorBuffer(bounds, bufferMetres) * REACH_SLACK : maxReach,
     reachBase,
     maxReach,
+    // A node's reach is `reachBase + perMetre ·` its own ground reach, at most the widest's:
+    // `maxReach` but for the rounding of that product, which this margin is far past.
+    farthest: maxReach * FARTHEST_SLACK,
     perMetre,
     graded,
     clearAbove,
@@ -486,15 +502,23 @@ function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions): Walk {
     ...(opts.sweptOnly && { sweptOnly: true, unswept: false }),
     reachSource: "survey",
     result: { ...EMPTY },
+    values: { ...EMPTY },
     rect: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
     coveredDMin: Infinity,
-    cells: new Set(),
+    cells: new CellSet(),
     visits: 0,
     shadow: graded
       ? shadowFor(store, geom, expandRect(bounds, maxReach), maxReach, toGround)
       : undefined
   };
 }
+
+/**
+ * A tile is left out unread when its gap to the footprint's bounds is past the walk's widest
+ * reach by more than this factor: the widest reach itself, with room for the rounding of a
+ * node's own reach (`reachOf`), so no tile `takeOutside` would count is left out.
+ */
+const FARTHEST_SLACK = 1 + 1e-9;
 
 /**
  * Conservative minimum depth over `geom` widened by the ground buffer, and
@@ -504,7 +528,19 @@ function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions): Walk {
  * over, so the tiles at the other end of the world count too.
  */
 export function minDepthOver(store: NodeStore, geom: Geom, opts: QueryOptions = {}): DepthResult {
-  const w = walkFor(store, geom, opts);
+  const pooled = !layout.taken;
+  layout.taken = true;
+  try {
+    return walked(store, geom, opts, pooled);
+  } finally {
+    if (pooled) {
+      layout.taken = false;
+    }
+  }
+}
+
+function walked(store: NodeStore, geom: Geom, opts: QueryOptions, pooled: boolean): DepthResult {
+  const w = walkFor(store, geom, opts, pooled);
   const bounds = w.bounds;
   const measured = w.measured;
   const reach = expandRect(bounds, w.maxReach);
@@ -528,7 +564,7 @@ export function minDepthOver(store: NodeStore, geom: Geom, opts: QueryOptions = 
   const out: DepthResult = {
     ...w.result,
     coveredDMin: w.coveredDMin,
-    cellRefs: [...w.cells].sort((a, b) => a - b),
+    cellRefs: w.cells.sorted(),
     visits: w.visits,
     maxRisk: w.maxRisk,
     ...(w.sweptOnly && { unswept: w.unswept === true })

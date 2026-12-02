@@ -172,6 +172,27 @@ function edgesRectDistance(
   return d;
 }
 
+/**
+ * The even-odd ray cast of `pointInRing` over the laid-out edges [from, to) of one ring: each
+ * edge a→b is the ring's point before and the point itself, so the crossings are computed from
+ * the same numbers in the same order.
+ */
+export function inEdges(x: number, y: number, e: Float64Array, from: number, to: number): boolean {
+  let inside = false;
+  for (let o = from * EDGE; o < to * EDGE; o += EDGE) {
+    const py = e[o + 3] as number;
+    const qy = e[o + 1] as number;
+    if (py > y !== qy > y) {
+      const px = e[o + 2] as number;
+      const xCross = (((e[o] as number) - px) * (y - py)) / (qy - py) + px;
+      if (x < xCross) {
+        inside = !inside;
+      }
+    }
+  }
+  return inside;
+}
+
 /** A polygon's outer-ring box and its edges, laid out once for many rectangles. */
 export interface MeasuredPolygon {
   poly: PolygonGeom;

@@ -5,6 +5,7 @@ import {
   apartDistance,
   boundaryDistance,
   emptyPolygon,
+  inEdges,
   lineDistance,
   measureLine,
   measurePolygon,
@@ -168,7 +169,20 @@ function polygonBoundaryRectDistance(poly: PolygonGeom, r: Rect, limit: number):
  * does.
  */
 function inMeasured(x: number, y: number, m: MeasuredPolygon): boolean {
-  return y >= m.minY && y < m.maxY && x >= m.xLo && x <= m.xHi && inPolygon(x, y, m.poly);
+  if (!(y >= m.minY && y < m.maxY && x >= m.xLo && x <= m.xHi)) {
+    return false;
+  }
+  // `inPolygon` over the laid-out edges: inside the outer ring and outside every hole.
+  const { edges, ends } = m;
+  if (!inEdges(x, y, edges, 0, ends[0] as number)) {
+    return false;
+  }
+  for (let h = 1; h < ends.length; h++) {
+    if (inEdges(x, y, edges, ends[h - 1] as number, ends[h] as number)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function cornerInPolygon(r: Rect, m: MeasuredPolygon): boolean {
@@ -223,14 +237,52 @@ export interface MeasuredGeom {
   line: Float64Array;
 }
 
+/** The edges of a geometry that is no line: none, and nothing writes to it. */
+const NO_LINE = new Float64Array(0);
+
 /** Lays out `geom` for `measuredRectDistance`. */
 export function measureGeom(geom: Geom): MeasuredGeom {
   return {
     geom,
     polygons:
       geom.type === "polygon" ? geom.polygons.map((p) => measurePolygon(p, emptyPolygon())) : [],
-    line: geom.type === "line" ? measureLine(geom.coords) : new Float64Array(0)
+    line: geom.type === "line" ? measureLine(geom.coords) : NO_LINE
   };
+}
+
+/** A layout of nothing, for `measureGeomInto` to lay a geometry out in. */
+export function emptyMeasured(): MeasuredGeom {
+  return { geom: { type: "polygon", polygons: [] }, polygons: [], line: NO_LINE };
+}
+
+/** A layout kept for reuse holds at most this many polygons, each of at most this many edge values. */
+const KEPT_POLYGONS = 8;
+const KEPT_EDGE_VALUES = 4096 * 9;
+
+/**
+ * `measureGeom` laid out in `into`, which it returns: the polygon layouts and edge arrays
+ * `into` holds from the geometry before are written over, so a caller that measures one
+ * footprint after another allocates none. A geometry of many polygons, or a polygon of many
+ * edges, is laid out afresh and not kept past the next call.
+ */
+export function measureGeomInto(geom: Geom, into: MeasuredGeom): MeasuredGeom {
+  if (geom.type !== "polygon" || geom.polygons.length > KEPT_POLYGONS) {
+    into.polygons.length = 0;
+    return measureGeom(geom);
+  }
+  const n = geom.polygons.length;
+  for (let k = 0; k < n; k++) {
+    const held = into.polygons[k];
+    const reuse = held !== undefined && held.edges.length <= KEPT_EDGE_VALUES;
+    into.polygons[k] = measurePolygon(
+      geom.polygons[k] as PolygonGeom,
+      reuse ? held : emptyPolygon()
+    );
+  }
+  into.polygons.length = n;
+  into.geom = geom;
+  into.line = NO_LINE;
+  return into;
 }
 
 /** `geomRectDistance` of the geometry `m` was measured from. */
@@ -308,6 +360,30 @@ export function rectWithin(geom: Geom, r: Rect, d: number): boolean {
       inPolygon(r.maxX, r.maxY, poly) &&
       inPolygon(r.minX, r.maxY, poly) &&
       polygonBoundaryRectDistance(poly, r, 0) > 0;
+    if (inside || (d > 0 && pathHoldsRect(poly.outer, true, r, d))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `rectWithin` of the geometry `m` was measured from, at the same answer: a polygon's boundary
+ * is read from the layout `m` holds, where `rectWithin` lays it out again for every rectangle.
+ */
+export function measuredRectWithin(m: MeasuredGeom, r: Rect, d: number): boolean {
+  const geom = m.geom;
+  if (geom.type !== "polygon") {
+    return rectWithin(geom, r, d);
+  }
+  for (let k = 0; k < geom.polygons.length; k++) {
+    const poly = geom.polygons[k] as PolygonGeom;
+    const inside =
+      inPolygon(r.minX, r.minY, poly) &&
+      inPolygon(r.maxX, r.minY, poly) &&
+      inPolygon(r.maxX, r.maxY, poly) &&
+      inPolygon(r.minX, r.maxY, poly) &&
+      boundaryDistance(m.polygons[k] as MeasuredPolygon, r, 0) > 0;
     if (inside || (d > 0 && pathHoldsRect(poly.outer, true, r, d))) {
       return true;
     }

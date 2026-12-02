@@ -34,7 +34,15 @@ import { EMPTY, FLAGS, NO_DATA } from "../../src/spatial/node-store";
 import type { ChartReach, DepthResult, QueryOptions } from "../../src/spatial/pyramid";
 import { mercatorBuffer, REACH_SLACK, RISK_STOP_BELOW } from "../../src/spatial/pyramid";
 import type { Walk } from "../../src/spatial/walk";
-import { certain, foldFlags, REACH_FLAGS, riskAt, take, takeStandIn } from "../../src/spatial/walk";
+import {
+  CellSet,
+  certain,
+  foldFlags,
+  REACH_FLAGS,
+  riskAt,
+  take,
+  takeStandIn
+} from "../../src/spatial/walk";
 
 /**
  * `minDepthOver` with chart position and the survey shadow as it stood at
@@ -666,7 +674,10 @@ function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions): RefWalk {
     result: { ...EMPTY },
     rect: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
     coveredDMin: Infinity,
-    cells: new Set(),
+    cells: new CellSet(),
+    // The reference walk reads each node's own values and looks every tile up.
+    values: { ...EMPTY },
+    farthest: Infinity,
     visits: 0,
     refShadow: graded
       ? shadowFor(store, geom, expandRect(bounds, maxReach), maxReach, toGround)
@@ -702,7 +713,7 @@ export function referenceGradedWalk(
   const out: DepthResult = {
     ...w.result,
     coveredDMin: w.coveredDMin,
-    cellRefs: [...w.cells].sort((a, b) => a - b),
+    cellRefs: w.cells.sorted(),
     visits: w.visits,
     maxRisk: w.maxRisk
   };
