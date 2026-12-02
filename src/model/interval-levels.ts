@@ -44,6 +44,17 @@ export class IntervalLevels {
   private readonly kept = new Map<string, WaterLevel>();
   private readonly ids = new WeakMap<readonly DatumUse[], number>();
   private count = 0;
+  /** The last question answered from `kept`, and its level. */
+  private last:
+    | {
+        kind: string;
+        uses: readonly DatumUse[];
+        where: number;
+        start: number;
+        end: number;
+        level: WaterLevel;
+      }
+    | undefined;
 
   /** `lowestWaterLevel`, kept. */
   lowest: Find = (...q) => this.found("low", lowestWaterLevel, q);
@@ -78,13 +89,29 @@ export class IntervalLevels {
     if (revision !== this.revision || this.kept.size >= MAX_KEPT) {
       this.kept.clear();
       this.revision = revision;
+      this.last = undefined;
     }
-    const key = `${kind} ${this.idOf(uses)} ${side(p, position)} ${start} ${end}`;
+    // A search asks about neighbouring squares in turn, most over the same interval: the last
+    // question is answered without making its key.
+    const where = side(p, position);
+    const l = this.last;
+    if (
+      l &&
+      l.kind === kind &&
+      l.uses === uses &&
+      l.where === where &&
+      l.start === start &&
+      l.end === end
+    ) {
+      return { ...l.level };
+    }
+    const key = `${kind} ${this.idOf(uses)} ${where} ${start} ${end}`;
     let level = this.kept.get(key);
     if (!level) {
       level = find(...q);
       this.kept.set(key, level);
     }
+    this.last = { kind, uses, where, start, end, level };
     // A copy: a caller may fold it into another level or add a note to it.
     return { ...level };
   }

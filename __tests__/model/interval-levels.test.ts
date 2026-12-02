@@ -109,6 +109,46 @@ describe("the level over an interval, kept", () => {
     );
   });
 
+  test("is the level sampled again when the same few questions come over and over", () => {
+    // A search asks about one interval many times in a row: the question asked last is
+    // answered without its key, and must be answered as any other is.
+    const few = fc.record({
+      position: place,
+      from: fc.constantFrom(0, 6),
+      high: fc.boolean(),
+      uses: fc.boolean(),
+      refetch: fc.option(fc.integer({ min: -3, max: 3 }), { freq: 8, nil: undefined }),
+      later: fc.constantFrom(0, 0, 0, 5 * 60_000, STALE_AFTER_MS + 60_000)
+    });
+    const OTHER_USES: DatumUse[] = [];
+    fc.assert(
+      fc.property(fc.array(few, { minLength: 1, maxLength: 40 }), (questions) => {
+        const p = new Swinging();
+        const kept = new IntervalLevels();
+        let now = NOW;
+        return questions.every((q) => {
+          now += q.later;
+          if (q.refetch !== undefined) {
+            p.refetch(q.refetch / 10, now);
+          }
+          const uses = q.uses ? USES : OTHER_USES;
+          const [start, end] = [NOW + q.from * HOUR, NOW + (q.from + 6) * HOUR];
+          const got = (q.high ? kept.highest : kept.lowest)(p, uses, q.position, start, end, now);
+          const want = (q.high ? highestWaterLevel : lowestWaterLevel)(
+            p,
+            uses,
+            q.position,
+            start,
+            end,
+            now
+          );
+          return JSON.stringify(got) === JSON.stringify(want);
+        });
+      }),
+      { numRuns: 300 }
+    );
+  });
+
   test("asks the source once for an interval, wherever within its reach", () => {
     const p = new Swinging();
     const kept = new IntervalLevels();

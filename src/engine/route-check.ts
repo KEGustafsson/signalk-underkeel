@@ -351,10 +351,10 @@ export function checkFootprint(
   ring: LonLat[],
   speed: number,
   window: { start: number; end: number; at: readonly LonLat[] },
-  sweptOnly = false
+  sweptOnly = false,
+  level: FootprintLevel = footprintLevel(input, speed, window)
 ): FootprintVerdict {
-  const wl = input.waterLevel(window.start, window.end, window.at, true);
-  const { s } = scoringFor(input, speed, wl);
+  const { wl, s } = level;
   const result = minDepthOver(index.pyramid, footprintGeom(ring), {
     chartPosition: true,
     clearAbove: s.threshold + CLEARANCE_RESOLUTION,
@@ -362,6 +362,25 @@ export function checkFootprint(
     sweptOnly
   });
   return footprintVerdict(index, input, ring, { result, work: queryWork(result), wl }, window);
+}
+
+/** The water level over a footprint's window and what it scores a depth by. */
+export interface FootprintLevel {
+  wl: WaterLevel;
+  s: Scoring;
+}
+
+/**
+ * The level and scoring of a footprint over `window`: the same for each way a box is read
+ * (`held-box.ts`), which looks it up once.
+ */
+export function footprintLevel(
+  input: RouteCheckInput,
+  speed: number,
+  window: { start: number; end: number; at: readonly LonLat[] }
+): FootprintLevel {
+  const wl = input.waterLevel(window.start, window.end, window.at, true);
+  return { wl, s: scoringFor(input, speed, wl).s };
 }
 
 /**
@@ -373,14 +392,14 @@ export function checkStripFootprint(
   input: RouteCheckInput,
   ring: LonLat[],
   speed: number,
-  window: { start: number; end: number; at: readonly LonLat[] }
+  window: { start: number; end: number; at: readonly LonLat[] },
+  level?: FootprintLevel
 ): FootprintVerdict | undefined {
   const hold = stripHolding(index, ring);
   if (!hold) {
     return undefined;
   }
-  const wl = input.waterLevel(window.start, window.end, window.at, true);
-  const { s } = scoringFor(input, speed, wl);
+  const { wl, s } = level ?? footprintLevel(input, speed, window);
   return footprintVerdict(index, input, ring, { ...heldDepth(index, ring, hold, s), wl }, window);
 }
 

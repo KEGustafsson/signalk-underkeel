@@ -1,5 +1,7 @@
 import type { Rect, XY } from "../foundation/geo";
+import { tileKey, tileRange, tileRect } from "../foundation/geo";
 import type { Geom, MeasuredGeom } from "../foundation/geometry";
+import { measuredRectDistance } from "../foundation/geometry";
 import { probabilityBelowZero } from "../foundation/stats";
 import type { ChartReach } from "./pyramid";
 import type { NodeStore, NodeValues, StandIn } from "./node-store";
@@ -20,7 +22,7 @@ export interface Walk {
   bounds: Rect;
   /** `bounds` grown by `buffer`: every tile within the buffer of the footprint lies in it. */
   hold: Rect;
-  vertex?: XY;
+  vertex: XY | undefined;
   /** Mercator reach of a tile without chart position, and of any tile at most. */
   buffer: number;
   /**
@@ -33,36 +35,92 @@ export interface Walk {
   perMetre: number;
   graded: boolean;
   clearAbove: number;
+  /**
+   * No tile farther than this from the footprint's bounds, Mercator metres, is in any node's
+   * reach: `maxReach` with room for rounding (`pyramid.ts`, `walkFor`).
+   */
+  farthest: number;
   /** Folded in place by `take`; never one of the shared constants. */
   result: NodeValues;
+  /**
+   * The values of the tile being visited, read into the one object (`NodeStore.valuesInto`): a
+   * walk reads thousands of tiles and keeps none of them, but for the riskiest, which `weigh`
+   * copies.
+   */
+  values: NodeValues;
   /** Scratch bounds of the tile being visited. */
   rect: Rect;
   coveredDMin: number;
-  cells: Set<number>;
-  worst?: { z: number; x: number; y: number };
+  cells: CellSet;
+  worst: { z: number; x: number; y: number } | undefined;
   visits: number;
-  risk?: { threshold: number; sigmaExtra: number };
+  risk: { threshold: number; sigmaExtra: number } | undefined;
   maxRisk: number;
-  riskTile?: {
-    v: NodeValues;
-    z: number;
-    x: number;
-    y: number;
-    risk: number;
-    chart?: Omit<ChartReach, "extent">;
-  };
+  riskTile:
+    | {
+        v: NodeValues;
+        z: number;
+        x: number;
+        y: number;
+        risk: number;
+        chart?: Omit<ChartReach, "extent">;
+      }
+    | undefined;
   stopWhenCertain: boolean;
   /**
    * With `sweptOnly` (`pyramid.ts`): whether a tile within the buffer is water no sweep or
    * dredging covers. A split tile carrying SWEPT or DREDGED is then descended, so every tile
    * taken answers for itself.
    */
-  sweptOnly?: boolean;
-  unswept?: boolean;
+  sweptOnly: boolean;
+  unswept: boolean;
   /** With chart position: the survey shadow around the footprint, searched on first use. */
-  shadow?: ShadowOf;
+  shadow: ShadowOf | undefined;
   /** The source of the last P counted beyond the buffer (`pyramid.ts` reachRisk). */
   reachSource: ChartReach["source"];
+}
+
+/**
+ * The catalogue indices of the cells a walk has read, as a `Set` holds them. A walk adds one
+ * for nearly every tile it takes and an index holds a handful of cells, so those below 31 are
+ * bits of one number; any above go to a `Set` made when the first is met.
+ */
+export class CellSet {
+  private low = 0;
+  private rest: Set<number> | undefined;
+  /** How many different cells have been added. */
+  size = 0;
+
+  /** Adds cell `ref`, a whole number from 0. */
+  add(ref: number): void {
+    if (ref < 31) {
+      const bit = 1 << ref;
+      if ((this.low & bit) === 0) {
+        this.low |= bit;
+        this.size++;
+      }
+      return;
+    }
+    this.rest ??= new Set();
+    if (!this.rest.has(ref)) {
+      this.rest.add(ref);
+      this.size++;
+    }
+  }
+
+  /** The cells added, in increasing order. */
+  sorted(): number[] {
+    const out: number[] = [];
+    for (let ref = 0, bits = this.low; bits !== 0; ref++, bits >>>= 1) {
+      if (bits & 1) {
+        out.push(ref);
+      }
+    }
+    if (this.rest) {
+      out.push(...[...this.rest].sort((a, b) => a - b));
+    }
+    return out;
+  }
 }
 
 /** Folds a tile's depth, σ, flags and cell into the result. */
@@ -114,7 +172,8 @@ export function weigh(w: Walk, t: NodeValues, z: number, x: number, y: number): 
   if (w.risk) {
     const risk = riskAt(w, t.dMin, t.sigmaD);
     if (w.riskTile === undefined || risk > w.riskTile.risk) {
-      w.riskTile = { v: t, z, x, y, risk };
+      // Copied: `t` may be the walk's scratch (`Walk.values`), which the next tile overwrites.
+      w.riskTile = { v: { ...t }, z, x, y, risk };
       w.maxRisk = risk;
     }
   }
@@ -166,4 +225,39 @@ export function takeStandIn(
 
 export function certain(w: Walk): boolean {
   return w.maxRisk >= 1 && w.coveredDMin === -Infinity && w.result.dMin === -Infinity;
+}
+
+/** Living-chart cells near the footprint are taken beside the charted tiles. */
+export function takeAdjustments(w: Walk, reach: Rect): void {
+  const adj = w.store.adjustments;
+  if (adj.size === 0) {
+    return;
+  }
+  const z = w.store.adjustZoom;
+  const range = tileRange(z, reach);
+  const consider = (x: number, y: number, v: NodeValues): void => {
+    if (measuredRectDistance(w.measured, tileRect(z, x, y), w.buffer) <= w.buffer) {
+      take(w, v, z, x, y);
+    }
+  };
+  const tiles = (range.maxX - range.minX + 1) * (range.maxY - range.minY + 1);
+  if (tiles <= adj.size) {
+    for (let x = range.minX; x <= range.maxX; x++) {
+      for (let y = range.minY; y <= range.maxY; y++) {
+        const v = adj.get(tileKey(z, x, y));
+        if (v) {
+          consider(x, y, v);
+        }
+      }
+    }
+    return;
+  }
+  const n = 2 ** z;
+  for (const [key, v] of adj) {
+    const x = Math.floor(key / n);
+    const y = key % n;
+    if (x >= range.minX && x <= range.maxX && y >= range.minY && y <= range.maxY) {
+      consider(x, y, v);
+    }
+  }
 }

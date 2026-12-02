@@ -238,6 +238,11 @@ export class BlockCache implements BlockSource {
     return b ? b.store.values(i - b.base) : { ...NO_DATA };
   }
 
+  valuesInto(i: number, out: NodeValues): NodeValues {
+    const b = this.at(i);
+    return b ? b.store.valuesInto(i - b.base, out) : Object.assign(out, NO_DATA);
+  }
+
   isSplit(i: number): boolean {
     const b = this.at(i);
     return b !== undefined && b.store.isSplit(i - b.base);

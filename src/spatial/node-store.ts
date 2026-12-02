@@ -124,6 +124,8 @@ export interface BlockSource {
   changedSince(revision: number): number[];
   find(z: number, x: number, y: number): number;
   values(i: number): NodeValues;
+  /** `values(i)` written into `out`, which it returns. */
+  valuesInto(i: number, out: NodeValues): NodeValues;
   isSplit(i: number): boolean;
   surveySigma(i: number): number;
   topoSigma(i: number): number;
@@ -365,7 +367,11 @@ export class NodeStore {
     if (this.source !== undefined && z > this.source.cutZoom) {
       return this.source.find(z, x, y);
     }
-    const level = this.level(z);
+    // `level(z)` without its range check: z is within the zooms here.
+    const level = this.levels[z - this.minZoom] as Level;
+    if (!level.sorted) {
+      sortLevel(level);
+    }
     const keys = level.keys;
     const key = tileKey(z, x, y);
     let lo = 0;
@@ -398,6 +404,30 @@ export class NodeStore {
       flags: this.flags[i] as number,
       cellRef: this.cellRef[i] as number
     };
+  }
+
+  /**
+   * `values(i)` written into `out`, which it returns: for a walk that reads thousands of nodes
+   * and keeps none (`pyramid.ts`).
+   */
+  valuesInto(i: number, out: NodeValues): NodeValues {
+    if (!(i >= 0 && i < this.own)) {
+      if (this.source) {
+        return this.source.valuesInto(i, out);
+      }
+      out.dMin = NO_DATA.dMin;
+      out.sigmaD = NO_DATA.sigmaD;
+      out.sigmaP = NO_DATA.sigmaP;
+      out.flags = NO_DATA.flags;
+      out.cellRef = NO_DATA.cellRef;
+      return out;
+    }
+    out.dMin = this.dMin[i] as number;
+    out.sigmaD = this.sigmaD[i] as number;
+    out.sigmaP = this.sigmaP[i] as number;
+    out.flags = this.flags[i] as number;
+    out.cellRef = this.cellRef[i] as number;
+    return out;
   }
 
   /** Whether node i's children are stored (its values are then bounds, not exact). */

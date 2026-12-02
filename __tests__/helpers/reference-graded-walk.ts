@@ -374,14 +374,16 @@ function flagsShadowed(shadow: ShadowOf | undefined, ground: number): boolean {
 // ---- spatial/pyramid.ts at 118913f ----
 
 /** The 118913f walk's state: walk.ts's, with its own shadow. */
-interface RefWalk extends Omit<Walk, "shadow"> {
+interface RefWalk extends Omit<Walk, "shadow" | "cells"> {
   refShadow?: ShadowOf;
+  /** A native set, not the walk's own `CellSet`: the cells it reports are checked against it. */
+  cells: Set<number>;
 }
 
 const PRECISE_FLAGS = REACH_FLAGS;
 
 /** walk.ts's fold helpers read no shadow, so the reference walk passes as theirs. */
-const asWalk = (w: RefWalk): Walk => w as Walk;
+const asWalk = (w: RefWalk): Walk => w as unknown as Walk;
 
 function canStop(w: RefWalk, v: NodeValues): boolean {
   if (v.dMin < w.clearAbove || (v.flags & PRECISE_FLAGS) !== 0) {
@@ -666,7 +668,15 @@ function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions): RefWalk {
     result: { ...EMPTY },
     rect: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
     coveredDMin: Infinity,
-    cells: new Set(),
+    cells: new Set<number>(),
+    // The reference walk reads each node's own values and looks every tile up.
+    values: { ...EMPTY },
+    farthest: Infinity,
+    vertex: undefined,
+    worst: undefined,
+    riskTile: undefined,
+    sweptOnly: false,
+    unswept: false,
     visits: 0,
     refShadow: graded
       ? shadowFor(store, geom, expandRect(bounds, maxReach), maxReach, toGround)
