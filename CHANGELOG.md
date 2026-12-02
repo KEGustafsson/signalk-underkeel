@@ -16,6 +16,10 @@ All notable changes to signalk-underkeel are documented here.
   depth area under one gives way to its depth. They keep the charts' assumed survey quality,
   not a sweep's. Every other dredged or swept area of the charts stays a plain depth area. The
   0 m area the charts lay over Stenskär's channel had left GK Port–Stenskär with no route.
+- Open Data Charts cells carry the centre lines of their dredged and swept areas as recommended
+  tracks, marked derived, since the charts have no navigation lines: the route planner threads a
+  fairway a few tens of metres wide, such as the 22.6 m Haverö–Högen strait west of Parainen,
+  only along a line. Every leg along them is still checked against the depths.
 - A box or planning index built from Open Data Charts before these fixes is built again on the
   first start, though its charts have not changed.
 
