@@ -2347,6 +2347,18 @@ in a day, a dusk and a night scheme, and `public/theme.js` shows night while the
 | Index RAM                       | < 150 MB           | pyramid blocks read on demand, 32 MB cache                                                                                                            |
 | Living-chart start              | < 200 ms sync      | ≤ ~20 000 `cells.ndjson` lines; no chart prior; cells settled in slices (§4.13)                                                                       |
 
+**A planning session's queries** (0.11.0). Measured on a Jetson Orin by replaying the chart
+queries of the route planner's GK Port to Stenskär plan (72 940 boxes, 4 529 legs) against the
+index they were asked of: a box takes 22 µs where it took 35–38 µs in 0.10.0, and a leg 247 µs
+where it took 310–350 µs, with every answer and every work count the same. The walk leaves a
+tile farther from the footprint's bounds than its widest reach unread, where it looked each one
+up first (`Walk.farthest`); it reuses its footprint's layout and reads a tile's values into one
+object; a box's three readings share one water level and scoring (`footprintLevel`). The walk's
+state has every field from its making (`spatial/walk-for.ts`), so one object shape: with fields
+added during the walk a box took 28 µs. The index is still verified whole at every region swap
+(0.3–0.7 s), and the running server's time for one build still differs from one server process
+to the next (signalk-route-planner's plan §6).
+
 ---
 
 ## 7. Testing and validation
