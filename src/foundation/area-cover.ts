@@ -1,6 +1,19 @@
 import type { Rect, XY } from "./geo";
 import type { Geom, PolygonGeom } from "./geometry";
 import { pointInPolygon, segmentIntersectsRect, segmentRectSpan } from "./geometry";
+import type { SeamEdge } from "./area-seam";
+import {
+  crossings,
+  SEAM_TOLERANCE,
+  seamAt,
+  seamCuts,
+  seamOpenAt,
+  someInside,
+  widestSeam,
+  widestStated
+} from "./area-seam";
+
+export { SEAM_TOLERANCE, seamAt, widestSeam } from "./area-seam";
 
 /** Whether areas together cover a rectangle, gaps of SEAM_TOLERANCE between them aside. */
 
@@ -25,6 +38,12 @@ const TOUCH_MARGIN = 1e-3;
  */
 export interface CoverAreas {
   readonly count: number;
+  /**
+   * The seam area k's cell states (`FeatureBase.seam`): the widest gap between its areas read
+   * as a seam, Mercator metres. Undefined, or no `seamOf`: the cell states none, and a gap
+   * beside its areas is a seam only within SEAM_TOLERANCE (`seamAt`).
+   */
+  seamOf?(k: number): number | undefined;
   /** Inside area k's outer ring and outside its holes, as `pointInPolygon`. */
   inside(k: number, x: number, y: number): boolean;
   /**
@@ -71,61 +90,80 @@ function collectEdges(areas: CoverAreas, k: number, r: Rect, sides: Map<string, 
 }
 
 /**
- * Gaps between areas no wider than this, in Mercator metres (at most as
- * many metres on the ground), count as covered by `areasCoverRect`. Two
- * cells, or two quality zones, that meet along one line are often drawn
- * with their vertices split differently along it, or a few centimetres
- * apart: Rijkswaterstaat's Inland ENC cells 1R7WAD07 and 1R7WAD10 meet so,
- * and their CATZOC A1 and B zones leave a sliver under 10 cm. Read exactly,
- * every tile on such a seam had no coverage or no assessed survey.
+ * `outsideCovered` where an area states a seam. First along the line the edge's own seam out,
+ * cut where it crosses an edge: a stretch whose middle lies in an area is covered all along
+ * (the normal enters an area within the seam), and a stretch whose middle `seamOpenAt` finds
+ * open shows the edge open. Only when every other stretch's middle is covered by what lies
+ * farther or by a hairline are the stretches `seamCuts` gives looked at, each at its middle.
  */
-export const SEAM_TOLERANCE = 0.5;
-
-/** Where segment a→b crosses segment c→d, as a fraction along a→b; undefined when it does not. */
-function crossingAt(a: XY, b: XY, c: XY, d: XY): number | undefined {
-  const rx = b[0] - a[0];
-  const ry = b[1] - a[1];
-  const sx = d[0] - c[0];
-  const sy = d[1] - c[1];
-  const den = rx * sy - ry * sx;
-  if (den === 0) {
-    return undefined;
+function seamCovered(
+  edge: SeamEdge,
+  areas: CoverAreas,
+  [t0, t1]: [number, number],
+  seams: { reach: number; widest: number }
+): boolean {
+  const { a, b, len, outward } = edge;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const seam = seamAt(areas, edge.k);
+  const nx = (-dy / len) * seam * outward;
+  const ny = (dx / len) * seam * outward;
+  const p: XY = [a[0] + dx * t0 + nx, a[1] + dy * t0 + ny];
+  const q: XY = [a[0] + dx * t1 + nx, a[1] + dy * t1 + ny];
+  const ts = crossings(p, q, areas);
+  let settled = true;
+  for (let i = 0; i + 1 < ts.length; i++) {
+    // A stretch of no length, two crossings at one point, holds no water.
+    if ((ts[i + 1] as number) <= (ts[i] as number)) {
+      continue;
+    }
+    const m = ((ts[i] as number) + (ts[i + 1] as number)) / 2;
+    if (someInside(areas, p[0] + (q[0] - p[0]) * m, p[1] + (q[1] - p[1]) * m)) {
+      continue;
+    }
+    if (seamOpenAt(areas, edge, t0 + (t1 - t0) * m, seams)) {
+      return false;
+    }
+    settled = false;
   }
-  const qx = c[0] - a[0];
-  const qy = c[1] - a[1];
-  const t = (qx * sy - qy * sx) / den;
-  const u = (qx * ry - qy * rx) / den;
-  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : undefined;
-}
-
-function someInside(areas: CoverAreas, x: number, y: number): boolean {
-  for (let k = 0; k < areas.count; k++) {
-    if (areas.inside(k, x, y)) {
-      return true;
+  if (settled) {
+    return true;
+  }
+  const cuts = [0, 1, ...seamCuts(areas, edge, t0, t1, seams.reach)].sort((x, y) => x - y);
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    if ((cuts[i + 1] as number) <= (cuts[i] as number)) {
+      continue;
+    }
+    const m = ((cuts[i] as number) + (cuts[i + 1] as number)) / 2;
+    if (seamOpenAt(areas, edge, t0 + (t1 - t0) * m, seams)) {
+      return false;
     }
   }
-  return false;
+  return true;
 }
 
 /**
- * Whether the line SEAM_TOLERANCE off edge a→b on its `outward` side (+1
- * left, −1 right) lies in the areas wherever the edge is in `r`. Along that
- * line the areas only start or stop where it crosses one of their edges, so
- * the midpoint between each pair of crossings decides its stretch.
+ * Whether the line SEAM_TOLERANCE off edge a→b of area k on its `outward` side lies in the
+ * areas wherever the edge is in `r`: along that line the areas only start or stop where it
+ * crosses one of their edges, so the midpoint between each pair of crossings decides its
+ * stretch. Where an area states a seam (`stated`, the widest), the seams' own reading decides
+ * instead (`area-seam.ts` `seamOpenAt`), on the stretches `seamCuts` gives.
  */
 function outsideCovered(
-  a: XY,
-  b: XY,
-  len: number,
-  outward: number,
+  edge: SeamEdge,
   areas: CoverAreas,
-  r: Rect
+  r: Rect,
+  seams: { reach: number; widest: number } | undefined
 ): boolean {
+  const { a, b, len, outward } = edge;
   const span = segmentRectSpan(a, b, r);
   if (!span) {
     return true;
   }
   const [t0, t1] = span;
+  if (seams) {
+    return seamCovered(edge, areas, [t0, t1], seams);
+  }
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const nx = (-dy / len) * SEAM_TOLERANCE * outward;
@@ -133,43 +171,13 @@ function outsideCovered(
   const p: XY = [a[0] + dx * t0 + nx, a[1] + dy * t0 + ny];
   const q: XY = [a[0] + dx * t1 + nx, a[1] + dy * t1 + ny];
   const ts = crossings(p, q, areas);
-  for (let k = 0; k + 1 < ts.length; k++) {
-    const m = ((ts[k] as number) + (ts[k + 1] as number)) / 2;
-    const x = p[0] + (q[0] - p[0]) * m;
-    const y = p[1] + (q[1] - p[1]) * m;
-    if (!someInside(areas, x, y)) {
+  for (let i = 0; i + 1 < ts.length; i++) {
+    const m = ((ts[i] as number) + (ts[i + 1] as number)) / 2;
+    if (!someInside(areas, p[0] + (q[0] - p[0]) * m, p[1] + (q[1] - p[1]) * m)) {
       return false;
     }
   }
   return true;
-}
-
-/** 0, 1 and every fraction along p→q where it crosses an edge of the areas, in order. */
-function crossings(p: XY, q: XY, areas: CoverAreas): number[] {
-  const box: Rect = {
-    minX: Math.min(p[0], q[0]),
-    minY: Math.min(p[1], q[1]),
-    maxX: Math.max(p[0], q[0]),
-    maxY: Math.max(p[1], q[1])
-  };
-  const ts = [0, 1];
-  for (let k = 0; k < areas.count; k++) {
-    areas.edgesNear(k, box, 0, (c, d) => {
-      if (
-        Math.max(c[0], d[0]) >= box.minX &&
-        Math.min(c[0], d[0]) <= box.maxX &&
-        Math.max(c[1], d[1]) >= box.minY &&
-        Math.min(c[1], d[1]) <= box.maxY
-      ) {
-        const t = crossingAt(p, q, c, d);
-        if (t !== undefined) {
-          ts.push(t);
-        }
-      }
-      return true;
-    });
-  }
-  return ts.sort((x, y) => x - y);
 }
 
 /**
@@ -180,7 +188,7 @@ function crossings(p: XY, q: XY, areas: CoverAreas): number[] {
  */
 function coverAcrossSeams(areas: CoverAreas, r: Rect): boolean {
   // Gathered first: `outsideCovered` walks the areas' edges again.
-  const bounds: { a: XY; b: XY; len: number; outward: number }[] = [];
+  const bounds: SeamEdge[] = [];
   for (let k = 0; k < areas.count; k++) {
     areas.edgesNear(k, r, TOUCH_MARGIN, (a, b) => {
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -190,13 +198,16 @@ function coverAcrossSeams(areas: CoverAreas, r: Rect): boolean {
       const sides = interiorSides(a, b, len, areas, k);
       // An edge with area on both sides of its own, or on neither (a spike), bounds nothing.
       if (sides === LEFT || sides === RIGHT) {
-        bounds.push({ a: [a[0], a[1]], b: [b[0], b[1]], len, outward: sides === LEFT ? -1 : 1 });
+        const outward = sides === LEFT ? -1 : 1;
+        bounds.push({ a: [a[0], a[1]], b: [b[0], b[1]], len, outward, k });
       }
       return true;
     });
   }
-  for (const { a, b, len, outward } of bounds) {
-    if (!outsideCovered(a, b, len, outward, areas, r)) {
+  const widest = widestStated(areas);
+  const seams = widest === undefined ? undefined : { reach: widestSeam(areas), widest };
+  for (const edge of bounds) {
+    if (!outsideCovered(edge, areas, r, seams)) {
       return false;
     }
   }

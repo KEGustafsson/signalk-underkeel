@@ -9,6 +9,7 @@ import {
   ODC_CELL_NAME,
   ODC_SOURCE,
   SEAM_OVERLAP,
+  SEAM_STEPS,
   odcCellLayers,
   readStagedTiles,
   tileBbox,
@@ -134,6 +135,12 @@ describe("the Open Data Charts cell", () => {
     }
     // Contour lines are not read by the index.
     expect(layers.DEPCNT).toBeUndefined();
+  });
+
+  test("it states the seam its tiles' grid gives: five steps of a tile's width over its extent", () => {
+    const { layers } = odcCellLayers(staged(), box, new Date(0));
+    const step = (2 * Math.PI * 6378137) / 2 ** 15 / 4096;
+    expect(layers.DSID?.features[0]?.properties?.UK_SEAM).toBeCloseTo(SEAM_STEPS * step, 6);
   });
 
   test("it is marked as Open Data Charts, covers the tiles read and carries the assumed quality", () => {

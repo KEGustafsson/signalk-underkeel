@@ -3,7 +3,7 @@ import path from "path";
 import type { WfsConfig } from "./config";
 import { writeFileDurable } from "./foundation/durable-file";
 import { cellSources, sourceKeys } from "./index-loader";
-import { ODC_READING } from "./ingest/odc";
+import { DEFAULT_DREDGED, ODC_READING } from "./ingest/odc";
 import type { Bbox } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { readBox } from "./spatial/build-box";
@@ -69,7 +69,14 @@ export function holdStamp(d: HoldInputs, bbox: Bbox): string | undefined {
       leafZoom: d.leafZoom,
       source: d.source ?? null,
       wfs: wfs ? { url: wfs.url, catzoc: wfs.catzoc, via: wfs.viaChartsProvider } : null,
-      ...(d.odc && { odc: { charts, catzoc: d.odc.catzoc, reading: ODC_READING } })
+      ...(d.odc && {
+        odc: {
+          charts,
+          catzoc: d.odc.catzoc,
+          reading: ODC_READING,
+          ...(d.odc.dredged && d.odc.dredged !== DEFAULT_DREDGED && { dredged: d.odc.dredged })
+        }
+      })
     });
   } catch {
     return undefined;

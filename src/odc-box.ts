@@ -3,7 +3,8 @@ import path from "path";
 import type { OdcTiles } from "./charts-provider-tiles";
 import { readCellInfo } from "./ingest/cell-reader";
 import type { OdcCellJob, OdcCounts } from "./ingest/odc";
-import { ODC_CELL_NAME, ODC_READING } from "./ingest/odc";
+import type { OdcDredged } from "./ingest/odc";
+import { DEFAULT_DREDGED, ODC_CELL_NAME, ODC_READING } from "./ingest/odc";
 import type { Bbox } from "./ingest/wfs";
 import { isAlive } from "./spatial/chart-index";
 import { spoken } from "./engine/chart-box";
@@ -17,6 +18,8 @@ import { spoken } from "./engine/chart-box";
 export interface OdcSource {
   tiles: OdcTiles;
   catzoc: number;
+  /** Which dredged and swept areas are read as dredged; absent, DEFAULT_DREDGED. */
+  dredged?: OdcDredged;
 }
 
 /** What the box records of its Open Data Charts cell (`WfsBox`). */
@@ -31,6 +34,8 @@ export interface OdcRecord {
   odcAt?: number;
   /** How the cell was written from them (`ODC_READING`), with `odc`; absent before reading 2. */
   odcReading?: number;
+  /** The dredged areas setting it was written with, when not DEFAULT_DREDGED. */
+  odcDredged?: OdcDredged;
 }
 
 /** The tiles staged for one build: the job writing them, how many, and the charts' key. */
@@ -39,6 +44,7 @@ export interface OdcStage {
   job?: OdcCellJob;
   count?: number;
   catzoc?: number;
+  dredged?: OdcDredged;
   /** Why the tiles could not be read: the box is built without them. */
   failed?: string;
 }
@@ -116,6 +122,7 @@ export class OdcBox {
       charts !== undefined &&
       (record.odcCatzoc !== this.source.catzoc ||
         record.odcReading !== ODC_READING ||
+        (record.odcDredged ?? DEFAULT_DREDGED) !== (this.source.dredged ?? DEFAULT_DREDGED) ||
         this.aged(box, record, now))
     );
   }
@@ -165,20 +172,22 @@ export class OdcBox {
       this.error(this.problem);
       return { failed };
     }
-    const catzoc = this.source.catzoc;
+    const { catzoc, dredged } = this.source;
     if (count === 0) {
       fs.rmSync(tiles, { force: true });
       // No chart known when staging began: nothing to record.
-      return key === undefined ? {} : { key, catzoc };
+      return key === undefined ? {} : { key, catzoc, ...(dredged && { dredged }) };
     }
     const job: OdcCellJob = {
       tiles,
       dir: this.cellDir,
       bbox,
       now: new Date(now).toISOString(),
-      catzoc
+      catzoc,
+      ...(dredged && { dredged })
     };
-    return { key: key ?? this.source.tiles.key(bbox) ?? undefined, job, count, catzoc };
+    const charts = key ?? this.source.tiles.key(bbox) ?? undefined;
+    return { key: charts, job, count, catzoc, ...(dredged && { dredged }) };
   }
 
   /**
@@ -219,7 +228,10 @@ export class OdcBox {
         ? {}
         : { odc: stage.key, odcAt: this.clock(), odcReading: ODC_READING }),
       ...(stage.count === undefined ? {} : { odcTiles: stage.count }),
-      ...(stage.catzoc === undefined ? {} : { odcCatzoc: stage.catzoc })
+      ...(stage.catzoc === undefined ? {} : { odcCatzoc: stage.catzoc }),
+      ...(stage.dredged === undefined || stage.dredged === DEFAULT_DREDGED
+        ? {}
+        : { odcDredged: stage.dredged })
     };
   }
 

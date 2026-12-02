@@ -61,6 +61,7 @@ export function cellInfoFromDsid(
     verticalDatum: numeric(props.DSPM_VDAT),
     soundingDatum: numeric(props.DSPM_SDAT),
     source: typeof props.UK_SOURCE === "string" ? props.UK_SOURCE : undefined,
+    seam: positive(numeric(props.UK_SEAM)),
     compilationScale
   };
 }
@@ -137,6 +138,7 @@ export function readCellLayers(
   }
   const info: CellInfo = { ...partial, band };
   const advisory = isAdvisorySource(info.source) ? true : undefined;
+  const seam = info.seam;
   // Without the positional quality an approximate shoreline cannot be told
   // from a surveyed one, so the shoreline keeps the survey's σ.
   const topoSigma =
@@ -147,7 +149,7 @@ export function readCellLayers(
   for (const layer of S57_LAYERS) {
     const collection = layers(layer);
     if (collection) {
-      const ctx = { cellRef, band, advisory, topoSigma };
+      const ctx = { cellRef, band, advisory, topoSigma, ...(seam !== undefined && { seam }) };
       const scale = info.compilationScale;
       features.push(
         ...parseLayer(layer, collection, scale === undefined ? ctx : { ...ctx, scale })

@@ -231,6 +231,31 @@ describe("a seam between two depth areas is not land", () => {
     seamIsWater(sides(0.1));
   });
 
+  test("0.5 m apart, within the seam an Open Data Charts cell states for its areas", () => {
+    seamIsWater(sides(0.5).map((f) => ({ ...f, seam: 1.5 })));
+  });
+
+  test("0.5 m apart between areas that state no seam is land, beside another cell's area that does", () => {
+    // An Open Data Charts area inside the west area, near the gap but not bounding it: its
+    // seam is its own gaps' to close, not the gap between two ENC areas.
+    const odc: ChartFeature = {
+      ...area([east(-8), north(-5), east(-2), north(5)], 0),
+      seam: 1.5
+    };
+    const store = buildPyramid(cell([...sides(0.5), odc]), ZOOMS);
+    expect(depthAlong(store, [east(-40), AT[1]], [east(50), AT[1]])).toBe(-Infinity);
+    // Without it, the same.
+    const alone = buildPyramid(cell(sides(0.5)), ZOOMS);
+    expect(depthAlong(alone, [east(-40), AT[1]], [east(50), AT[1]])).toBe(-Infinity);
+  });
+
+  test("0.5 m apart, two copies of one side, one stating the seam: water, whichever comes first", () => {
+    const [west, eastward] = sides(0.5);
+    const stated = { ...(west as ChartFeature), seam: 1.5 };
+    seamIsWater([stated, west as ChartFeature, eastward as ChartFeature]);
+    seamIsWater([west as ChartFeature, stated, eastward as ChartFeature]);
+  });
+
   test("an area laid over another, as a dredged channel over its depth area", () => {
     const store = buildPyramid(
       cell([area(BOX, 3), area([east(-20), BOX[1], east(20), BOX[3]], 2.7, { dredged: true })]),

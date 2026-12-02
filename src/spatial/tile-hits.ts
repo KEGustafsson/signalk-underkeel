@@ -88,7 +88,22 @@ export function classify(items: Item[], rect: Rect): Hit[] {
 
 /** `areasCoverRect` over the hits' areas, through their indexed polygons. */
 export function hitsCover(hits: Hit[], rect: Rect): boolean {
-  return areasCover(coverAreas(hits.flatMap((h) => h.item.shape ?? [])), inWorld(rect));
+  const polys = hits.flatMap((h) => h.item.shape ?? []);
+  return areasCover(coverAreas(polys, seamsOf(hits)), inWorld(rect));
+}
+
+/**
+ * The seam each of the hits' polygons takes from its own cell (`FeatureBase.seam`), in the
+ * order of `hits.flatMap(shape)`; undefined when no cell states one. A gap is a seam only by an
+ * area that bounds it (area-cover.ts `sideCovered`), never by another cell's.
+ */
+export function seamsOf(
+  hits: readonly { item: { shape?: readonly unknown[] | undefined; f: { seam?: number } } }[]
+): (number | undefined)[] | undefined {
+  if (!hits.some((h) => h.item.f.seam !== undefined)) {
+    return undefined;
+  }
+  return hits.flatMap((h) => (h.item.shape ?? []).map(() => h.item.f.seam));
 }
 
 /** A depth area: a polygon of charted depth, not a hazard's. */

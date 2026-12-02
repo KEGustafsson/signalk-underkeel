@@ -20,6 +20,14 @@ interface FeatureBase {
   /** From a source licensed for non-navigational use only (the Traficom WFS). */
   advisory?: boolean;
   /**
+   * The widest gap between this cell's areas that is a seam, not open water, Mercator metres;
+   * absent, SEAM_TOLERANCE (`foundation/area-cover.ts`). An Open Data Charts cell draws each
+   * area of each z15 tile on a grid of 0.3 m, simplified apart, so two that meet leave
+   * hairlines between them (`SEAM_STEPS` in `ingest/odc.ts`, stated as the cell's `UK_SEAM`); it
+   * charts its land itself.
+   */
+  seam?: number;
+  /**
    * Compilation scale denominator of the source cell (DSPM_CSCL), when it
    * states one: nothing it draws is placed finer than 1 mm on that chart,
    * so the index splits tiles no finer for it (plan §4.3).
