@@ -715,7 +715,10 @@ not give leaves the leg `unverified`, and so does one whose datum the water leve
 related to, or measured against no water-level source, that is below the air height plus 2.5 m
 (2 m of rise taken on top of the 0.5 m margin); a higher one passes, marked
 `CLEARANCE_RISE_ASSUMED`. A restricted area with entry prohibited fails the leg, and so does a traffic
-separation lane sailed against its direction or crossed at a shallow angle.
+separation lane sailed against its direction or crossed at a shallow angle. Over the Traficom
+WFS or Open Data Charts a leg is `unverified` already, and with an air height its reason adds
+"air height checked only against the bridges and overhead cables these charts show, which may
+not be all there are".
 
 ### Suggesting a way round
 
@@ -829,6 +832,15 @@ flowchart TD
   to assume** (default B). It sets each sounding's danger radius: B 50 m, C 500 m, U 1000 m.
 - **Rocks, wrecks and obstructions** are not in the WFS, so they are missing wherever it is the
   only source.
+- **The FTIA's fairway register** (Finnish Transport Infrastructure Agency, CC BY 4.0) is read
+  beside the depths: fairway areas at the depth each is swept to, navigation lines with the
+  draft each is laid out for and the depth it is swept to (a design draft the FTIA writes as 0
+  is none stated), leading lines, speed, wake, anchoring and motor-power restriction areas, and
+  bridges at the lowest clearance the bridge register and the waterway signs state. A route
+  check holds a leg to the bridges and areas, and signalk-route-planner keeps to the lines. A
+  layer that fails to download is left out and named with the feature counts of `GET /status`'s
+  `wfs` section (`failed`). Open Data Charts carries the same register in Finland, and both
+  sources make the same objects from it.
 - **Never safe:** every index cell from the WFS carries `NOT_FOR_NAVIGATION`. Where the
   look-ahead would otherwise say `normal`, it says `alert` with the reason "depths from the
   Traficom WFS: not for navigational purposes; no rocks, wrecks or survey quality". Route legs

@@ -564,9 +564,14 @@ planner gets an index that already serves the region, or 404, and no build is st
 A session also lists the chart objects in a box (`objects(sw, ne)`, feature `objects`): bridges
 and overhead cables and pipes with their clearance, restricted areas with their restrictions and
 traffic lanes with their direction, and the lines a planner keeps to: leading lines, recommended
-tracks, anchorages, with the Traficom WFS the FTIA's fairway navigation lines (CC BY 4.0), and the
-boat's own tracks where the water is no lower than when it sailed them. A session's `airHeight`
-holds its boxes and legs to the bridges at the window's highest water.
+tracks, anchorages, with the Traficom WFS or Open Data Charts in Finland the FTIA's fairway
+navigation lines (CC BY 4.0), and the boat's own tracks where the water is no lower than when it
+sailed them. A navigation line states the draft it is laid out for (`designDraft`, absent where
+the FTIA states none), the depth it is swept to (`depth`), its fairway's `name` and whether it is
+of a boating route (`boatRoute`, the FTIA's classes VL4–VL6); a line both the WFS cell and the
+charts hold is listed once. A session's `airHeight` holds its boxes and legs to the bridges at
+the window's highest water; a route check with an air height says, on each leg over data not for
+navigation, that the charts there may not show every bridge and overhead cable.
 
 With the FTIA's lines, the Traficom WFS cell also takes the FTIA's fairway areas
 (`vesivaylatiedot:vaylaalueet_uusi`, CC BY 4.0) at the depth each is swept to (`haraussyvyys`), as dredged areas: the
@@ -602,9 +607,12 @@ slow down.
 
 A trip longer than a planning box holds is planned in a corridor. With the Traficom WFS depth
 source on, a planner first asks for a coarse depth survey of the trip's region, downloaded tile by
-tile so its memory stays small however large the region. It finds a corridor a few kilometres wide
-on it, and asks `prepare` for the corridor's boxes alone, so the planning box's memory goes with the
-corridor's area. Past the corridor the planning box reads no coverage.
+tile so its memory stays small however large the region. The survey also carries the FTIA's
+fairway network (`fairway`): per cell, the greatest draft a navigation line through it is laid
+out for, so the planner's coarse route can keep to the fairways; when the lines cannot be read,
+the survey has its depths alone. The planner finds a corridor a few kilometres wide on the
+survey, and asks `prepare` for the corridor's boxes alone, so the planning box's memory goes with
+the corridor's area. Past the corridor the planning box reads no coverage.
 
 ## Plotter Extensions
 
