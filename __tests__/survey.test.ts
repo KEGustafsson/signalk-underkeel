@@ -278,6 +278,14 @@ describe("runSurvey", () => {
             ],
             { navigointilinjaid: 2, mitoitussyvays: 0, haraussyvyys: 1.8 }
           ),
+          // A coordinate past ±180°: never walked, the survey ends.
+          line(
+            [
+              [22.05, 60.07],
+              [1e308, 60.07]
+            ],
+            { navigointilinjaid: 4, mitoitussyvays: 3 }
+          ),
           // Neither: no network.
           line(
             [
@@ -308,6 +316,7 @@ describe("runSurvey", () => {
     expect(fairwayAt(22.15, 60.03)).toBeCloseTo(2.4, 5);
     expect(fairwayAt(22.15, 60.05)).toBeCloseTo(1.8, 5);
     expect(fairwayAt(22.15, 60.04)).toBeNaN();
+    expect(fairwayAt(22.15, 60.07)).toBeNaN();
     expect(fairwayAt(22.4, 60.03)).toBeNaN();
     // The depths are as without the lines.
     expect(at(g, 22.1, 60.04)).toBe(10);

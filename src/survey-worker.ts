@@ -147,8 +147,10 @@ async function surveyLines(
     await forEachPage(r, PAGE_FEATURES, (features) => {
       for (const f of features) {
         const value = laidOutFor(f);
-        if (value !== undefined && readableLine(f)) {
-          markLine(g, f.geometry?.coordinates as number[][], value, tile.range);
+        // Within ±180° and ±90°, as the areas: a coordinate past them never lets the walk end.
+        const line = f.geometry?.coordinates;
+        if (value !== undefined && readableLine(f) && (line as unknown[]).every(isPosition)) {
+          markLine(g, line as number[][], value, tile.range);
         }
       }
     });
