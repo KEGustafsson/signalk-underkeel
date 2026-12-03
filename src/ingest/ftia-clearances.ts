@@ -285,8 +285,9 @@ export function clearanceObjects(
     if (name) {
       attrs.OBJNAM = name;
     }
+    // Any clearance of a bridge near the opening makes it the opening's: its first may lie farther.
     const near = groups.flatMap((group, k) =>
-      polygonDistance((group[0] as Clearance).point, g) <= SAME_BRIDGE_M ? [k] : []
+      group.some((c) => polygonDistance(c.point, g) <= SAME_BRIDGE_M) ? [k] : []
     );
     if (near.length > 0) {
       attrs.VERCCL = tidy(Math.min(...near.map((k) => lowest(groups[k] as Clearance[]))));

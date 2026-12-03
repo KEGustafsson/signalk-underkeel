@@ -120,10 +120,11 @@ describe("the FTIA's layers beside the depths", () => {
       now: new Date("2026-12-03T07:00:00Z")
     });
     expect(counts).toMatchObject({ lines: 5, failed: ["opening"] });
-    // Every object but the opening bridge; its clearance sign then stands as a bridge of its own.
+    // Every object but the opening bridges; their clearances then stand as bridges of their own.
     const expected = [
       ...contract.objects.filter((o) => !o.id.startsWith("ftia-opening-bridge.")),
-      { id: "ftia-bridge.sign-161" }
+      { id: "ftia-bridge.sign-161" },
+      { id: "ftia-bridge.register-9003" }
     ];
     expect(counts.objects).toBe(expected.length);
     const { rules } = readCellDirectory(path.join(TMP, "register", "FI1WFS01"), 0);

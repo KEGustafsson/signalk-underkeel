@@ -417,6 +417,23 @@
      "nimifi": "Mustolan silta",
      "irrotus_pvm": "2026-12-03T00:28:25Z"
     }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.6,
+      60.4013
+     ]
+    },
+    "properties": {
+     "id": 162,
+     "vlmlajityyppi": 15,
+     "rajoitusarvo": 4.0,
+     "nimifi": "Kanavan silta",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
    }
   ],
   "bridges": [
@@ -449,6 +466,22 @@
      "id": 9002,
      "nimi": "Maasilta",
      "alittav_vayla_korkraj_vesiv": null,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.6,
+      60.4015
+     ]
+    },
+    "properties": {
+     "id": 9003,
+     "nimi": "Kanavan silta",
+     "alittav_vayla_korkraj_vesiv": "6",
      "irrotus_pvm": "2026-12-03T00:28:25Z"
     }
    }
@@ -492,6 +525,43 @@
      "aluspituus": 82.5,
      "alusleveys": 12.6,
      "alussyvyys": 4.4,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Polygon",
+     "coordinates": [
+      [
+       [
+        22.5999,
+        60.4
+       ],
+       [
+        22.6001,
+        60.4
+       ],
+       [
+        22.6001,
+        60.4001
+       ],
+       [
+        22.5999,
+        60.4001
+       ],
+       [
+        22.5999,
+        60.4
+       ]
+      ]
+     ]
+    },
+    "properties": {
+     "id": 232727,
+     "nimi": "Kanava",
+     "kanavaaluetyyppi": "Avattava silta",
+     "aluskorkeus": 20,
      "irrotus_pvm": "2026-12-03T00:28:25Z"
     }
    }
@@ -827,6 +897,44 @@
     "VERCCL": 5,
     "VERCOP": 24.5,
     "INFORM": "Opening bridge; largest vessel 82.5 × 12.6 m, draught 4.4 m, air height 24.5 m"
+   }
+  },
+  {
+   "class": "BRIDGE",
+   "id": "ftia-opening-bridge.232727",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       22.5999,
+       60.4
+      ],
+      [
+       22.6001,
+       60.4
+      ],
+      [
+       22.6001,
+       60.4001
+      ],
+      [
+       22.5999,
+       60.4001
+      ],
+      [
+       22.5999,
+       60.4
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "CATBRG": 2,
+    "OBJNAM": "Kanava",
+    "VERCCL": 4,
+    "VERCOP": 20,
+    "INFORM": "Opening bridge; largest vessel air height 20 m"
    }
   },
   {
