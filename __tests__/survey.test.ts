@@ -13,7 +13,14 @@ import {
   WfsRefusal
 } from "../src/ingest/wfs-fetch";
 import type { Survey } from "../src/survey";
-import { cellDegrees, markPolygon, SURVEY_MAX_CELLS, surveyGrid, surveyTiles } from "../src/survey";
+import {
+  cellDegrees,
+  markLine,
+  markPolygon,
+  SURVEY_MAX_CELLS,
+  surveyGrid,
+  surveyTiles
+} from "../src/survey";
 import { readSurvey, runSurvey, writeSurvey } from "../src/survey-worker";
 
 /** The depth survey (signalk-route-planner's plan §4.2) and the corridor's WFS download. */
@@ -227,6 +234,14 @@ describe("runSurvey", () => {
   test("writes the grid and reads it back", () => {
     const g = surveyGrid(REGION, 500);
     markPolygon(g, square([22.05, 60.02, 22.1, 60.05]), 6);
+    markLine(
+      g,
+      [
+        [22.05, 60.03],
+        [22.2, 60.03]
+      ],
+      2.4
+    );
     const d = path.join(TMP, "survey");
     writeSurvey(d, g);
     const back = readSurvey(d);
@@ -234,6 +249,91 @@ describe("runSurvey", () => {
     expect(back.bbox).toEqual(g.bbox);
     expect(Array.from(back.depth)).toEqual(Array.from(g.depth));
     expect(Array.from(back.shallowest)).toEqual(Array.from(g.shallowest));
+    expect(Array.from(back.fairway ?? [])).toEqual(Array.from(g.fairway ?? []));
+  });
+
+  test("the FTIA's navigation lines mark the fairway network with the draft they are laid out for", async () => {
+    const line = (coordinates: number[][], properties: Record<string, unknown>) => ({
+      type: "Feature",
+      geometry: { type: "LineString", coordinates },
+      properties
+    });
+    const asked: string[] = [];
+    const fetch = fakeWfs(
+      {
+        "rajoitettu:DepthArea_A": [depthArea([22.02, 60.02, 22.3, 60.06], 10)],
+        "vesivaylatiedot:navigointilinjat_uusi": [
+          line(
+            [
+              [22.05, 60.03],
+              [22.25, 60.03]
+            ],
+            { navigointilinjaid: 1, mitoitussyvays: 2.4, haraussyvyys: 2.7 }
+          ),
+          // No design draft (the FTIA writes 0): the depth it is swept to.
+          line(
+            [
+              [22.05, 60.05],
+              [22.25, 60.05]
+            ],
+            { navigointilinjaid: 2, mitoitussyvays: 0, haraussyvyys: 1.8 }
+          ),
+          // Neither: no network.
+          line(
+            [
+              [22.05, 60.04],
+              [22.25, 60.04]
+            ],
+            { navigointilinjaid: 3, mitoitussyvays: 0 }
+          )
+        ]
+      },
+      asked
+    );
+    const g = await runSurvey(
+      {
+        url: "https://wfs.test/wfs",
+        linesUrl: "https://ftia.test/ows",
+        region: [22.0, 60.0, 22.5, 60.09],
+        cellMetres: 200
+      },
+      fetch
+    );
+    const fairwayAt = (lon: number, lat: number): number => {
+      const [dLat, dLon] = cellDegrees(g);
+      const c = Math.floor((lon - g.bbox[0]) / dLon);
+      const r = Math.floor((lat - g.bbox[1]) / dLat);
+      return g.fairway?.[r * g.cols + c] as number;
+    };
+    expect(fairwayAt(22.15, 60.03)).toBeCloseTo(2.4, 5);
+    expect(fairwayAt(22.15, 60.05)).toBeCloseTo(1.8, 5);
+    expect(fairwayAt(22.15, 60.04)).toBeNaN();
+    expect(fairwayAt(22.4, 60.03)).toBeNaN();
+    // The depths are as without the lines.
+    expect(at(g, 22.1, 60.04)).toBe(10);
+  });
+
+  test("lines that fail to download leave the depths standing alone", async () => {
+    const asked: string[] = [];
+    const depths = fakeWfs(
+      { "rajoitettu:DepthArea_A": [depthArea([22.02, 60.02, 22.3, 60.06], 10)] },
+      asked
+    );
+    const fetch: WfsFetch = (url, init) =>
+      url.startsWith("https://ftia.test/")
+        ? Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve("") })
+        : depths(url, init);
+    const g = await runSurvey(
+      {
+        url: "https://wfs.test/wfs",
+        linesUrl: "https://ftia.test/ows",
+        region: [22.0, 60.0, 22.5, 60.09],
+        cellMetres: 200
+      },
+      fetch
+    );
+    expect(at(g, 22.1, 60.04)).toBe(10);
+    expect(Array.from(g.fairway ?? []).every((v) => Number.isNaN(v))).toBe(true);
   });
 });
 

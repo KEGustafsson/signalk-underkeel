@@ -31,6 +31,14 @@ export interface Survey {
    * and the route check on the corridor's index decides.
    */
   readonly shallowest: Float32Array;
+  /**
+   * The fairway network (decision 2026-12-03): per cell, the greatest draft a navigation line of
+   * the FTIA's through it is laid out for (its design draft, else the depth it is swept to), in
+   * the same order; NaN where no line passes. A planner's coarse route keeps to the cells whose
+   * value takes its draft, as a long trip in the archipelago keeps to the fairways. Absent when
+   * the lines were not read.
+   */
+  readonly fairway?: Float32Array;
 }
 
 /** No cell is finer than this, metres. */
@@ -74,8 +82,49 @@ export function surveyGrid(region: Bbox, cellMetres: number): Survey {
     rows,
     cellMetres: cell,
     depth: new Float32Array(cols * rows).fill(Number.NaN),
-    shallowest: new Float32Array(cols * rows).fill(Number.NaN)
+    shallowest: new Float32Array(cols * rows).fill(Number.NaN),
+    fairway: new Float32Array(cols * rows).fill(Number.NaN)
   };
+}
+
+/**
+ * Raises `g.fairway` to `value` in every cell of `range` the line `line` (lon/lat positions)
+ * passes through.
+ */
+export function markLine(
+  g: Survey,
+  line: readonly (readonly number[])[],
+  value: number,
+  range: readonly [number, number, number, number] = [0, 0, g.cols, g.rows]
+): void {
+  const fairway = g.fairway;
+  if (!fairway) {
+    return;
+  }
+  const [dLat, dLon] = cellDegrees(g);
+  const [w, s] = g.bbox;
+  const [c0, r0, c1, r1] = range;
+  const mark = (c: number, r: number): void => {
+    if (c >= c0 && c < c1 && r >= r0 && r < r1) {
+      const i = r * g.cols + c;
+      if (!((fairway[i] as number) >= value)) {
+        fairway[i] = value;
+      }
+    }
+  };
+  for (let k = 0; k + 1 < line.length; k++) {
+    const a = line[k] as readonly number[];
+    const b = line[k + 1] as readonly number[];
+    walk(
+      ((a[0] as number) - w) / dLon,
+      ((a[1] as number) - s) / dLat,
+      ((b[0] as number) - w) / dLon,
+      ((b[1] as number) - s) / dLat,
+      r0,
+      r1,
+      mark
+    );
+  }
 }
 
 /** A block of whole cells, `[c0, r0, c1, r1)`, and the box it covers. */
