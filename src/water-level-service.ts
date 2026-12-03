@@ -6,6 +6,7 @@ import type { DatumUse } from "./ingest/datum";
 import { datumUses } from "./ingest/datum";
 import type { FetchLike } from "./model/fmi";
 import { FmiProvider } from "./model/fmi";
+import { areaPoints, pointKey, regionProvider } from "./model/fmi-area";
 import { IntervalLevels } from "./model/interval-levels";
 import type { AreaLevels } from "./model/level-regimes";
 import type { WaterLevel } from "./model/uncertainty";
@@ -16,7 +17,8 @@ import {
   manualProvider,
   resolveWaterLevel,
   SignalKTideProvider,
-  STALE_AFTER_MS
+  STALE_AFTER_MS,
+  usable
 } from "./model/water-level";
 import type { ChartIndex } from "./spatial/chart-index";
 
@@ -35,6 +37,20 @@ const FMI_RETRY_MS = 60000;
  * failed request never lets it go stale.
  */
 const FMI_REFRESH_BEFORE_STALE_MS = 5 * 60 * 1000;
+
+/** Forecast points kept between plans; the one asked longest ago goes first. */
+const MAX_AREA_FORECASTS = 96;
+
+/** [west, south, east, north], degrees. */
+type Region = readonly [number, number, number, number];
+
+/** The levels of one planned region (`WaterLevelService.area`). */
+export interface RegionLevels {
+  /** The lowest level over [start, end] anywhere in the region at `at`, on the datums of `cells`. */
+  over(start: number, end: number, at: number, cells?: readonly CellInfo[]): WaterLevel;
+  /** The highest level over [start, end] anywhere in the region, each cell datum on its own. */
+  highest(start: number, end: number, at: number, cells?: readonly CellInfo[]): WaterLevel;
+}
 
 export const TIDE_PATHS = [
   "environment.tide.heightNow",
@@ -66,17 +82,23 @@ function createProvider(config: PluginConfig, fetch: FetchLike): WaterLevelProvi
 
 export class WaterLevelService {
   private readonly provider: WaterLevelProvider | undefined;
+  private readonly fetch: FetchLike;
   private datums: DatumUse[];
   private readonly mapped = new WeakMap<readonly CellInfo[], DatumUse[]>();
   /** The level over an interval, found once while the source's data stands. */
   private readonly intervals = new IntervalLevels();
   private lastFetch = -Infinity;
+  /** FMI forecasts at the points planned regions were asked at, by `pointKey`, oldest asked first. */
+  private readonly areas = new Map<string, { source: FmiProvider; asked: number }>();
+  /** After `stop` no region asks a forecast. */
+  private stopped = false;
 
   constructor(
     private readonly config: PluginConfig,
     index: ChartIndex | undefined,
     fetch: FetchLike
   ) {
+    this.fetch = fetch;
     this.provider = createProvider(config, fetch);
     this.datums = index ? datumUses(index.catalogue.cells, config.waterLevel.datums) : [];
   }
@@ -120,6 +142,79 @@ export class WaterLevelService {
     if (this.provider instanceof FmiProvider) {
       this.provider.abort();
     }
+    for (const a of this.areas.values()) {
+      a.source.abort();
+    }
+    this.areas.clear();
+    this.stopped = true;
+  }
+
+  /**
+   * The levels of `region` itself, for a plan over it (plan §4.5): a planned route takes the
+   * level of the water it crosses, not the vessel's. With FMI, its forecast is asked at the
+   * points of `areaPoints(region)`, those held and fresh not again, and the region's level is
+   * the lowest of them for depth and the highest for clearances, at every position. Points FMI
+   * has no forecast for are left out; with none, or a region too large to ask, the level is the
+   * fallback at chart datum, marked, never the vessel's. Resolves once the forecasts are in,
+   * each within the request's timeout. Undefined for a source whose level does not depend on
+   * position: its levels serve the region as they are.
+   */
+  async area(region: Region, now: number): Promise<RegionLevels | undefined> {
+    if (!(this.provider instanceof FmiProvider)) {
+      return undefined;
+    }
+    const points = areaPoints(region);
+    const sources = points === undefined || this.stopped ? [] : await this.forecastsAt(points, now);
+    const held = sources.filter((s) => usable(s, now));
+    const why =
+      points === undefined
+        ? "the planned region is too large for the water-level forecast"
+        : "FMI has no sea-level forecast for the planned region";
+    const low = regionProvider(held, "low", why);
+    const high = regionProvider(held, "high", why);
+    const intervals = new IntervalLevels();
+    const uses = (cells?: readonly CellInfo[]): DatumUse[] =>
+      cells ? this.datumsOf(cells) : this.datums;
+    return {
+      over: (start, end, at, cells) =>
+        intervals.lowest(low, uses(cells), undefined, start, end, at),
+      highest: (start, end, at, cells) =>
+        intervals.highest(high, uses(cells), undefined, start, end, at)
+    };
+  }
+
+  /** The forecast sources at `points`, each fetched when it is new or due again. */
+  private async forecastsAt(points: readonly LonLat[], now: number): Promise<FmiProvider[]> {
+    const due = this.config.waterLevel.updateInterval * 1000;
+    const out: FmiProvider[] = [];
+    const waits: Promise<void>[] = [];
+    for (const p of points) {
+      const key = pointKey(p);
+      const a = this.areas.get(key) ?? { source: new FmiProvider(this.fetch), asked: -Infinity };
+      // Last asked, last out: the map keeps its order of insertion.
+      this.areas.delete(key);
+      this.areas.set(key, a);
+      const age = now - (a.source.health().lastUpdate ?? -Infinity);
+      if (age >= due && now - a.asked >= FMI_RETRY_MS) {
+        a.asked = now;
+        void a.source.update(p, now);
+      }
+      // A request another plan started is waited for as this one's is.
+      const pending = a.source.pending();
+      if (pending) {
+        waits.push(pending);
+      }
+      out.push(a.source);
+    }
+    for (const key of this.areas.keys()) {
+      if (this.areas.size <= MAX_AREA_FORECASTS) {
+        break;
+      }
+      this.areas.get(key)?.source.abort();
+      this.areas.delete(key);
+    }
+    await Promise.all(waits);
+    return out;
   }
 
   /** The level the engine applies now. */

@@ -4,6 +4,7 @@ import type { CellInfo } from "../ingest/cells";
 import type { RuleFeature } from "../ingest/rule-features";
 import { FAIRWAY_GAP, OVERHEAD_CLASSES, PREFERENCE_CLASSES } from "../ingest/rule-features";
 import type { WaterLevel } from "../model/uncertainty";
+import { DEFAULT_DYNAMICS } from "../model/vessel";
 import type { ChartIndex } from "../spatial/chart-index";
 import { meetsRing } from "../spatial/rules";
 import type { LegStatus } from "./route-check";
@@ -22,8 +23,11 @@ export interface RuleVerdict {
   flags: string[];
 }
 
-/** Clearance kept above the boat's air height, metres. */
-export const AIR_MARGIN = 0.5;
+/**
+ * Clearance kept above the boat's air height where a caller states none, metres: the setting's
+ * default (`vessel.airMargin`, `DEFAULT_DYNAMICS`).
+ */
+export const AIR_MARGIN = DEFAULT_DYNAMICS.airMargin;
 /** VERDAT codes of datums the water does not rise above: HAT, the highest water level (inland). */
 const HIGHEST_DATUMS = new Set([30, 28]);
 /** VERDAT codes of high-water datums the water can rise above, by up to `HIGH_WATER_RISE`. */
@@ -31,9 +35,10 @@ const HIGH_WATER_DATUMS = new Set([16, 17, 18, 20, 21, 29]);
 /** How far the water may rise above a mean high water datum, metres. */
 const HIGH_WATER_RISE = 0.5;
 /**
- * How far the water may stand above a clearance's datum when it cannot be related to the water
- * level, metres: a clearance this much over the air height and margin passes, marked
- * `CLEARANCE_RISE_ASSUMED`; a lower one is unverified.
+ * How far the water may stand above a clearance's datum when nothing bounds it, metres: the
+ * datum is stated and the water level cannot be related to it, or no water level is known. A
+ * clearance this much over the air height and margin passes, marked `CLEARANCE_RISE_ASSUMED`; a
+ * lower one is unverified.
  */
 const UNKNOWN_RISE = 2;
 
@@ -50,6 +55,8 @@ const CROSS_DEG = 20;
 export interface RuleWindow {
   /** The boat's air height, metres; absent, clearances are not checked. */
   airHeight?: number;
+  /** Clearance kept above the air height, metres; absent, AIR_MARGIN. */
+  airMargin?: number;
   /** The highest water over the corridor's window, above chart datum. */
   highWater?: () => WaterLevel;
   /** The leg's rhumb-line course, degrees true; absent for a box, whose course is not known. */
@@ -110,20 +117,15 @@ function clearanceDatum(f: RuleFeature, cell: CellInfo | undefined): number | un
 }
 
 /**
- * How far the water may stand above the datum `f`'s clearance is given from, metres, or
- * undefined when it cannot be told: the datum is unknown, or the level is a fallback. The
- * object's own VERDAT wins over its cell's; a cell with datum areas of its own (M_VDAT, M_SDAT)
- * gives no one datum for an object that states none.
+ * How far the water may stand above `vdat`, the datum a clearance is given from, metres, or
+ * undefined when it cannot be told: the level is a fallback, or on another datum than the cell's
+ * depths.
  */
 function rise(
-  f: RuleFeature,
+  vdat: number,
   cell: CellInfo | undefined,
   hw: WaterLevel | undefined
 ): number | undefined {
-  const vdat = clearanceDatum(f, cell);
-  if (vdat === undefined) {
-    return undefined;
-  }
   if (HIGHEST_DATUMS.has(vdat)) {
     return 0;
   }
@@ -132,10 +134,23 @@ function rise(
   }
   // Heights and depths on one datum: the level above chart datum is the rise above the clearance's.
   const same = (cell?.soundingDatum ?? cell?.verticalDatum) === vdat;
-  if (!same || !hw || hw.degraded !== undefined) {
-    return undefined;
-  }
-  return Math.max(0, hw.h + 2 * hw.sigma);
+  return same ? levelRise(hw) : undefined;
+}
+
+/** The highest water above chart datum with 2σ, or undefined when the level is a fallback. */
+function levelRise(hw: WaterLevel | undefined): number | undefined {
+  return hw && hw.degraded === undefined ? Math.max(0, hw.h + 2 * hw.sigma) : undefined;
+}
+
+/**
+ * The rise taken for a clearance that states no datum (decision, 2026-12-03): the highest water
+ * above chart datum with 2σ, where a water level is known. Charts give clearances from mean
+ * water or a high water and depths from mean water or a low water, so a clearance's datum lies
+ * no lower than the depths' and the water stands no higher above it than above chart datum.
+ * With no level known, UNKNOWN_RISE.
+ */
+function assumedRise(vdat: number | undefined, hw: WaterLevel | undefined): number {
+  return (vdat === undefined ? levelRise(hw) : undefined) ?? UNKNOWN_RISE;
 }
 
 function clearanceVerdict(
@@ -150,10 +165,12 @@ function clearanceVerdict(
   if (f.clearance < needed) {
     return { status: "fail", flags: ["AIR_DRAFT"] };
   }
-  const up = rise(f, cell, hw());
-  // A rise not known is taken as UNKNOWN_RISE, never silently: the leg is marked for it.
+  const vdat = clearanceDatum(f, cell);
+  const high = hw();
+  const up = vdat === undefined ? undefined : rise(vdat, cell, high);
+  // A rise not known is assumed, never silently: the leg is marked for it.
   if (up === undefined) {
-    return f.clearance - UNKNOWN_RISE < needed
+    return f.clearance - assumedRise(vdat, high) < needed
       ? { status: "unverified", flags: ["CLEARANCE_UNKNOWN"] }
       : { status: "ok", flags: ["CLEARANCE_RISE_ASSUMED"] };
   }
@@ -217,7 +234,7 @@ export function checkRules(
       v = clearanceVerdict(
         f,
         index.catalogue.cells[f.cellRef],
-        w.airHeight + AIR_MARGIN,
+        w.airHeight + (w.airMargin ?? AIR_MARGIN),
         highWater
       );
     } else if (f.objectClass === "RESARE") {
@@ -260,6 +277,7 @@ export function applyRules(
     index: ChartIndex;
     input: {
       vessel: { airHeight?: number };
+      dynamics?: { airMargin?: number };
       highWater?(start: number, end: number, at: readonly LonLat[], area?: boolean): WaterLevel;
     };
     flags: string[];
@@ -270,6 +288,7 @@ export function applyRules(
   const { start, end, at, area } = corridor;
   const rules = checkRules(c.index, corridor.rings, {
     airHeight: c.input.vessel.airHeight,
+    ...(c.input.dynamics?.airMargin !== undefined && { airMargin: c.input.dynamics.airMargin }),
     ...(high && { highWater: () => high(start, end, at, area) }),
     ...(corridor.course !== undefined && { course: corridor.course })
   });

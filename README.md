@@ -249,7 +249,10 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   datum codes 3, 19 and 26 map to mean water by default; cells on N2000 need an entry under
   _Chart datum mappings_. An unmapped datum widens σ to 0.5 m. The forecast applies within 30 km
   of the point it was fetched for, near the vessel; a UKC tile or query area reaching farther
-  takes the lower of the forecast and the fallback below, and shows no clear water.
+  takes the lower of the forecast and the fallback below, and shows no clear water. A route
+  planned through the planning API takes the forecast of its own region, wherever the vessel is:
+  the lowest level across the region for depth and the highest for bridges, and chart datum,
+  marked, where FMI has no forecast.
 
 A source that stops updating falls back to chart datum, or to its last level when that was
 lower, with a wider σ. While the level is a fallback the state is at least `alert` with the
@@ -515,9 +518,11 @@ how well the chart places it.
 A leg is also held to what the charts say besides depth. With an air height (`vessel.airHeight`,
 **Air height** under the expert boat settings, or Signal K `design.airHeight`), a bridge or an
 overhead cable or pipe whose clearance, less the water's rise above its datum at the highest
-water while the boat is there, is below the air height plus 0.5 m fails the leg (`AIR_DRAFT`); one
-whose clearance is not charted, or whose datum the water level cannot be related to and which is
-below the air height plus 2.5 m, leaves it `unverified` (`CLEARANCE_UNKNOWN`); a higher one
+water while the boat is there, is below the air height plus the air margin (**Air margin** under
+the expert boat settings, 0.5 m unless set) fails the leg (`AIR_DRAFT`). A clearance that states
+no datum is held to the highest water above chart datum, and one whose stated datum the water
+level cannot be related to, or with no water level known, to a rise of 2 m: too low at that, or
+not charted at all, it leaves the leg `unverified` (`CLEARANCE_UNKNOWN`); a higher one
 passes marked `CLEARANCE_RISE_ASSUMED`. A restricted area with entry
 prohibited fails it (`ENTRY_PROHIBITED`), and a traffic separation lane fails a leg that runs
 against its direction or crosses it more than 20° from a right angle (`TSS_WRONG_WAY`). Areas

@@ -151,7 +151,8 @@ function parseDynamics(v: Record<string, unknown>): DynamicsOptions {
   return {
     waveFactor: num(v.waveFactor, d.waveFactor, 0, 2),
     draftSigma: num(v.draftSigma, d.draftSigma, 0, 5),
-    margin: num(v.margin, d.margin, 0, 10)
+    margin: num(v.margin, d.margin, 0, 10),
+    airMargin: num(v.airMargin, d.airMargin, 0, 10)
   };
 }
 

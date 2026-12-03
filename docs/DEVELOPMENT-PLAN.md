@@ -919,6 +919,23 @@ and `h = 0` would then assume more water than was last observed.
   ends, makes the leg's level degraded, at the lowest level found over the interval and both
   ends, never the fallback's alone: the fallback is min(0, last level), which can sit well above
   a level the source forecast earlier in the interval or at the other end.
+- **A planned region takes its own level** (decision, 2026-12-03). The planning API's
+  `prepare(region)` holds the index it answers with to the water level of the region itself,
+  whatever the level around the vessel (`WaterLevelService.area`, `planning-levels.ts`): a plan
+  at Helsinki from a boat at Pargas read the fallback on every box and leg, since the vessel's
+  forecast reaches 30 km, and no route came of it. With FMI the forecast is asked at the centres
+  of the cells of a fixed lattice, about 33 km on a side, that the region meets
+  (`model/fmi-area.ts`): no position in a cell is more than 24 km from its centre, inside a
+  forecast's reach, and regions over the same water ask the same points. Each point is its own
+  FMI source, with the tide gauge nearest it, kept between plans (96 at most) and asked again
+  once its forecast is older than the update interval. The region's level is one value at every
+  position: at each time the lowest of its points for depth and the highest for clearances, with
+  the widest σ, so a level kept for an interval stands for every box and leg of the plan. A
+  point FMI has no forecast for (inland, or outside its model; it answers 400) is left out.
+  With no point answering, or a region over 48 cells, the region has no level: chart datum
+  with σ 0.3 m, marked `WATER_LEVEL_FALLBACK`, never the vessel's last level. A source whose
+  level does not depend on position (manual, Signal K tide, none) serves a region as it is.
+  `/route-check`, `/query` and the UKC tiles still take the vessel's forecast within its reach.
 - The level over an interval is found once (`model/interval-levels.ts`). A planning session
   asks it for every box and leg, at each corner, over the trip's window: with the FMI forecast
   each call sampled the forecast across the window again, 12.4 s of a 30.5 s plan from Turku to
@@ -1564,16 +1581,26 @@ route check, a box or a leg queries, and its status can only worsen the depth st
   configured one holds when a request gives the draft of an otherwise unresolved vessel). A
   bridge's closed clearance (`VERCCL`) when it opens, else `VERCLR`; a cable's or pipe's safe
   clearance (`VERCSA`), which keeps clear of electrical discharge, else `VERCLR`. Less the water's
-  rise above the clearance's datum, it must be at least the air height plus 0.5 m, else `fail`
+  rise above the clearance's datum, it must be at least the air height plus the air margin
+  (`vessel.airMargin`, 0.5 m unless set, 0–10 m), else `fail`
   with `AIR_DRAFT`. The datum is the object's own `VERDAT`, else its cell's vertical datum; a
   cell with datum areas of its own gives none. The rise is 0 above HAT (VERDAT 30) or the highest
   water level (28), 0.5 m above a mean or spring high water datum (16, 17, 18, 20, 21, 29), and on
   heights on the cell's sounding datum the highest water over the window above chart datum plus
   2σ (`highestWaterLevel`, each cell datum taken on its own, rounded up in the departure window).
-  Otherwise the rise is not known, nor is it with a fallback water level or no source at all:
-  it is taken as 2 m, so a clearance below the air height plus 2.5 m is `unverified` with
-  `CLEARANCE_UNKNOWN`, as is an object with no clearance, and a higher one passes marked
-  `CLEARANCE_RISE_ASSUMED`, never silently.
+  A clearance with no datum stated, the object's or its cell's, is held to that same highest
+  water plus 2σ (decision, 2026-12-03): charts give clearances from mean water or a high water
+  and depths from mean water or a low water, so the clearance's datum lies no lower than the
+  depths' and the water stands no higher above it than above chart datum. It passes marked
+  `CLEARANCE_RISE_ASSUMED`, and one too low at that water is `unverified` with
+  `CLEARANCE_UNKNOWN`, never `fail`, since its datum is assumed. Before, 2 m were taken whatever
+  the level: the FTIA's bridge register states no datum, and on the Traficom WFS its 6 m bridge
+  at Lillholmen, Pargas, closed the fairway to a boat 4 m high at a forecast of 0.1 m. Where the
+  water stands more than 2 m above chart datum the rule takes more than before. With a stated
+  datum the level cannot be related to, a fallback water level or no source at all, the rise is
+  not known: it is taken as 2 m, so a clearance below the air height plus the margin plus 2 m is
+  `unverified` with `CLEARANCE_UNKNOWN`, as is an object with no clearance, and a higher one
+  passes marked `CLEARANCE_RISE_ASSUMED`, never silently.
 - **Restricted areas.** `RESTRN` 7 (entry prohibited) fails with `ENTRY_PROHIBITED`; 8 and 14 are
   named (`ENTRY_RESTRICTED`, `AREA_TO_BE_AVOIDED`) and change nothing.
 - **Traffic lanes.** A leg in a `TSSLPT` whose rhumb-line course, as the chart draws it, is within
