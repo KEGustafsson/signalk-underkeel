@@ -1,0 +1,103 @@
+import type { LonLat } from "../foundation/geo";
+import type { LevelSeries } from "../ingest/datum";
+import type { LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
+
+/**
+ * The water level of a planned region (plan §4.5, decision 2026-12-03). A plan takes the level
+ * of the water it crosses, never the vessel's: FMI's forecast is asked at points across the
+ * region, and the region's level is the lowest of them for depth and the highest for what
+ * passes overhead, the same at every position in it. A point FMI has no forecast for (inland,
+ * or outside its model) is left out; with none answering the region has no level and the
+ * engine falls back to chart datum, marked.
+ */
+
+/** [west, south, east, north], degrees. */
+type Box = readonly [number, number, number, number];
+
+/** Height of a lattice row, degrees of latitude: 33 km. */
+const ROW_DEG = 0.3;
+const RAD = Math.PI / 180;
+/** The most points a region is asked at: one over it reads no forecast, and falls back. */
+export const MAX_AREA_POINTS = 48;
+
+/** The width of the cells in the row holding `lat`, degrees of longitude: about a row's height. */
+function cellWidth(row: number): number {
+  const centre = (row + 0.5) * ROW_DEG;
+  return ROW_DEG / Math.max(0.05, Math.cos(centre * RAD));
+}
+
+/**
+ * The points a region's forecast is asked at: the centres of the cells of a fixed lattice,
+ * about 33 km on a side, that `region` meets. No position in a cell is more than 24 km from its
+ * centre, inside the 30 km a forecast is held to reach (`FORECAST_REACH_METRES`), and two
+ * regions over the same water ask the same points. Undefined for a region over MAX_AREA_POINTS
+ * cells, or one that is not a box.
+ */
+export function areaPoints(region: Box): LonLat[] | undefined {
+  const [west, south, east, north] = region;
+  if (![west, south, east, north].every(Number.isFinite) || west > east || south > north) {
+    return undefined;
+  }
+  const out: LonLat[] = [];
+  const top = Math.floor(Math.min(north, 89.9) / ROW_DEG);
+  for (let row = Math.floor(Math.max(south, -89.9) / ROW_DEG); row <= top; row++) {
+    const width = cellWidth(row);
+    const last = Math.floor(east / width);
+    for (let col = Math.floor(west / width); col <= last; col++) {
+      if (out.length >= MAX_AREA_POINTS) {
+        return undefined;
+      }
+      out.push([(col + 0.5) * width, (row + 0.5) * ROW_DEG]);
+    }
+  }
+  return out;
+}
+
+/** A lattice point's key: its coordinates to 1 m. */
+export const pointKey = (p: LonLat): string => `${p[0].toFixed(5)},${p[1].toFixed(5)}`;
+
+/**
+ * One level for a region from `points`, the sources that hold a forecast for it: at each time
+ * the lowest of them (`pick` "low") or the highest ("high"), with the widest σ, whatever the
+ * position asked. A time one of them has no value for has none: a level missing at one point is
+ * no bound on the region's. With no points the provider has no data, for the reason `why`.
+ */
+export function regionProvider(
+  points: readonly WaterLevelProvider[],
+  pick: "low" | "high",
+  why = "no forecast for the planned region"
+): WaterLevelProvider {
+  return {
+    id: "fmi",
+    reference: "series",
+    levelAt(_position: LonLat | undefined, t: number, series: LevelSeries) {
+      let out: LevelSample | undefined;
+      for (const p of points) {
+        const s = p.levelAt(undefined, t, series);
+        if (!s) {
+          return undefined;
+        }
+        if (!out) {
+          out = { ...s };
+        } else {
+          const better = pick === "low" ? s.h < out.h : s.h > out.h;
+          out = { ...(better ? s : out), sigma: Math.max(out.sigma, s.sigma) };
+        }
+      }
+      return out;
+    },
+    health(now: number): ProviderHealth {
+      if (points.length === 0) {
+        return { ok: false, message: why };
+      }
+      // As old as its oldest forecast: the region's level is stale once any of them is.
+      const updates = points.map((p) => p.health(now).lastUpdate ?? -Infinity);
+      return { ok: true, lastUpdate: Math.min(...updates) };
+    },
+    knots(start: number, end: number): number[] {
+      return [...new Set(points.flatMap((p) => p.knots?.(start, end) ?? []))];
+    },
+    // Changes when any point's forecast is fetched again, so a level kept for it is dropped.
+    revision: () => points.reduce((n, p) => n + (p.revision?.() ?? 0), 0)
+  };
+}

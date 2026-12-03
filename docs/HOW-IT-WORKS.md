@@ -599,6 +599,12 @@ The forecast holds within 30 km of the point it was fetched for. The look-ahead 
 forecast point is drawn at the forecast, and any other tile at the lower of the forecast and
 the fallback, marked degraded, with nothing `clear`.
 
+A route planned by signalk-route-planner takes the water level of the region it is planned in,
+not the vessel's: the forecast is fetched at points across the region, and the plan is held to
+the lowest of them for depth and the highest for bridges. A trip at Helsinki planned from a boat
+at Pargas reads Helsinki's water. Where FMI has no forecast the plan is made at chart datum and
+its legs say so (`WATER_LEVEL_FALLBACK`).
+
 `GET /plugins/signalk-underkeel/v1/status` shows the source, the level applied, the source's
 health and the datum mapping per cell.
 

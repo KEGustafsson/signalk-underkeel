@@ -90,6 +90,15 @@ export function routeDepsFor(
       s.monitor?.levels.highest(start, end, at, clock.now(), area) ?? NO_HIGH_WATER,
     highWaterFor: (cells) => (start, end, at, area) =>
       s.monitor?.levels.highest(start, end, at, clock.now(), area, cells) ?? NO_HIGH_WATER,
+    areaLevels: async (region, cells) => {
+      const levels = await s.monitor?.levels.area(region, clock.now());
+      return (
+        levels && {
+          waterLevel: (start, end) => levels.over(start, end, clock.now(), cells),
+          highWater: (start, end) => levels.highest(start, end, clock.now(), cells)
+        }
+      );
+    },
     getRoute: (id) => app.resourcesApi.getResource("routes", id),
     now: () => clock.now(),
     queue: s.requests,

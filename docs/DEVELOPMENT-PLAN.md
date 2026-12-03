@@ -919,6 +919,23 @@ and `h = 0` would then assume more water than was last observed.
   ends, makes the leg's level degraded, at the lowest level found over the interval and both
   ends, never the fallback's alone: the fallback is min(0, last level), which can sit well above
   a level the source forecast earlier in the interval or at the other end.
+- **A planned region takes its own level** (decision, 2026-12-03). The planning API's
+  `prepare(region)` holds the index it answers with to the water level of the region itself,
+  whatever the level around the vessel (`WaterLevelService.area`, `planning-levels.ts`): a plan
+  at Helsinki from a boat at Pargas read the fallback on every box and leg, since the vessel's
+  forecast reaches 30 km, and no route came of it. With FMI the forecast is asked at the centres
+  of the cells of a fixed lattice, about 33 km on a side, that the region meets
+  (`model/fmi-area.ts`): no position in a cell is more than 24 km from its centre, inside a
+  forecast's reach, and regions over the same water ask the same points. Each point is its own
+  FMI source, with the tide gauge nearest it, kept between plans (96 at most) and asked again
+  once its forecast is older than the update interval. The region's level is one value at every
+  position: at each time the lowest of its points for depth and the highest for clearances, with
+  the widest σ, so a level kept for an interval stands for every box and leg of the plan. A
+  point FMI has no forecast for (inland, or outside its model; it answers 400) is left out.
+  With no point answering, or a region over 48 cells, the region has no level: chart datum
+  with σ 0.3 m, marked `WATER_LEVEL_FALLBACK`, never the vessel's last level. A source whose
+  level does not depend on position (manual, Signal K tide, none) serves a region as it is.
+  `/route-check`, `/query` and the UKC tiles still take the vessel's forecast within its reach.
 - The level over an interval is found once (`model/interval-levels.ts`). A planning session
   asks it for every box and leg, at each corner, over the trip's window: with the FMI forecast
   each call sampled the forecast across the window again, 12.4 s of a 30.5 s plan from Turku to

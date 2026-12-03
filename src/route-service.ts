@@ -47,6 +47,19 @@ export interface RouteServiceDeps {
   highWater?: RouteServiceDeps["waterLevel"];
   /** `highWater` related to the vertical datums of `cells`, as `waterLevelFor`. */
   highWaterFor?: (cells: readonly CellInfo[]) => RouteServiceDeps["waterLevel"];
+  /**
+   * The lowest and the highest water level of `region` itself [west, south, east, north],
+   * related to `cells`' datums (the index in use's without them), once the source holds them:
+   * a planned route takes the level of the water it crosses, not the vessel's
+   * (`WaterLevelService.area`). Undefined from a source whose level is the same everywhere.
+   */
+  areaLevels?: (
+    region: Bbox,
+    cells?: readonly CellInfo[]
+  ) => Promise<
+    | { waterLevel: RouteServiceDeps["waterLevel"]; highWater: RouteServiceDeps["waterLevel"] }
+    | undefined
+  >;
   getRoute(id: string): Promise<unknown>;
   now(): number;
   queue: RouteQueue;

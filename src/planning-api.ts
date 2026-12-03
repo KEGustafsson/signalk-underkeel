@@ -4,9 +4,11 @@ import { areaKm2, grownBox } from "./planning-geometry";
 import type { RouteCheckInput } from "./engine/route-check";
 import type { LonLat } from "./foundation/geo";
 import { EARTH_RADIUS, haversine } from "./foundation/geo";
+import type { CellInfo } from "./ingest/cells";
 import type { Bbox } from "./ingest/wfs";
 import type { HeldBox, PlanningBoxes } from "./planning-box";
 import { carryAdjustments, holds, regionError } from "./planning-box";
+import { inRegion } from "./planning-levels";
 import { type ChartObject, sessionObjects } from "./planning-objects";
 import type { Raster } from "./planning-raster";
 import { sessionRaster } from "./planning-raster";
@@ -396,6 +398,26 @@ function onPlanningBox(deps: () => RouteServiceDeps, held: HeldBox, boxes: Plann
 }
 
 const RELEASED = "the planning box was released; prepare it again";
+const ABORTED = { ok: false, status: 503, error: "planning box request aborted" } as const;
+const noop = (): void => undefined;
+
+/**
+ * `over` prepared for `region`, held to the region's own water levels (`inRegion`); refused,
+ * and released, when the request was aborted while they were fetched.
+ */
+async function preparedIn(
+  over: () => RouteServiceDeps,
+  region: Bbox,
+  box: { cells?: readonly CellInfo[]; coverage: Bbox | undefined; release: () => void },
+  signal: AbortSignal
+): Promise<PrepareResult> {
+  const levelled = await inRegion(over, region, box.cells);
+  if (signal.aborted) {
+    box.release();
+    return ABORTED;
+  }
+  return { ok: true, value: preparedOver(levelled, box.coverage, box.release) };
+}
 
 function preparedOver(
   deps: () => RouteServiceDeps,
@@ -448,7 +470,7 @@ export function planningApi(
         return { ok: false, status: 400, error: bad };
       }
       if (signal.aborted) {
-        return { ok: false, status: 503, error: "planning box request aborted" };
+        return ABORTED;
       }
       const r: Bbox = [region[0], region[1], region[2], region[3]];
       const d = deps();
@@ -457,7 +479,8 @@ export function planningApi(
       }
       const box = boxOf(d);
       if (box === undefined || boxHolds(box, r)) {
-        return { ok: true, value: preparedOver(onIndexInUse(deps, r, box), box, () => undefined) };
+        const whole = { coverage: box, release: noop };
+        return preparedIn(onIndexInUse(deps, r, box), r, whole, signal);
       }
       const b = boxes();
       if (!b) {
@@ -482,7 +505,8 @@ export function planningApi(
           b.release();
         }
       };
-      return { ok: true, value: preparedOver(onPlanningBox(deps, held, b), held.bbox, release) };
+      const built = { cells: held.index.catalogue.cells, coverage: held.bbox, release };
+      return preparedIn(onPlanningBox(deps, held, b), r, built, signal);
     }
   };
 }

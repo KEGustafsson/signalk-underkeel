@@ -249,7 +249,10 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   datum codes 3, 19 and 26 map to mean water by default; cells on N2000 need an entry under
   _Chart datum mappings_. An unmapped datum widens σ to 0.5 m. The forecast applies within 30 km
   of the point it was fetched for, near the vessel; a UKC tile or query area reaching farther
-  takes the lower of the forecast and the fallback below, and shows no clear water.
+  takes the lower of the forecast and the fallback below, and shows no clear water. A route
+  planned through the planning API takes the forecast of its own region, wherever the vessel is:
+  the lowest level across the region for depth and the highest for bridges, and chart datum,
+  marked, where FMI has no forecast.
 
 A source that stops updating falls back to chart datum, or to its last level when that was
 lower, with a wider σ. While the level is a fallback the state is at least `alert` with the
