@@ -119,34 +119,6 @@ export function stitchLines(pieces: readonly GeoJsonFeature[]): GeoJsonFeature[]
   return out;
 }
 
-/** Points along `line` at most STEP_DEG apart, its vertices among them. */
-const STEP_DEG = 2e-4;
-
-function samples(line: readonly Position[]): Position[] {
-  const out: Position[] = [];
-  for (let i = 0; i + 1 < line.length; i++) {
-    const a = line[i] as Position;
-    const b = line[i + 1] as Position;
-    const n = Math.max(
-      1,
-      Math.ceil(
-        Math.max(
-          Math.abs((b[0] as number) - (a[0] as number)),
-          Math.abs((b[1] as number) - (a[1] as number))
-        ) / STEP_DEG
-      )
-    );
-    for (let k = 0; k < n; k++) {
-      out.push([
-        (a[0] as number) + (((b[0] as number) - (a[0] as number)) * k) / n,
-        (a[1] as number) + (((b[1] as number) - (a[1] as number)) * k) / n
-      ]);
-    }
-  }
-  const last = line[line.length - 1];
-  return last ? [...out, last] : out;
-}
-
 function inRing(p: Position, ring: readonly Position[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -162,37 +134,84 @@ function inRing(p: Position, ring: readonly Position[]): boolean {
   return inside;
 }
 
+type Box = [number, number, number, number];
+
+function boxOf(points: readonly Position[]): Box {
+  let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const p of points) {
+    w = Math.min(w, p[0] as number);
+    e = Math.max(e, p[0] as number);
+    s = Math.min(s, p[1] as number);
+    n = Math.max(n, p[1] as number);
+  }
+  return [w, s, e, n];
+}
+
+const boxesMeet = (a: Box, b: Box): boolean =>
+  a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+
+const side = (a: Position, b: Position, p: Position): number =>
+  Math.sign(
+    ((b[0] as number) - (a[0] as number)) * ((p[1] as number) - (a[1] as number)) -
+      ((b[1] as number) - (a[1] as number)) * ((p[0] as number) - (a[0] as number))
+  );
+
+/** Whether segments a–b and c–d cross or touch. */
+function segmentsMeet(a: Position, b: Position, c: Position, d: Position): boolean {
+  const [s1, s2, s3, s4] = [side(a, b, c), side(a, b, d), side(c, d, a), side(c, d, b)];
+  if (s1 !== s2 && s3 !== s4) {
+    return true;
+  }
+  const within = (p: Position, q: Position, r: Position): boolean =>
+    Math.min(p[0] as number, q[0] as number) <= (r[0] as number) &&
+    (r[0] as number) <= Math.max(p[0] as number, q[0] as number) &&
+    Math.min(p[1] as number, q[1] as number) <= (r[1] as number) &&
+    (r[1] as number) <= Math.max(p[1] as number, q[1] as number);
+  return (
+    (s1 === 0 && within(a, b, c)) ||
+    (s2 === 0 && within(a, b, d)) ||
+    (s3 === 0 && within(c, d, a)) ||
+    (s4 === 0 && within(c, d, b))
+  );
+}
+
+/**
+ * Whether the polygon `rings` holds part of the line `line`: a vertex of it inside the area (in
+ * the outer ring, outside every hole), or a segment of it crossing an edge of the outer ring or a
+ * hole, which puts the part beside that edge inside the area. A line wholly inside a hole holds
+ * none of it.
+ */
+function holdsPart(rings: readonly Position[][], line: readonly Position[]): boolean {
+  const outer = rings[0] ?? [];
+  const holes = rings.slice(1);
+  if (line.some((p) => inRing(p, outer) && !holes.some((hole) => inRing(p, hole)))) {
+    return true;
+  }
+  return rings.some((ring) =>
+    ring.some((c, k) => {
+      const d = ring[(k + 1) % ring.length] as Position;
+      return line.some((a, i) => i > 0 && segmentsMeet(line[i - 1] as Position, a, c, d));
+    })
+  );
+}
+
 /**
  * The polygons of the dredged and swept areas no navigation line runs through: only those want a
- * derived centre line (`fairway-centre.ts`). A line running through an area has a point of it,
- * one of its samples, inside the area and outside its holes.
+ * derived centre line (`fairway-centre.ts`). A line runs through an area that holds a part of it
+ * (`holdsPart`): a line that crosses a narrow area between its vertices counts too.
  */
 export function uncoveredAreas(
   polygons: readonly Position[][][],
   lines: readonly GeoJsonFeature[]
 ): Position[][][] {
-  const points = lines.flatMap((f) => partsOf(f).flatMap(samples));
-  if (points.length === 0) {
+  const parts = lines.flatMap(partsOf).filter((l) => l.length >= 2);
+  if (parts.length === 0) {
     return [...polygons];
   }
+  const partBoxes = parts.map(boxOf);
   return polygons.filter((rings) => {
-    const outer = rings[0] ?? [];
-    let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const p of outer) {
-      w = Math.min(w, p[0] as number);
-      e = Math.max(e, p[0] as number);
-      s = Math.min(s, p[1] as number);
-      n = Math.max(n, p[1] as number);
-    }
-    return !points.some(
-      (p) =>
-        (p[0] as number) >= w &&
-        (p[0] as number) <= e &&
-        (p[1] as number) >= s &&
-        (p[1] as number) <= n &&
-        inRing(p, outer) &&
-        !rings.slice(1).some((hole) => inRing(p, hole))
-    );
+    const box = boxOf(rings[0] ?? []);
+    return !parts.some((l, i) => boxesMeet(box, partBoxes[i] as Box) && holdsPart(rings, l));
   });
 }
 

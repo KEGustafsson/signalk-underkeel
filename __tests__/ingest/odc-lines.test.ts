@@ -233,5 +233,42 @@ describe("stitching and covering", () => {
     ]);
     expect(uncoveredAreas([area], [across])).toEqual([]);
     expect(uncoveredAreas([area], [])).toEqual([area]);
+    // An area narrower than the line's segments, crossed between its vertices.
+    const sliver: LonLatPoint[][] = [
+      [
+        [22.00004, 59.9999],
+        [22.00012, 59.9999],
+        [22.00012, 60.0001],
+        [22.00004, 60.0001],
+        [22.00004, 59.9999]
+      ]
+    ];
+    const long = piece("ftia-line.2", [
+      [22, 60],
+      [22.002, 60]
+    ]);
+    expect(uncoveredAreas([sliver], [long])).toEqual([]);
+    // A line wholly inside a hole runs through none of the area.
+    const ring: LonLatPoint[][] = [
+      [
+        [22.3, 60.1],
+        [22.5, 60.1],
+        [22.5, 60.3],
+        [22.3, 60.3],
+        [22.3, 60.1]
+      ],
+      [
+        [22.35, 60.15],
+        [22.45, 60.15],
+        [22.45, 60.25],
+        [22.35, 60.25],
+        [22.35, 60.15]
+      ]
+    ];
+    const inHole = piece("ftia-line.3", [
+      [22.38, 60.2],
+      [22.42, 60.2]
+    ]);
+    expect(uncoveredAreas([ring], [inHole])).toEqual([ring]);
   });
 });
