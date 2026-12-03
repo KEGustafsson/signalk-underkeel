@@ -70,7 +70,9 @@ const VESSEL_EXPERT = {
       title: "Air margin (m)",
       description:
         "Room kept between the air height and a bridge or overhead cable, at the highest water expected while passing under it.",
-      default: 0.5
+      default: 0.5,
+      minimum: 0,
+      maximum: 10
     },
     draftSigma: { type: "number", title: "Draft uncertainty 1σ (m)", default: 0.05 },
     waveFactor: { type: "number", title: "Wave allowance factor c (W = c·Hs)", default: 0.4 }

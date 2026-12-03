@@ -80,7 +80,6 @@ const west = (p: LonLat): boolean => p[0] < 23.5;
 
 describe("the forecast points of a region", () => {
   test("no position in a region is past a forecast's reach from its nearest point", () => {
-    const far: number[] = [];
     fc.assert(
       fc.property(
         fc.double({ min: 19, max: 30, noNaN: true }),
@@ -92,18 +91,15 @@ describe("the forecast points of a region", () => {
         (w, s, dx, dy, fx, fy) => {
           const points = areaPoints([w, s, w + dx, s + dy]);
           if (points === undefined) {
-            return;
+            return true;
           }
           const p: LonLat = [w + dx * fx, s + dy * fy];
-          const nearest = Math.min(...points.map((q) => haversine(p, q)));
-          if (nearest > FORECAST_REACH_METRES) {
-            far.push(nearest);
-          }
+          // A violation fails here, so fast-check shrinks it to the region that shows it.
+          return Math.min(...points.map((q) => haversine(p, q))) <= FORECAST_REACH_METRES;
         }
       ),
       { numRuns: 500 }
     );
-    expect(far).toEqual([]);
   });
 
   test("two regions over the same water ask the same point; a region too large asks none", () => {

@@ -71,6 +71,14 @@ describe("settings patch", () => {
   });
 
   // A value the schema's range or item types refuse would be saved and then ignored by the parser.
+  test("an air margin outside 0 to 10 m is refused; both ends are taken", () => {
+    const errors = (airMargin: number) => patchErrors({ vessel: { airMargin } }, SCHEMA);
+    expect(errors(11)).toEqual(["vessel.airMargin must be at most 10"]);
+    expect(errors(-0.1)).toEqual(["vessel.airMargin must be at least 0"]);
+    expect(errors(0)).toEqual([]);
+    expect(errors(10)).toEqual([]);
+  });
+
   test("numbers outside the schema's range and array items of the wrong shape are named", () => {
     expect(
       patchErrors(

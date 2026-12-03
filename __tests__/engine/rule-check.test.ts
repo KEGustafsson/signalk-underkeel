@@ -268,7 +268,6 @@ describe("a clearance that states no datum", () => {
   });
 
   test("a taller boat, a wider margin or more water never passes where less did not", () => {
-    const worst: { a: number; b: number }[] = [];
     fc.assert(
       fc.property(
         fc.double({ min: 1, max: 30, noNaN: true }),
@@ -296,14 +295,12 @@ describe("a clearance that states no datum", () => {
             airMargin + (which === "airMargin" ? more : 0),
             water + (which === "water" ? more : 0)
           );
-          if (b < a) {
-            worst.push({ a, b });
-          }
+          // A violation fails here, so fast-check shrinks it to the inputs that show it.
+          return b >= a;
         }
       ),
       { numRuns: 300 }
     );
-    expect(worst).toEqual([]);
   });
 });
 
