@@ -201,10 +201,27 @@ function* legSteps(
     charted: charted === null ? null : finiteOrNull(charted),
     flags,
     worst: tile && { position: tile.center, hazard: why?.hazard },
-    explanation: why?.explanation
+    explanation: why?.explanation,
+    ...overheadReason(input, flags)
   };
   return { leg, cellRefs: result.cellRefs, work: work + walked.visits };
 }
+
+/**
+ * A leg's reason when it is checked for an air height over water whose depths come from data
+ * not for navigation (plan §4.11, decision 2026-12-03): Open Data Charts and the Traficom WFS
+ * chart bridges and overhead cables only where their sources do, so a leg passing none may still
+ * pass under one. The leg is unverified already; this says that its air height is too, without a
+ * flag a planner would read as closed water.
+ */
+export const OVERHEAD_ADVISORY_REASON =
+  "air height checked only against the bridges and overhead cables these charts show, which may not be all there are";
+
+/** OVERHEAD_ADVISORY_REASON as a leg's reason, where it applies. */
+const overheadReason = (input: RouteCheckInput, flags: readonly string[]): { reason?: string } =>
+  input.vessel.airHeight !== undefined && flags.includes("NOT_FOR_NAVIGATION")
+    ? { reason: OVERHEAD_ADVISORY_REASON }
+    : {};
 
 /**
  * The flag of a leg whose own line crosses land (`land-line.ts`), beside the LAND of a corridor
