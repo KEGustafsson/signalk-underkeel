@@ -172,6 +172,19 @@ describe("a planned region's water level", () => {
     expect(asked).toHaveLength(2);
   });
 
+  test("two plans at once over the same water share one request, and both wait for it", async () => {
+    const asked: LonLat[] = [];
+    const s = await service(fmi(() => 25, asked));
+    asked.length = 0;
+    const [first, second] = await Promise.all([s.area(HELSINKI, NOW), s.area(HELSINKI, NOW)]);
+    expect(asked).toHaveLength(1);
+    for (const levels of [first, second]) {
+      const low = levels?.over(NOW, NOW + HOUR, NOW);
+      expect(low).toMatchObject({ h: 0.25, source: "fmi:forecast" });
+      expect(low?.degraded).toBeUndefined();
+    }
+  });
+
   test("a level kept for an interval is dropped when a point is fetched again", async () => {
     let cm = 10;
     const s = await service(fmi(() => cm));

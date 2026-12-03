@@ -197,7 +197,12 @@ export class WaterLevelService {
       const age = now - (a.source.health().lastUpdate ?? -Infinity);
       if (age >= due && now - a.asked >= FMI_RETRY_MS) {
         a.asked = now;
-        waits.push(a.source.update(p, now));
+        void a.source.update(p, now);
+      }
+      // A request another plan started is waited for as this one's is.
+      const pending = a.source.pending();
+      if (pending) {
+        waits.push(pending);
       }
       out.push(a.source);
     }

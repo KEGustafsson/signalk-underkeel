@@ -185,6 +185,11 @@ export class FmiProvider implements WaterLevelProvider {
     return this.forecast?.position;
   }
 
+  /** The update in flight, if any; never rejects. */
+  pending(): Promise<void> | undefined {
+    return this.inFlight;
+  }
+
   /** Refreshes the forecast and observation for `position`; never rejects. */
   update(position: LonLat, now: number): Promise<void> {
     if (this.controller.signal.aborted) {
