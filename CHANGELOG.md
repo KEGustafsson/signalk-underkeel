@@ -2,6 +2,33 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Open Data Charts: the bridges and overhead cables (with their clearances), restricted areas,
+  traffic lanes, anchorages, leading lines and recommended tracks the charts carry are read, so a
+  route check holds a leg to them and the planner keeps to them, as on an ENC. In Finland the
+  charts carry the FTIA's navigation lines: each is read whole, with the draft it is laid out for,
+  the depth it is swept to, its fairway's name and whether it is a boating route, and a gap in a
+  fairway's swept areas under a bridge is held to the depth its line states. Centre lines are
+  derived only for swept areas no navigation line runs through.
+- Traficom WFS: the box also reads the FTIA's leading lines, restriction areas and bridge
+  clearances, and its navigation lines' names and classes, making the same objects as Open Data
+  Charts (a fixture shared with it keeps the two alike). A layer that fails is left out and named.
+- The planning API's objects state a line's swept `depth`, `name` and `boatRoute`; a line both the
+  WFS cell and the charts hold is listed once.
+- A route check with an air height says, on each leg over data not for navigation, that the
+  charts there may not show every bridge and overhead cable.
+- The depth survey carries the FTIA's fairway network: per cell, the greatest draft a navigation
+  line through it is laid out for, so the route planner's coarse route for a long trip can keep
+  to the fairways.
+
+### Fixed
+
+- A FTIA navigation line with no design draught (the FTIA writes 0) is no longer read as laid out
+  for 0 m: the planner left such lines out for any draft, 438 km of fairway lines nationwide.
+
 ## [0.11.0] - 2026-12-03
 
 ### Changed

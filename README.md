@@ -329,12 +329,18 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
   as its `chartsProviderWfs` PropertyValue, and keeps only the WFS servers added in its WFS Data
   tab: the setup panel's Charts line names those this plugin reads that it does not keep, and how to
   add them. The WFS is read directly, bypassing that store, when the setting is off, Charts Provider
-  runs no proxy or does not keep that WFS, or asking it for the proxy fails.
+  runs no proxy or does not keep that WFS, or asking it for the proxy fails. Beside the depths
+  the box reads the FTIA's fairway register (CC BY 4.0): navigation lines with the draft each is
+  laid out for and the depth it is swept to, leading lines, speed, wake, anchoring and motor-power
+  restriction areas, and bridges at the lowest clearance the bridge register and the waterway
+  signs state, the same objects Open Data Charts carries in Finland.
 - **Open Data Charts depths** (off by default). The
   [Open Data Charts](https://github.com/dirkwa/open-data-charts) sets downloaded in
   signalk-charts-provider-simple's Open Data Charts tab (2.26.0 or later) are read for the box
   around the vessel: depth areas, soundings, rocks, wrecks, obstructions and land, built from open
-  data for waters without free official ENC. They are **not for navigation**: water only they cover
+  data for waters without free official ENC, and the bridges, overhead cables, restricted areas,
+  traffic lanes, anchorages, leading lines and fairway navigation lines the charts carry (in
+  Finland the FTIA's, with the draft each line is laid out for). They are **not for navigation**: water only they cover
   is at most `alert`, never `ok` in a route check and never `clear` on the overlay. Every ENC cell,
   band-1 overview cells included, takes precedence wherever it covers the water; the charts rank
   below every ENC band, level with the Traficom WFS, and fill only what ENC leaves. Where both they
