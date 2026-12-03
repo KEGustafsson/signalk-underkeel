@@ -24,8 +24,27 @@ export interface ChartObject {
   twoWay?: boolean;
   /** The draft a fairway's navigation line is laid out for, metres. */
   designDraft?: number;
+  /** The depth a line is swept or kept to, metres below its own reference level. */
+  depth?: number;
+  /** The object's name: a line's fairway, a bridge's own. */
+  name?: string;
+  /**
+   * Whether a line is of a boating route (the FTIA's VL4–VL6); false for a line of shipping
+   * fairways alone; absent where no class is stated.
+   */
+  boatRoute?: boolean;
   /** The S-57 cell it is from. */
   cell?: string;
+}
+
+/**
+ * The one object a line is, whichever cell holds it: the FTIA's navigation line `ftia-line.42`
+ * in the Traficom WFS cell, and in an Open Data Charts cell, whose chart squares name it
+ * `ftia-line.42-e22n60`. Undefined for an object with no such name, which is never merged.
+ */
+export function objectKey(f: { objectClass: string; lnam?: string }): string | undefined {
+  const lnam = f.lnam?.replace(/-e-?\d+n-?\d+$/, "");
+  return lnam?.startsWith("ftia-") ? `${f.objectClass}:${lnam}` : undefined;
 }
 
 const lonLat = (p: readonly number[]): LonLat => {
@@ -69,9 +88,21 @@ export function chartObjects(index: ChartIndex, sw: LonLat, ne: LonLat): ChartOb
     maxY: Math.max(y0, y1)
   };
   // A fairway gap strip is no chart object: only a pilotage check reads it (`engine/gap-strips.ts`).
+  // An object both a Traficom WFS cell and an Open Data Charts cell hold is listed from the first
+  // cell holding it, which the index ranks first; its pieces in that cell all stay.
+  const from = new Map<string, number>();
   return index.rules
     .near(r)
     .filter((f) => f.objectClass !== FAIRWAY_GAP)
+    .filter((f) => {
+      const key = objectKey(f);
+      if (key === undefined) {
+        return true;
+      }
+      const cellRef = from.get(key) ?? f.cellRef;
+      from.set(key, cellRef);
+      return cellRef === f.cellRef;
+    })
     .map((f) => {
       const g = f.geom;
       const geometry: ChartObject["geometry"] =
@@ -94,6 +125,9 @@ export function chartObjects(index: ChartIndex, sw: LonLat, ne: LonLat): ChartOb
         ...(f.orient !== undefined && { orient: f.orient }),
         ...(f.twoWay && { twoWay: true }),
         ...(f.designDraft !== undefined && { designDraft: f.designDraft }),
+        ...(f.depth !== undefined && { depth: f.depth }),
+        ...(f.name !== undefined && { name: f.name }),
+        ...(f.boatRoute !== undefined && { boatRoute: f.boatRoute }),
         ...(cell !== undefined && { cell })
       };
     });

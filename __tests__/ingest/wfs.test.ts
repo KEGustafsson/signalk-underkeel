@@ -108,7 +108,7 @@ describe("Traficom WFS ingest", () => {
       now: new Date("2026-10-18T07:00:00Z"),
       catzoc: 3
     });
-    expect(counts).toEqual({ depthAreas: 1, dredgedAreas: 0, soundings: 1, lines: 0 });
+    expect(counts).toEqual({ depthAreas: 1, dredgedAreas: 0, soundings: 1, lines: 0, objects: 0 });
     const q = new URL(urls[0] as string).searchParams;
     expect(q.get("bbox")).toBe("59.95,21.95,60.05,22.05,urn:ogc:def:crs:EPSG::4326");
     expect(q.get("srsName")).toBe("EPSG:4326");
