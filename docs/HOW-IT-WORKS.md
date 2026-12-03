@@ -709,11 +709,15 @@ and hazard, the explanation, and the response lists the cell editions used.
 
 Depth is not all a leg is held to. With the boat's air height set (**Air height**, or Signal K
 `design.airHeight`), a bridge or an overhead cable the corridor passes under must clear it by
-0.5 m at the highest water while the boat is there: a 17 m mast passes under an 18 m bridge at
+the air margin (**Air margin** under the expert boat settings, 0.5 m unless you set another) at
+the highest water while the boat is there: a 17 m mast passes under an 18 m bridge at
 mean water and fails it (`AIR_DRAFT`) when the sea stands 1 m above. A clearance the chart does
-not give leaves the leg `unverified`, and so does one whose datum the water level cannot be
-related to, or measured against no water-level source, that is below the air height plus 2.5 m
-(2 m of rise taken on top of the 0.5 m margin); a higher one passes, marked
+not give leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
+on the Traficom WFS and Open Data Charts, is held to the highest water above chart datum: a
+6 m bridge passes a boat 4 m high while the forecast with its uncertainty stays under 1.5 m.
+One whose stated datum the water level cannot be related to, or measured against no
+water-level source, is held to 2 m of rise. Too low at that, each leaves the leg `unverified`;
+a higher one passes, marked
 `CLEARANCE_RISE_ASSUMED`. A restricted area with entry prohibited fails the leg, and so does a traffic
 separation lane sailed against its direction or crossed at a shallow angle. Over the Traficom
 WFS or Open Data Charts a leg is `unverified` already, and with an air height its reason adds

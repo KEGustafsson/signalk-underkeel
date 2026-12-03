@@ -28,12 +28,15 @@ export interface DynamicsOptions {
   draftSigma: number;
   /** Fixed extra margin under the keel, metres. */
   margin: number;
+  /** Clearance kept between the air height and what passes overhead, metres. */
+  airMargin: number;
 }
 
 export const DEFAULT_DYNAMICS: DynamicsOptions = {
   waveFactor: 0.4,
   draftSigma: 0.05,
-  margin: 0
+  margin: 0,
+  airMargin: 0.5
 };
 
 export interface MotionInputs {

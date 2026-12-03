@@ -2,6 +2,22 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Added
+
+- **Air margin** under the expert boat settings (`vessel.airMargin`, 0–10 m): the room kept
+  between the boat's air height and a bridge or an overhead cable. 0.5 m unless set, as before.
+
+### Changed
+
+- A bridge or cable clearance that states no datum is held to the highest water expected while
+  the boat is there, above chart datum, where a water level is known, in place of a fixed 2 m of
+  rise. The FTIA's bridge register states none, so with 0.12.0 a boat 4 m high was routed round
+  the 6 m bridge at Lillholmen, Pargas, on the Traficom WFS. The leg stays marked
+  `CLEARANCE_RISE_ASSUMED`. Where the water stands more than 2 m above chart datum the rule takes
+  more than before; with no water level known it takes the 2 m.
+
 ## [0.12.0] - 2026-12-03
 
 ### Added

@@ -1,3 +1,5 @@
+import fc from "fast-check";
+import { parseConfig } from "../../src/config";
 import type { RouteCheckInput } from "../../src/engine/route-check";
 import { checkFootprint, checkRoute, corridorRing } from "../../src/engine/route-check";
 import { departureWindow } from "../../src/engine/departure-window";
@@ -206,6 +208,134 @@ describe("air height under a bridge", () => {
       30 * 60_000
     );
     expect(w.steps.map((s) => s.status)).toEqual(["ok", "ok", "fail", "fail", "fail"]);
+  });
+});
+
+/** `index` with no datum stated by its cell, as the Traficom WFS cell: a clearance has none either. */
+function noDatum(index: ChartIndex): ChartIndex {
+  const cells = index.catalogue.cells.map((c) => {
+    const { verticalDatum: _v, soundingDatum: _s, ...rest } = c;
+    return rest;
+  });
+  return { ...index, catalogue: { ...index.catalogue, cells } };
+}
+
+const STATUS_RANK = { ok: 0, marginal: 1, unverified: 2, fail: 3 } as const;
+
+describe("a clearance that states no datum", () => {
+  // The FTIA's bridge register at Lillholmen, Pargas: 6 m, no datum, over a boat 4 m high.
+  const index = noDatum(withRules([bridge(6)]));
+
+  test("is held to the highest water above chart datum with 2 sigma, where a level is known", () => {
+    // 6 m less 0.1 + 2 x 0.5 m leaves 4.9 m, over the 4.5 m the boat needs.
+    const calm = leg(index, input({ highWater: () => level(0.1, { sigma: 0.5 }) }, 4));
+    expect(calm).toMatchObject({
+      status: "ok",
+      flags: expect.arrayContaining(["CLEARANCE_RISE_ASSUMED"])
+    });
+    // At 1 m of water with the same sigma 4 m are left: not verified, and never a fail on a
+    // datum that is assumed.
+    const high = leg(index, input({ highWater: () => level(1, { sigma: 0.5 }) }, 4));
+    expect(high?.status).toBe("unverified");
+    expect(high?.flags).toContain("CLEARANCE_UNKNOWN");
+    expect(high?.flags).not.toContain("AIR_DRAFT");
+  });
+
+  test("takes more than 2 m where the water stands higher than that above chart datum", () => {
+    const tidal = noDatum(withRules([bridge(20)]));
+    const at = (h: number) => leg(tidal, input({ highWater: () => level(h) }, 17));
+    expect(at(2)?.status).toBe("ok");
+    expect(at(3)?.status).toBe("unverified");
+  });
+
+  test("keeps the 2 m with a fallback level, or with none", () => {
+    const fallback = () => level(0, { degraded: "no water level" });
+    expect(leg(index, input({ highWater: fallback }, 4))?.status).toBe("unverified");
+    const { highWater: _h, ...none } = input({}, 4);
+    expect(leg(index, none)?.status).toBe("unverified");
+    expect(leg(index, input({ highWater: fallback }, 3.5))).toMatchObject({
+      status: "ok",
+      flags: expect.arrayContaining(["CLEARANCE_RISE_ASSUMED"])
+    });
+  });
+
+  test("a stated datum the level cannot be related to keeps the 2 m too", () => {
+    // Clearance above mean sea level, depths below lowest astronomical tide.
+    const base = withRules([{ ...bridge(6), verdat: 3 }], 23);
+    expect(leg(base, input({ highWater: () => level(0.1, { sigma: 0.5 }) }, 4))?.status).toBe(
+      "unverified"
+    );
+  });
+
+  test("a taller boat, a wider margin or more water never passes where less did not", () => {
+    const worst: { a: number; b: number }[] = [];
+    fc.assert(
+      fc.property(
+        fc.double({ min: 1, max: 30, noNaN: true }),
+        fc.double({ min: 0.5, max: 25, noNaN: true }),
+        fc.double({ min: 0, max: 3, noNaN: true }),
+        fc.double({ min: -1, max: 5, noNaN: true }),
+        fc.double({ min: 0, max: 3, noNaN: true }),
+        fc.constantFrom("airHeight", "airMargin", "water") as fc.Arbitrary<
+          "airHeight" | "airMargin" | "water"
+        >,
+        fc.boolean(),
+        (clearance, airHeight, airMargin, water, more, which, known) => {
+          const idx = noDatum(withRules([bridge(clearance)]));
+          const status = (air: number, margin: number, h: number): number => {
+            const high = () => level(h, known ? { sigma: 0.3 } : { degraded: "fallback" });
+            const i = input(
+              { highWater: high, dynamics: { ...DEFAULT_DYNAMICS, airMargin: margin } },
+              air
+            );
+            return STATUS_RANK[leg(idx, i)?.status ?? "fail"];
+          };
+          const a = status(airHeight, airMargin, water);
+          const b = status(
+            airHeight + (which === "airHeight" ? more : 0),
+            airMargin + (which === "airMargin" ? more : 0),
+            water + (which === "water" ? more : 0)
+          );
+          if (b < a) {
+            worst.push({ a, b });
+          }
+        }
+      ),
+      { numRuns: 300 }
+    );
+    expect(worst).toEqual([]);
+  });
+});
+
+describe("the air margin", () => {
+  const index = withRules([bridge(18)]);
+  const withMargin = (airMargin: number, airHeight: number) =>
+    leg(index, input({ dynamics: { ...DEFAULT_DYNAMICS, airMargin } }, airHeight));
+
+  test("is 0.5 m unless set, and a wider one fails a mast the default passes", () => {
+    expect(DEFAULT_DYNAMICS.airMargin).toBe(0.5);
+    expect(leg(index, input({}, 17))?.status).toBe("ok");
+    // 18 m less the 0.2 m the level's 2 sigma takes leaves 17.8 m: short of 17 m + 1 m.
+    const wide = withMargin(1, 17);
+    expect(wide?.status).toBe("fail");
+    expect(wide?.flags).toContain("AIR_DRAFT");
+  });
+
+  test("a narrower one passes a mast the default fails, and none passes one as high as the room", () => {
+    expect(leg(index, input({}, 17.5))?.status).toBe("fail");
+    expect(withMargin(0.2, 17.5)?.status).toBe("ok");
+    expect(withMargin(0, 17.8)?.status).toBe("ok");
+    expect(withMargin(0, 17.9)?.status).toBe("fail");
+  });
+
+  test("the setting is read as vessel.airMargin, 0 to 10 m, and is the default outside that", () => {
+    expect(parseConfig({}).dynamics.airMargin).toBe(0.5);
+    expect(parseConfig({ vessel: { airMargin: 1.2 } }).dynamics.airMargin).toBe(1.2);
+    expect(parseConfig({ vessel: { airMargin: 0 } }).dynamics.airMargin).toBe(0);
+    expect(parseConfig({ vessel: { airMargin: 10 } }).dynamics.airMargin).toBe(10);
+    expect(parseConfig({ vessel: { airMargin: -1 } }).dynamics.airMargin).toBe(0.5);
+    expect(parseConfig({ vessel: { airMargin: 50 } }).dynamics.airMargin).toBe(0.5);
+    expect(parseConfig({ vessel: { airMargin: "x" } }).dynamics.airMargin).toBe(0.5);
   });
 });
 

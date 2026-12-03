@@ -65,6 +65,13 @@ const VESSEL_EXPERT = {
       description:
         "Highest point above the waterline, mast and antennas included. Leave empty to use Signal K design.airHeight; without either, bridges and overhead cables are not checked."
     },
+    airMargin: {
+      type: "number",
+      title: "Air margin (m)",
+      description:
+        "Room kept between the air height and a bridge or overhead cable, at the highest water expected while passing under it.",
+      default: 0.5
+    },
     draftSigma: { type: "number", title: "Draft uncertainty 1σ (m)", default: 0.05 },
     waveFactor: { type: "number", title: "Wave allowance factor c (W = c·Hs)", default: 0.4 }
   }

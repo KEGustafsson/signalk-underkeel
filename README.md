@@ -515,9 +515,11 @@ how well the chart places it.
 A leg is also held to what the charts say besides depth. With an air height (`vessel.airHeight`,
 **Air height** under the expert boat settings, or Signal K `design.airHeight`), a bridge or an
 overhead cable or pipe whose clearance, less the water's rise above its datum at the highest
-water while the boat is there, is below the air height plus 0.5 m fails the leg (`AIR_DRAFT`); one
-whose clearance is not charted, or whose datum the water level cannot be related to and which is
-below the air height plus 2.5 m, leaves it `unverified` (`CLEARANCE_UNKNOWN`); a higher one
+water while the boat is there, is below the air height plus the air margin (**Air margin** under
+the expert boat settings, 0.5 m unless set) fails the leg (`AIR_DRAFT`). A clearance that states
+no datum is held to the highest water above chart datum, and one whose stated datum the water
+level cannot be related to, or with no water level known, to a rise of 2 m: too low at that, or
+not charted at all, it leaves the leg `unverified` (`CLEARANCE_UNKNOWN`); a higher one
 passes marked `CLEARANCE_RISE_ASSUMED`. A restricted area with entry
 prohibited fails it (`ENTRY_PROHIBITED`), and a traffic separation lane fails a leg that runs
 against its direction or crosses it more than 20° from a right angle (`TSS_WRONG_WAY`). Areas

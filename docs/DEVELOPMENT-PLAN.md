@@ -1564,16 +1564,26 @@ route check, a box or a leg queries, and its status can only worsen the depth st
   configured one holds when a request gives the draft of an otherwise unresolved vessel). A
   bridge's closed clearance (`VERCCL`) when it opens, else `VERCLR`; a cable's or pipe's safe
   clearance (`VERCSA`), which keeps clear of electrical discharge, else `VERCLR`. Less the water's
-  rise above the clearance's datum, it must be at least the air height plus 0.5 m, else `fail`
+  rise above the clearance's datum, it must be at least the air height plus the air margin
+  (`vessel.airMargin`, 0.5 m unless set, 0–10 m), else `fail`
   with `AIR_DRAFT`. The datum is the object's own `VERDAT`, else its cell's vertical datum; a
   cell with datum areas of its own gives none. The rise is 0 above HAT (VERDAT 30) or the highest
   water level (28), 0.5 m above a mean or spring high water datum (16, 17, 18, 20, 21, 29), and on
   heights on the cell's sounding datum the highest water over the window above chart datum plus
   2σ (`highestWaterLevel`, each cell datum taken on its own, rounded up in the departure window).
-  Otherwise the rise is not known, nor is it with a fallback water level or no source at all:
-  it is taken as 2 m, so a clearance below the air height plus 2.5 m is `unverified` with
-  `CLEARANCE_UNKNOWN`, as is an object with no clearance, and a higher one passes marked
-  `CLEARANCE_RISE_ASSUMED`, never silently.
+  A clearance with no datum stated, the object's or its cell's, is held to that same highest
+  water plus 2σ (decision, 2026-12-03): charts give clearances from mean water or a high water
+  and depths from mean water or a low water, so the clearance's datum lies no lower than the
+  depths' and the water stands no higher above it than above chart datum. It passes marked
+  `CLEARANCE_RISE_ASSUMED`, and one too low at that water is `unverified` with
+  `CLEARANCE_UNKNOWN`, never `fail`, since its datum is assumed. Before, 2 m were taken whatever
+  the level: the FTIA's bridge register states no datum, and on the Traficom WFS its 6 m bridge
+  at Lillholmen, Pargas, closed the fairway to a boat 4 m high at a forecast of 0.1 m. Where the
+  water stands more than 2 m above chart datum the rule takes more than before. With a stated
+  datum the level cannot be related to, a fallback water level or no source at all, the rise is
+  not known: it is taken as 2 m, so a clearance below the air height plus the margin plus 2 m is
+  `unverified` with `CLEARANCE_UNKNOWN`, as is an object with no clearance, and a higher one
+  passes marked `CLEARANCE_RISE_ASSUMED`, never silently.
 - **Restricted areas.** `RESTRN` 7 (entry prohibited) fails with `ENTRY_PROHIBITED`; 8 and 14 are
   named (`ENTRY_RESTRICTED`, `AREA_TO_BE_AVOIDED`) and change nothing.
 - **Traffic lanes.** A leg in a `TSSLPT` whose rhumb-line course, as the chart draws it, is within
