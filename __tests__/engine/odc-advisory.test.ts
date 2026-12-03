@@ -3,7 +3,7 @@ import os from "os";
 import path from "path";
 import { evaluateLookahead } from "../../src/engine/lookahead";
 import type { NavState } from "../../src/engine/lookahead";
-import { checkRoute } from "../../src/engine/route-check";
+import { checkRoute, OVERHEAD_ADVISORY_REASON } from "../../src/engine/route-check";
 import { classify } from "../../src/engine/ukc-tiles";
 import { readCellDirectory } from "../../src/ingest/cell-reader";
 import {
@@ -159,6 +159,37 @@ describe("Open Data Charts depths are advisory", () => {
     );
     expect(r.legs[0]?.status).toBe("unverified");
     expect(r.legs[0]?.flags).toContain("NOT_FOR_NAVIGATION");
+    expect(r.legs[0]?.reason).toBeUndefined();
+  });
+
+  test("with an air height, a leg over ODC water says its bridges may not be all there are", () => {
+    const leg = (from: number, to: number, y: number, airHeight?: number) =>
+      checkRoute(
+        index,
+        {
+          coordinates: [
+            [lon(from), lat(y)],
+            [lon(to), lat(y)]
+          ],
+          departure: NOW,
+          speeds: [2.5],
+          xteLimit: 30,
+          hullBuffer: 10,
+          vessel: { ...KEEL, ...(airHeight !== undefined && { airHeight }) },
+          dynamics: DEFAULT_DYNAMICS,
+          waterLevel: () => CHART_DATUM,
+          probability: 0.01
+        },
+        NOW
+      ).legs[0];
+    const over = leg(0.05, 0.4, 0.3, 15);
+    expect(over?.reason).toBe(OVERHEAD_ADVISORY_REASON);
+    // The status is the depth's: the reason only names what else is unverified.
+    expect(over?.status).toBe("unverified");
+    // Inside the ENC cell, which charts its own bridges, nothing is said.
+    const enc = leg(0.19, 0.21, 0.75, 15);
+    expect(enc?.flags).not.toContain("NOT_FOR_NAVIGATION");
+    expect(enc?.reason).toBeUndefined();
   });
 
   test("the overlay never draws ODC water as clear", () => {

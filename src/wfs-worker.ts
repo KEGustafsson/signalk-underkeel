@@ -83,7 +83,7 @@ export function refreshJob(
       dir: cellDir,
       now: new Date(now).toISOString(),
       catzoc: wfs.catzoc,
-      // The FTIA's navigation lines beside the depths: a planner's preference, CC BY 4.0.
+      // The FTIA's fairway register beside the depths (CC BY 4.0): lines, rules, bridges.
       linesUrl: wfsUrl(FTIA_WFS_URL, wfs.viaChartsProvider)
     },
     cellsDir,
@@ -105,7 +105,13 @@ export function refreshJob(
 
 export type WfsCounts = Awaited<ReturnType<typeof downloadWfsCell>>;
 
-export const NO_FEATURES: WfsCounts = { depthAreas: 0, dredgedAreas: 0, soundings: 0, lines: 0 };
+export const NO_FEATURES: WfsCounts = {
+  depthAreas: 0,
+  dredgedAreas: 0,
+  soundings: 0,
+  lines: 0,
+  objects: 0
+};
 
 export interface WfsReply extends BuildReply {
   features?: WfsCounts;

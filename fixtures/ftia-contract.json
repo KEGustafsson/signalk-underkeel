@@ -1,0 +1,1047 @@
+{
+ "about": "The FTIA register layers (input, as its WFS serves them in WGS84) and the S-57 objects open-data-charts (odc.ftia.contract_objects) and signalk-underkeel make of them. The same file is a fixture in both repositories: change both together.",
+ "input": {
+  "register": [
+   {
+    "type": "Feature",
+    "geometry": null,
+    "properties": {
+     "jnro": 3535,
+     "nimifi": "Paraisten väylä",
+     "nimisv": "Pargas farled",
+     "vaylaluokkakoodi": 2,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": null,
+    "properties": {
+     "jnro": 3990,
+     "nimifi": "Kirjais–Nötö veneväylä",
+     "nimisv": "Kirjais–Nötö båtled",
+     "vaylaluokkakoodi": 6,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": null,
+    "properties": {
+     "jnro": 3402,
+     "nimifi": "Seilinriutan väylä",
+     "nimisv": "Seilinriutta farled",
+     "vaylaluokkakoodi": 3,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   }
+  ],
+  "lines": [
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "LineString",
+     "coordinates": [
+      [
+       22.3,
+       60.18
+      ],
+      [
+       22.25,
+       60.182
+      ]
+     ]
+    },
+    "properties": {
+     "navigointilinjaid": 302658,
+     "tyyppi": "Suora linja",
+     "tyyppikoodi": 1,
+     "mitoitussyvays": 7.3,
+     "haraussyvyys": 8.3,
+     "vertaustaso": "MW2005",
+     "tosisuunta": 272.31,
+     "jnro": "3535",
+     "vaylan_nimi": "[3535: Paraisten väylä](vaylat:jnro=3535)",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "LineString",
+     "coordinates": [
+      [
+       22.3,
+       60.18,
+       0
+      ],
+      [
+       22.305,
+       60.19,
+       0
+      ],
+      [
+       22.31,
+       60.2,
+       0
+      ]
+     ]
+    },
+    "properties": {
+     "navigointilinjaid": 302700,
+     "tyyppi": "Murtoviiva",
+     "tyyppikoodi": 2,
+     "mitoitussyvays": 2.4,
+     "haraussyvyys": 2.7,
+     "vertaustaso": "Mw2014",
+     "tosisuunta": 15.04,
+     "jnro": "3535\\n3990",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "LineString",
+     "coordinates": [
+      [
+       22.31,
+       60.2
+      ],
+      [
+       22.312,
+       60.203
+      ],
+      [
+       22.315,
+       60.205
+      ]
+     ]
+    },
+    "properties": {
+     "navigointilinjaid": 302701,
+     "tyyppi": "Pakollinen kaarre",
+     "tyyppikoodi": 3,
+     "mitoitussyvays": 0.0,
+     "haraussyvyys": null,
+     "vertaustaso": null,
+     "tosisuunta": null,
+     "sade": 400,
+     "jnro": "3402",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "LineString",
+     "coordinates": [
+      [
+       22.4,
+       60.3
+      ],
+      [
+       22.4,
+       60.31
+      ]
+     ]
+    },
+    "properties": {
+     "navigointilinjaid": 302702,
+     "tyyppi": "Suora linja",
+     "tyyppikoodi": 1,
+     "mitoitussyvays": 1.5,
+     "haraussyvyys": 2.0,
+     "vertaustaso": "N2000",
+     "tosisuunta": 359.96,
+     "jnro": "9999",
+     "vaylan_nimi": "[9999: Yksityinen väylä](vaylat:jnro=9999)",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "LineString",
+     "coordinates": [
+      [
+       22.42,
+       60.3
+      ],
+      [
+       22.43,
+       60.3001
+      ]
+     ]
+    },
+    "properties": {
+     "navigointilinjaid": 302703,
+     "tyyppi": "Teoreettinen kaarre",
+     "tyyppikoodi": 4,
+     "mitoitussyvays": "2,4",
+     "haraussyvyys": 3.125,
+     "vertaustaso": "MW2020",
+     "tosisuunta": 88.25,
+     "sade": 250,
+     "jnro": "3990",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   }
+  ],
+  "leading": [
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "MultiLineString",
+     "coordinates": [
+      [
+       [
+        22.3,
+        60.18
+       ],
+       [
+        22.27,
+        60.181
+       ]
+      ],
+      [
+       [
+        22.27,
+        60.181
+       ],
+       [
+        22.25,
+        60.182
+       ]
+      ]
+     ]
+    },
+    "properties": {
+     "taululinjaid": 75411,
+     "suunta": "92.4",
+     "jnro": "3535",
+     "tyyppi": "2",
+     "navigointilinjaid": "[302658](navigointilinjat:navigointilinjaid=302658)\\n[302687](navigointilinjat:navigointilinjaid=302687)",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   }
+  ],
+  "restrictions": [
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Polygon",
+     "coordinates": [
+      [
+       [
+        22.32,
+        60.21
+       ],
+       [
+        22.33,
+        60.21
+       ],
+       [
+        22.33,
+        60.215
+       ],
+       [
+        22.32,
+        60.215
+       ],
+       [
+        22.32,
+        60.21
+       ]
+      ]
+     ]
+    },
+    "properties": {
+     "id": 248610,
+     "rajoitustyyppi": "Nopeusrajoitus, Aallokon aiheuttamisen kielto",
+     "rajoitustyypit": "01, 02",
+     "suuruus": "18",
+     "lisatieto": "Päätös on voimassa vuosittain 1.6.-31.8. välisenä aikana.",
+     "paatostila": "Toistaiseksi",
+     "alkupaivamaara": "2021-06-01Z",
+     "loppupaivamaara": null,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "MultiPolygon",
+     "coordinates": [
+      [
+       [
+        [
+         22.34,
+         60.22
+        ],
+        [
+         22.35,
+         60.22
+        ],
+        [
+         22.35,
+         60.225
+        ],
+        [
+         22.34,
+         60.225
+        ],
+        [
+         22.34,
+         60.22
+        ]
+       ]
+      ]
+     ]
+    },
+    "properties": {
+     "id": 300001,
+     "rajoitustyyppi": "Aluksen kulku moottorivoimaa käyttäen kielletty, Tehorajoitus",
+     "rajoitustyypit": "05, 13",
+     "suuruus": null,
+     "lisatieto": "Voimassaolojakso: koko vuoden",
+     "alkupaivamaara": "2019-05-15Z",
+     "loppupaivamaara": "2029-05-14Z",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Polygon",
+     "coordinates": [
+      [
+       [
+        22.36,
+        60.23
+       ],
+       [
+        22.37,
+        60.23
+       ],
+       [
+        22.37,
+        60.235
+       ],
+       [
+        22.36,
+        60.235
+       ],
+       [
+        22.36,
+        60.23
+       ]
+      ]
+     ]
+    },
+    "properties": {
+     "id": 300002,
+     "rajoitustyyppi": "Tuntematon",
+     "rajoitustyypit": "0",
+     "suuruus": null,
+     "lisatieto": null,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   }
+  ],
+  "signs": [
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.3036,
+      60.1871
+     ]
+    },
+    "properties": {
+     "id": 158,
+     "vlmlajityyppi": 15,
+     "rajoitusarvo": 16.0,
+     "nimifi": "Hessundinsalmen silta",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.2,
+      60.1
+     ]
+    },
+    "properties": {
+     "id": 159,
+     "vlmlajityyppi": 15,
+     "rajoitusarvo": 2.4,
+     "nimifi": "Sattisilta",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.3035,
+      60.1872
+     ]
+    },
+    "properties": {
+     "id": 160,
+     "vlmlajityyppi": 11,
+     "rajoitusarvo": 6.0,
+     "nimifi": "Kirkkosalmen eteläpää",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.5005,
+      60.4012
+     ]
+    },
+    "properties": {
+     "id": 161,
+     "vlmlajityyppi": 15,
+     "rajoitusarvo": 5.0,
+     "nimifi": "Mustolan silta",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.6,
+      60.4013
+     ]
+    },
+    "properties": {
+     "id": 162,
+     "vlmlajityyppi": 15,
+     "rajoitusarvo": 4.0,
+     "nimifi": "Kanavan silta",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   }
+  ],
+  "bridges": [
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.3045,
+      60.1876
+     ]
+    },
+    "properties": {
+     "id": 9001,
+     "nimi": "Hessundinsalmen silta",
+     "alittav_vayla_korkraj_vesiv": "16.5",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.31,
+      60.19
+     ]
+    },
+    "properties": {
+     "id": 9002,
+     "nimi": "Maasilta",
+     "alittav_vayla_korkraj_vesiv": null,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      22.6,
+      60.4015
+     ]
+    },
+    "properties": {
+     "id": 9003,
+     "nimi": "Kanavan silta",
+     "alittav_vayla_korkraj_vesiv": "6",
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   }
+  ],
+  "opening": [
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Polygon",
+     "coordinates": [
+      [
+       [
+        22.5,
+        60.4
+       ],
+       [
+        22.501,
+        60.4
+       ],
+       [
+        22.501,
+        60.4005
+       ],
+       [
+        22.5,
+        60.4005
+       ],
+       [
+        22.5,
+        60.4
+       ]
+      ]
+     ]
+    },
+    "properties": {
+     "id": 232726,
+     "numero": 1171,
+     "nimi": "Mustola",
+     "kanavaaluetyyppi": "Avattava silta",
+     "aluskorkeus": 24.5,
+     "aluspituus": 82.5,
+     "alusleveys": 12.6,
+     "alussyvyys": 4.4,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Polygon",
+     "coordinates": [
+      [
+       [
+        22.5999,
+        60.4
+       ],
+       [
+        22.6001,
+        60.4
+       ],
+       [
+        22.6001,
+        60.4001
+       ],
+       [
+        22.5999,
+        60.4001
+       ],
+       [
+        22.5999,
+        60.4
+       ]
+      ]
+     ]
+    },
+    "properties": {
+     "id": 232727,
+     "nimi": "Kanava",
+     "kanavaaluetyyppi": "Avattava silta",
+     "aluskorkeus": 20,
+     "irrotus_pvm": "2026-12-03T00:28:25Z"
+    }
+   }
+  ]
+ },
+ "objects": [
+  {
+   "class": "RECTRC",
+   "id": "ftia-line.302658",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      22.3,
+      60.18
+     ],
+     [
+      22.25,
+      60.182
+     ]
+    ]
+   },
+   "properties": {
+    "CATTRK": 1,
+    "TRAFIC": 4,
+    "OBJNAM": "Paraisten väylä",
+    "NOBJNM": "Pargas farled",
+    "ORIENT": 272.3,
+    "DRVAL1": 8.3,
+    "DRAUGHT": 7.3,
+    "FAIRWAY_CLASS": "2",
+    "INFORM": "Fairway navigation line of a commercial fairway (VL2), laid out for 7.3 m draught, swept to 8.3 m below MW2005"
+   }
+  },
+  {
+   "class": "RECTRC",
+   "id": "ftia-line.302700",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      22.3,
+      60.18
+     ],
+     [
+      22.305,
+      60.19
+     ],
+     [
+      22.31,
+      60.2
+     ]
+    ]
+   },
+   "properties": {
+    "CATTRK": 2,
+    "TRAFIC": 4,
+    "OBJNAM": "Paraisten väylä / Kirjais–Nötö veneväylä",
+    "NOBJNM": "Pargas farled / Kirjais–Nötö båtled",
+    "ORIENT": 15.0,
+    "DRVAL1": 2.7,
+    "DRAUGHT": 2.4,
+    "FAIRWAY_CLASS": "2,6",
+    "INFORM": "Fairway navigation line of a commercial fairway (VL2) and boat route (VL6), laid out for 2.4 m draught, swept to 2.7 m below MW2014"
+   }
+  },
+  {
+   "class": "RECTRC",
+   "id": "ftia-line.302701",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      22.31,
+      60.2
+     ],
+     [
+      22.312,
+      60.203
+     ],
+     [
+      22.315,
+      60.205
+     ]
+    ]
+   },
+   "properties": {
+    "CATTRK": 2,
+    "TRAFIC": 4,
+    "OBJNAM": "Seilinriutan väylä",
+    "NOBJNM": "Seilinriutta farled",
+    "FAIRWAY_CLASS": "3",
+    "INFORM": "Fairway navigation line of a shallow commercial fairway (VL3), a mandatory curve, not swept"
+   }
+  },
+  {
+   "class": "RECTRC",
+   "id": "ftia-line.302702",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      22.4,
+      60.3
+     ],
+     [
+      22.4,
+      60.31
+     ]
+    ]
+   },
+   "properties": {
+    "CATTRK": 2,
+    "TRAFIC": 4,
+    "OBJNAM": "Yksityinen väylä",
+    "ORIENT": 0.0,
+    "DRVAL1": 2,
+    "DRAUGHT": 1.5,
+    "INFORM": "Fairway navigation line, laid out for 1.5 m draught, swept to 2 m below N2000"
+   }
+  },
+  {
+   "class": "RECTRC",
+   "id": "ftia-line.302703",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      22.42,
+      60.3
+     ],
+     [
+      22.43,
+      60.3001
+     ]
+    ]
+   },
+   "properties": {
+    "CATTRK": 2,
+    "TRAFIC": 4,
+    "OBJNAM": "Kirjais–Nötö veneväylä",
+    "NOBJNM": "Kirjais–Nötö båtled",
+    "ORIENT": 88.3,
+    "DRVAL1": 3.13,
+    "DRAUGHT": 2.4,
+    "FAIRWAY_CLASS": "6",
+    "INFORM": "Fairway navigation line of a boat route (VL6), laid out for 2.4 m draught, swept to 3.13 m below MW2020"
+   }
+  },
+  {
+   "class": "NAVLNE",
+   "id": "ftia-leading.75411",
+   "geometry": {
+    "type": "MultiLineString",
+    "coordinates": [
+     [
+      [
+       22.3,
+       60.18
+      ],
+      [
+       22.27,
+       60.181
+      ]
+     ],
+     [
+      [
+       22.27,
+       60.181
+      ],
+      [
+       22.25,
+       60.182
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "CATNAV": 3,
+    "OBJNAM": "Paraisten väylä",
+    "NOBJNM": "Pargas farled",
+    "ORIENT": 92.4,
+    "INFORM": "Leading line"
+   }
+  },
+  {
+   "class": "RESARE",
+   "id": "ftia-restriction.248610",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       22.32,
+       60.21
+      ],
+      [
+       22.33,
+       60.21
+      ],
+      [
+       22.33,
+       60.215
+      ],
+      [
+       22.32,
+       60.215
+      ],
+      [
+       22.32,
+       60.21
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "RESTRN": "13,27",
+    "PERSTA": "--0601",
+    "PEREND": "--0831",
+    "DATSTA": "20210601",
+    "INFORM": "Speed limit 18 km/h (9.7 kn); no wake",
+    "NINFOM": "Nopeusrajoitus, Aallokon aiheuttamisen kielto. Päätös on voimassa vuosittain 1.6.-31.8. välisenä aikana."
+   }
+  },
+  {
+   "class": "RESARE",
+   "id": "ftia-restriction.300001",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        22.34,
+        60.22
+       ],
+       [
+        22.35,
+        60.22
+       ],
+       [
+        22.35,
+        60.225
+       ],
+       [
+        22.34,
+        60.225
+       ],
+       [
+        22.34,
+        60.22
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "RESTRN": "8",
+    "DATSTA": "20190515",
+    "DATEND": "20290514",
+    "INFORM": "Motor-powered vessels prohibited; engine power limited",
+    "NINFOM": "Aluksen kulku moottorivoimaa käyttäen kielletty, Tehorajoitus. Voimassaolojakso: koko vuoden"
+   }
+  },
+  {
+   "class": "RESARE",
+   "id": "ftia-restriction.300002",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       22.36,
+       60.23
+      ],
+      [
+       22.37,
+       60.23
+      ],
+      [
+       22.37,
+       60.235
+      ],
+      [
+       22.36,
+       60.235
+      ],
+      [
+       22.36,
+       60.23
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "INFORM": "Restricted area",
+    "NINFOM": "Tuntematon"
+   }
+  },
+  {
+   "class": "BRIDGE",
+   "id": "ftia-opening-bridge.232726",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       22.5,
+       60.4
+      ],
+      [
+       22.501,
+       60.4
+      ],
+      [
+       22.501,
+       60.4005
+      ],
+      [
+       22.5,
+       60.4005
+      ],
+      [
+       22.5,
+       60.4
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "CATBRG": 2,
+    "OBJNAM": "Mustola",
+    "VERCCL": 5,
+    "VERCOP": 24.5,
+    "INFORM": "Opening bridge; largest vessel 82.5 × 12.6 m, draught 4.4 m, air height 24.5 m"
+   }
+  },
+  {
+   "class": "BRIDGE",
+   "id": "ftia-opening-bridge.232727",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       22.5999,
+       60.4
+      ],
+      [
+       22.6001,
+       60.4
+      ],
+      [
+       22.6001,
+       60.4001
+      ],
+      [
+       22.5999,
+       60.4001
+      ],
+      [
+       22.5999,
+       60.4
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "CATBRG": 2,
+    "OBJNAM": "Kanava",
+    "VERCCL": 4,
+    "VERCOP": 20,
+    "INFORM": "Opening bridge; largest vessel air height 20 m"
+   }
+  },
+  {
+   "class": "BRIDGE",
+   "id": "ftia-bridge.register-9001",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      22.3047175,
+      60.1875731
+     ],
+     [
+      22.302964,
+      60.1877898
+     ]
+    ]
+   },
+   "properties": {
+    "VERCLR": 16,
+    "OBJNAM": "Hessundinsalmen silta",
+    "INFORM": "Vertical clearance 16 m (bridge register and waterway sign)"
+   }
+  },
+  {
+   "class": "BRIDGE",
+   "id": "ftia-bridge.sign-159",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       22.200901,
+       60.1
+      ],
+      [
+       22.2008324,
+       60.1001719
+      ],
+      [
+       22.2006371,
+       60.1003176
+      ],
+      [
+       22.2003448,
+       60.100415
+      ],
+      [
+       22.2,
+       60.1004492
+      ],
+      [
+       22.1996552,
+       60.100415
+      ],
+      [
+       22.1993629,
+       60.1003176
+      ],
+      [
+       22.1991676,
+       60.1001719
+      ],
+      [
+       22.199099,
+       60.1
+      ],
+      [
+       22.1991676,
+       60.0998281
+      ],
+      [
+       22.1993629,
+       60.0996824
+      ],
+      [
+       22.1996552,
+       60.099585
+      ],
+      [
+       22.2,
+       60.0995508
+      ],
+      [
+       22.2003448,
+       60.099585
+      ],
+      [
+       22.2006371,
+       60.0996824
+      ],
+      [
+       22.2008324,
+       60.0998281
+      ],
+      [
+       22.200901,
+       60.1
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "VERCLR": 2.4,
+    "OBJNAM": "Sattisilta",
+    "INFORM": "Vertical clearance 2.4 m (waterway sign)"
+   }
+  }
+ ]
+}

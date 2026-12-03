@@ -1590,8 +1590,8 @@ corridor across ±180° finds the objects on the far side too.
 
 **What a planner keeps to** (the planner's R4c). The index keeps `NAVLNE` leading lines,
 `RECTRC` recommended tracks (two-way where `TRAFIC` is 4) and `ACHARE` anchorage areas beside the
-rules (`rules.json` version 2, version 3 adding the fairway gap strips, §4.11; an index of an
-earlier version is rebuilt), and with the Traficom WFS the Finnish Transport Infrastructure
+rules (`rules.json` version 2, version 3 adding the fairway gap strips, version 4 a line's swept
+depth, name and boating route, §4.11; an index of an earlier version is rebuilt), and with the Traficom WFS the Finnish Transport Infrastructure
 Agency's navigation lines (`vesivaylatiedot:navigointilinjat_uusi`, CC BY 4.0) as the WFS cell's
 `NAVLINE` layer, two-way, each with the draft it is laid out for
 (`mitoitussyvays`), read through Charts Provider's proxy when it runs one. No verdict reads them;
@@ -1605,6 +1605,36 @@ since, so a track's highest level is kept. A track across ±180° is listed cut 
 track as a `TRACK` object only where the window's lowest water is known and no lower than that
 at every point the track keeps, so the planner is offered it only at water it has been sailed in.
 No verdict reads a track: the route check still proves every leg (the planner's invariant 6).
+
+**The FTIA's register on both sources** (decision, 2026-12-03). Open Data Charts now carries the
+FTIA's fairway register in Finland (its `odc/ftia.py`): navigation lines as two-way `RECTRC` with
+the depth swept (`DRVAL1`, its level last in `INFORM`) and, as attributes S-57 has none for, the
+draught designed for (`DRAUGHT`) and the fairway classes (`FAIRWAY_CLASS`, VL1–VL6); leading lines
+(`NAVLNE`); restriction areas (`RESARE`, speed and no wake as RESTRN 27 and 13, motor power as 8,
+never 7); bridges at the lowest clearance the bridge register and the waterway signs state, drawn
+across the line under them. The Traficom WFS cell reads the same layers and makes the same objects
+(`ingest/ftia-contract.ts`): `fixtures/ftia-contract.json` is a copy of that repository's
+`tests/data/ftia-contract.json`, input and objects, and both test against it, so a boat on either
+source holds a leg to the same bridge at the same clearance. Numbers are rounded halves up in both
+(Python's `round` takes halves to even). The Open Data Charts cell now reads every rule and
+preference class the tiles carry (`ODC_LAYERS`, `ODC_READING` 7): a track that states a draught or
+a fairway class is a fairway's navigation line, written as `NAVLINE` like the WFS cell's, its tile
+pieces joined again by their name, nearest ends first within 20 m, since tippecanoe simplifies each
+tile apart and drops a piece across a tile's corner (in the Pargas charts a line's pieces ended up
+to 8 m apart). Centre lines are derived only for the swept areas no navigation line runs through,
+and a gap in a fairway's swept areas is bridged along its line at the depth the line states, as
+the WFS cell's are (`ingest/odc-lines.ts`). A navigation line's design draft of 0 is none stated,
+as the FTIA writes it: read as 0 m it had left the line out of every plan (198 lines, 438 km of
+them nationwide). A line's swept depth, name and boating route (VL4–VL6) reach the planner as
+`depth`, `name` and `boatRoute` (`rules.json` version 4); a line both cells hold is listed once,
+from the first cell holding it (`objectKey`). With an air height, a leg over data not for
+navigation carries `OVERHEAD_ADVISORY_REASON`: neither source charts every bridge and cable, and a
+flag would read as closed water to a planner that does not know it, while the leg is unverified
+already. The depth survey reads the FTIA's navigation lines beside the depths as its fairway
+network (`Survey.fairway`): per cell the greatest draft a line through it is laid out for, its
+design draft else the depth it is swept to, NaN where none passes; the planner's coarse route
+keeps to the cells that take its draft, as a long trip in the archipelago keeps to the fairways.
+A read of the lines that fails leaves the depths standing alone.
 
 **Planning boxes** (the planner's R2). `prepare(region, signal)` answers with an index over which a
 box's or leg's corridor lying in `region` is judged on the charts, and `session` and `routeCheck`

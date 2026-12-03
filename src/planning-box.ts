@@ -10,6 +10,7 @@ import { Held, realWait, untilAborted } from "./planning-held";
 import type { Survey } from "./survey";
 import type { SurveyJob } from "./survey-worker";
 import { wfsUrl } from "./charts-provider-wfs";
+import { FTIA_WFS_URL } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { OdcBox } from "./odc-box";
 import { keep, readable } from "./planning-kept";
@@ -314,7 +315,9 @@ export class PlanningBoxes {
           signal,
           async (stop) => {
             const url = wfsUrl(config.url, config.viaChartsProvider);
-            const job = { url, region, cellMetres, lowPriority: true };
+            // The FTIA's lines as the fairway network the coarse route keeps to.
+            const linesUrl = wfsUrl(FTIA_WFS_URL, config.viaChartsProvider);
+            const job = { url, linesUrl, region, cellMetres, lowPriority: true };
             const staging = this.deps.surveyDir ?? path.join(this.deps.dir, "survey");
             const survey = await runner({ ...job, staging }, stop);
             if (stop.aborted) {

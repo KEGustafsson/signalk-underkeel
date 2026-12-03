@@ -3,15 +3,17 @@ import path from "path";
 import { isMainThread } from "worker_threads";
 import type { Bbox, WfsFetch } from "./ingest/wfs";
 import type { WfsFeature } from "./ingest/wfs-fetch";
-import { forEachPage, limiter, num, WfsRefusal } from "./ingest/wfs-fetch";
+import { FTIA_LAYERS } from "./ingest/ftia-contract";
+import { forEachPage, limiter, num, readableLine, WfsRefusal } from "./ingest/wfs-fetch";
 import { reportProgress } from "./spatial/build-progress";
 import { serveBuildProcess } from "./spatial/build-worker";
 import type { Survey, SurveyTile } from "./survey";
-import { markPolygon, surveyGrid, surveyTiles } from "./survey";
+import { markLine, markPolygon, surveyGrid, surveyTiles } from "./survey";
 
 /**
  * The depth survey off the event loop (`survey.ts`): the region's Traficom WFS depth and
- * dredged areas downloaded tile by tile and page by page, each page marked on the grid and
+ * dredged areas, and the FTIA's navigation lines as its fairway network, downloaded tile by tile
+ * and page by page, each page marked on the grid and
  * dropped before the next, so the memory is one page's features and the grid however large the
  * region. It runs
  * in a child process (`runBuildProcess`) and writes the grid to its staging directory.
@@ -19,6 +21,8 @@ import { markPolygon, surveyGrid, surveyTiles } from "./survey";
 
 export interface SurveyJob {
   url: string;
+  /** The FTIA's WFS, whose navigation lines are marked as the survey's fairway network. */
+  linesUrl?: string;
   region: Bbox;
   cellMetres: number;
   /** The directory the grid is written to; the main thread reads and removes it. */
@@ -33,6 +37,7 @@ export type SurveyHeader = Omit<Survey, "depth" | "shallowest">;
 export const HEADER_FILE = "survey.json";
 export const DEPTHS_FILE = "depths.f32";
 export const SHALLOWEST_FILE = "shallowest.f32";
+export const FAIRWAY_FILE = "fairway.f32";
 
 const LAYERS = [
   // A depth area's deeper bound, a dredged area's dredged depth: the most the cell may hold;
@@ -114,6 +119,48 @@ async function surveyTile(
   }
 }
 
+/** A navigation line's draft: its design draft, else the depth it is swept to; 0 is none stated. */
+function laidOutFor(f: WfsFeature): number | undefined {
+  const draft = num(f.properties?.mitoitussyvays);
+  const swept = num(f.properties?.haraussyvyys);
+  return draft !== undefined && draft > 0
+    ? draft
+    : swept !== undefined && swept > 0
+      ? swept
+      : undefined;
+}
+
+/**
+ * Marks the FTIA's navigation lines of `tile` on `g`'s fairway network. They only steer the
+ * coarse route: a read that fails leaves the network as it is, and the depths stand alone.
+ */
+async function surveyLines(
+  g: Survey,
+  tile: SurveyTile,
+  linesUrl: string,
+  fetch: WfsFetch,
+  signal?: AbortSignal
+): Promise<void> {
+  const [typeName, sortBy] = FTIA_LAYERS.lines;
+  const r = { fetch, base: linesUrl, typeName, sortBy, bbox: tile.bbox, limit: limiter(1), signal };
+  try {
+    await forEachPage(r, PAGE_FEATURES, (features) => {
+      for (const f of features) {
+        const value = laidOutFor(f);
+        // Within ±180° and ±90°, as the areas: a coordinate past them never lets the walk end.
+        const line = f.geometry?.coordinates;
+        if (value !== undefined && readableLine(f) && (line as unknown[]).every(isPosition)) {
+          markLine(g, line as number[][], value, tile.range);
+        }
+      }
+    });
+  } catch (err) {
+    if (signal?.aborted) {
+      throw err;
+    }
+  }
+}
+
 /**
  * The survey of `job.region` from the WFS at `job.url`, fetched with `fetch`, tile by tile. The
  * WFS answers with whole areas, not clipped to the box, so a tile is as large as its spans
@@ -128,6 +175,9 @@ export async function runSurvey(
   const tiles = surveyTiles(g);
   for (const [i, tile] of tiles.entries()) {
     await surveyTile(g, tile, job.url, fetch, signal);
+    if (job.linesUrl !== undefined) {
+      await surveyLines(g, tile, job.linesUrl, fetch, signal);
+    }
     reportProgress({ phase: "download", done: i + 1, total: tiles.length });
   }
   return g;
@@ -137,9 +187,12 @@ export async function runSurvey(
 export function writeSurvey(dir: string, g: Survey): void {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const { depth, shallowest, ...header } = g;
+  const { depth, shallowest, fairway, ...header } = g;
   fs.writeFileSync(path.join(dir, DEPTHS_FILE), new Uint8Array(depth.buffer));
   fs.writeFileSync(path.join(dir, SHALLOWEST_FILE), new Uint8Array(shallowest.buffer));
+  if (fairway) {
+    fs.writeFileSync(path.join(dir, FAIRWAY_FILE), new Uint8Array(fairway.buffer));
+  }
   fs.writeFileSync(path.join(dir, HEADER_FILE), JSON.stringify(header));
 }
 
@@ -158,10 +211,12 @@ function readGrid(file: string, cells: number): Float32Array {
 export function readSurvey(dir: string): Survey {
   const header = JSON.parse(fs.readFileSync(path.join(dir, HEADER_FILE), "utf8")) as SurveyHeader;
   const cells = header.cols * header.rows;
+  const fairway = path.join(dir, FAIRWAY_FILE);
   return {
     ...header,
     depth: readGrid(path.join(dir, DEPTHS_FILE), cells),
-    shallowest: readGrid(path.join(dir, SHALLOWEST_FILE), cells)
+    shallowest: readGrid(path.join(dir, SHALLOWEST_FILE), cells),
+    ...(fs.existsSync(fairway) && { fairway: readGrid(fairway, cells) })
   };
 }
 

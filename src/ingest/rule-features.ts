@@ -3,6 +3,7 @@ import type { LonLat, XY } from "../foundation/geo";
 import { fromMercator, toMercator, wrapLon } from "../foundation/geo";
 import type { Geom, PolygonGeom } from "../foundation/geometry";
 import type { GeoJsonFeatureCollection } from "./s57-geojson";
+import { FIRST_BOATING_CLASS } from "./ftia-contract";
 import { toParts } from "./s57-geojson";
 
 /**
@@ -59,14 +60,31 @@ export interface RuleFeature {
   twoWay?: boolean;
   /** The draft a fairway's navigation line is laid out for, metres. */
   designDraft?: number;
-  /** The depth a fairway gap strip holds a pilotage check to, metres (DRVAL1). */
+  /**
+   * The depth a fairway gap strip holds a pilotage check to, metres (DRVAL1); of a line, the
+   * depth it is swept or kept to (a navigation line's `haraussyvyys`, a track's DRVAL1).
+   */
   depth?: number;
+  /** The object's name (OBJNAM): a line's fairway, a bridge's own. */
+  name?: string;
+  /**
+   * Whether a line is of a boating route: a fairway the FTIA classes VL4 to VL6 (`FAIRWAY_CLASS`),
+   * laid out for boats; false for a line whose fairways are all classed for shipping (VL1–VL3);
+   * absent where no class is stated.
+   */
+  boatRoute?: boolean;
   lnam?: string;
 }
 
 function number(v: unknown): number | undefined {
   const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
   return typeof n === "number" && Number.isFinite(n) ? n : undefined;
+}
+
+/** A depth or draught a line states: the FTIA writes 0 where it states none. */
+function stated(v: unknown): number | undefined {
+  const n = number(v);
+  return n !== undefined && n > 0 ? n : undefined;
 }
 
 /** A list attribute as GDAL writes it: an array, or the codes in a comma-separated string. */
@@ -98,28 +116,64 @@ function attributesOf(
   const lnam = typeof props.LNAM === "string" && props.LNAM !== "" ? props.LNAM : undefined;
   const verdat = clearance === undefined ? undefined : number(props.VERDAT);
   const depth = cls === FAIRWAY_GAP ? number(props.DRVAL1) : undefined;
+  const name = typeof props.OBJNAM === "string" ? props.OBJNAM.trim() : "";
   return {
     ...(clearance !== undefined && { clearance }),
     ...(depth !== undefined && { depth }),
     ...(restrictions && { restrictions }),
     ...(verdat !== undefined && { verdat }),
     ...lineAttributes(cls, props),
+    ...(name !== "" && { name }),
     ...(lnam && { lnam })
   };
 }
 
-/** A line's direction, whether traffic runs both ways along it, and its design draft. */
+/**
+ * Whether `FAIRWAY_CLASS`, a list of the FTIA's classes, holds a boating route (VL4–VL6);
+ * undefined when it states none.
+ */
+function boatRouteOf(v: unknown): boolean | undefined {
+  return codes(v)?.some((c) => c >= FIRST_BOATING_CLASS);
+}
+
+/** What a track or navigation line is laid out for: draft, swept depth, a boating route. */
+function laidOut(
+  cls: RuleClass,
+  props: Record<string, unknown>
+): { designDraft?: number; depth?: number; boatRoute?: boolean } {
+  if (cls === "NAVLINE") {
+    return {
+      designDraft: stated(props.DRAUGHT ?? props.mitoitussyvays),
+      depth: stated(props.DRVAL1 ?? props.haraussyvyys),
+      boatRoute: boatRouteOf(props.FAIRWAY_CLASS)
+    };
+  }
+  if (cls === "RECTRC") {
+    return { depth: stated(props.DRVAL1), boatRoute: boatRouteOf(props.FAIRWAY_CLASS) };
+  }
+  return {};
+}
+
+/**
+ * A line's direction, whether traffic runs both ways along it, its design draft, the depth it is
+ * swept or kept to, and whether it is a boating route. A fairway's navigation line states them as
+ * the FTIA's own fields (`mitoitussyvays`, `haraussyvyys`, a Traficom WFS cell written before)
+ * or as the charts write them (DRAUGHT, DRVAL1, FAIRWAY_CLASS: `ingest/ftia-contract.ts`); a
+ * design draft or depth of 0 is none stated, as the FTIA writes it.
+ */
 function lineAttributes(
   cls: RuleClass,
   props: Record<string, unknown>
-): Pick<RuleFeature, "orient" | "twoWay" | "designDraft"> {
+): Pick<RuleFeature, "orient" | "twoWay" | "designDraft" | "depth" | "boatRoute"> {
   const orient = cls === "TSSLPT" || cls === "NAVLNE" ? number(props.ORIENT) : undefined;
   const twoWay = (cls === "RECTRC" && number(props.TRAFIC) === 4) || cls === "NAVLINE";
-  const designDraft = cls === "NAVLINE" ? number(props.mitoitussyvays) : undefined;
+  const { designDraft, depth, boatRoute } = laidOut(cls, props);
   return {
     ...(orient !== undefined && { orient: ((orient % 360) + 360) % 360 }),
     ...(twoWay && { twoWay: true }),
-    ...(designDraft !== undefined && { designDraft })
+    ...(designDraft !== undefined && { designDraft }),
+    ...(depth !== undefined && { depth }),
+    ...(boatRoute !== undefined && { boatRoute })
   };
 }
 

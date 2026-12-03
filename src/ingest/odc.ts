@@ -3,8 +3,11 @@ import type { Bbox } from "./wfs-fetch";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
 import type { TileId } from "./mvt-decode";
 import { decodeTile } from "./mvt-decode";
+import { FAIRWAY_LINES } from "./fairway-centre";
 import { odcLineLayers } from "./odc-gaps";
 import { clipFeature } from "./odc-clip";
+import { chartedGaps, isFairwayLine, stitchLines, uncoveredAreas } from "./odc-lines";
+import { FAIRWAY_GAP, RULE_LAYERS } from "./rule-features";
 import { writeCell } from "./wfs";
 
 /**
@@ -65,12 +68,21 @@ export const gridStep = (z: number, extent: number): number =>
  * 4: the lines across a dredged fairway's gaps and their strips (`ingest/odc-gaps.ts`). 5: the
  * index reads gaps up to the cell's seam (SEAM_STEPS of its tiles' grid) between its areas as seams.
  * 6: a dredged or swept area is read as dredged by its class and stated depth (`readAsDredged`),
- * in any country's charts, no longer by a list of fairway authorities.
+ * in any country's charts, no longer by a list of fairway authorities. 7: the charts' own rule
+ * and line objects (bridges, overhead cables, restricted areas, traffic lanes, anchorages,
+ * leading lines, tracks), a fairway authority's navigation lines among the tracks as `NAVLINE`
+ * (`ingest/odc-lines.ts`), and centre lines derived only where none runs.
  */
-export const ODC_READING = 6;
+export const ODC_READING = 7;
 
-/** The S-57 layers of a tile the index uses; coverage and quality come from the box. */
+/**
+ * The S-57 layers of a tile the index uses; coverage and quality come from the box. Besides the
+ * depths and dangers, the objects a leg is held to or a planner keeps to (`rule-features.ts`):
+ * the charts carry bridges and overhead cables with their clearances, restricted areas, traffic
+ * lanes, anchorages, leading lines and tracks where their sources chart them.
+ */
 export const ODC_LAYERS: ReadonlySet<string> = new Set([
+  ...RULE_LAYERS.filter((l) => l !== FAIRWAY_GAP && l !== "NAVLINE"),
   "DEPARE",
   "DRGARE",
   "SWPARE",
@@ -113,8 +125,15 @@ export function readAsDredged(f: GeoJsonFeature, mode: OdcDredged): boolean {
   return mode === "all" && typeof depth === "number" && depth > 0;
 }
 
-/** The cell layer a decoded feature of tile layer `name` is written to. */
+/**
+ * The cell layer a decoded feature of tile layer `name` is written to: a track the charts lay
+ * out for a draft or a fairway class is a fairway's navigation line (`NAVLINE`, as the Traficom
+ * WFS cell holds the FTIA's).
+ */
 function cellLayer(name: string, f: GeoJsonFeature, mode: OdcDredged): string {
+  if (name === "RECTRC" && isFairwayLine(f)) {
+    return "NAVLINE";
+  }
   if (!AS_DEPTH_AREA.has(name)) {
     return name;
   }
@@ -391,6 +410,40 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged
 }
 
 /**
+ * The cell's line layers: the charts' navigation lines whole again (`NAVLINE`), their tracks with
+ * the centre lines derived for the swept areas no navigation line runs through (`RECTRC`), and
+ * the strips through the gaps in the swept areas along both (`FAIRWAYGAP`).
+ */
+function lineLayers(
+  byLayer: ReadonlyMap<string, GeoJsonFeature[]>,
+  fairways: readonly number[][][][],
+  bbox: Bbox
+): Record<string, GeoJsonFeatureCollection> {
+  const dredgedAreas = byLayer.get("DRGARE") ?? [];
+  const navigation = stitchLines(byLayer.get("NAVLINE") ?? []);
+  const derived = odcLineLayers(uncoveredAreas(fairways, navigation), dredgedAreas, bbox);
+  const tracks = [
+    ...(byLayer.get(FAIRWAY_LINES) ?? []),
+    ...(derived[FAIRWAY_LINES]?.features ?? [])
+  ];
+  const strips = [
+    ...(derived[FAIRWAY_GAP]?.features ?? []),
+    ...chartedGaps(navigation, dredgedAreas)
+  ];
+  const out: Record<string, GeoJsonFeatureCollection> = {};
+  if (navigation.length > 0) {
+    out.NAVLINE = collection(navigation);
+  }
+  if (tracks.length > 0) {
+    out[FAIRWAY_LINES] = collection(tracks);
+  }
+  if (strips.length > 0) {
+    out[FAIRWAY_GAP] = collection(strips);
+  }
+  return out;
+}
+
+/**
  * The cell's GeoJSON layers from `tiles`, each tile's features cut to the tile and `bbox`, so
  * the buffer a tile carries past its edge is read once, from the tile it belongs to, but for
  * the SEAM_OVERLAP its lines and areas keep past it. With
@@ -441,7 +494,7 @@ export function odcCellLayers(
   for (const [layer, list] of byLayer) {
     layers[layer] = collection(list);
   }
-  Object.assign(layers, odcLineLayers(fairways, byLayer.get("DRGARE") ?? [], bbox));
+  Object.assign(layers, lineLayers(byLayer, fairways, bbox));
   return { layers, counts };
 }
 

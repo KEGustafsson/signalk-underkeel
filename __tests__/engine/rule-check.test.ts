@@ -293,14 +293,67 @@ describe("rule features", () => {
     expect(inbound?.twoWay).toBeUndefined();
   });
 
+  test("a fairway's navigation line keeps its draught, sweep, name and class, as either writes them", () => {
+    const collection = (props: Record<string, unknown>) => ({
+      type: "FeatureCollection" as const,
+      features: [
+        {
+          type: "Feature" as const,
+          geometry: {
+            type: "LineString" as const,
+            coordinates: [
+              [22, 60],
+              [22.1, 60]
+            ]
+          },
+          properties: props
+        }
+      ]
+    });
+    // As the charts and the contract write it (`ingest/ftia-contract.ts`).
+    const [charted] = parseRuleLayer(
+      "NAVLINE",
+      collection({ DRAUGHT: 2.4, DRVAL1: 2.7, OBJNAM: "Heisalan väylä", FAIRWAY_CLASS: "2,6" }),
+      0
+    );
+    expect(charted).toMatchObject({
+      twoWay: true,
+      designDraft: 2.4,
+      depth: 2.7,
+      name: "Heisalan väylä",
+      boatRoute: true
+    });
+    // As a Traficom WFS cell written before kept it.
+    const [wfs] = parseRuleLayer(
+      "NAVLINE",
+      collection({ mitoitussyvays: 4.3, haraussyvyys: 5 }),
+      0
+    );
+    expect(wfs).toMatchObject({ designDraft: 4.3, depth: 5 });
+    // No class stated: neither a boating route nor a shipping fairway.
+    expect(wfs?.boatRoute).toBeUndefined();
+    // The FTIA writes 0 where a line states no design draught: none, not a line laid out for 0 m.
+    const [unstated] = parseRuleLayer(
+      "NAVLINE",
+      collection({ mitoitussyvays: 0, FAIRWAY_CLASS: "3" }),
+      0
+    );
+    expect(unstated?.designDraft).toBeUndefined();
+    expect(unstated?.depth).toBeUndefined();
+    // A shallow commercial fairway (VL3) alone: a shipping line, not a boating route.
+    expect(unstated?.boatRoute).toBe(false);
+    const [track] = parseRuleLayer("RECTRC", collection({ DRVAL1: 6.1, TRAFIC: 4 }), 0);
+    expect(track?.depth).toBe(6.1);
+  });
+
   test("rules.json round-trips; another version or a short file is refused", () => {
     const index = new RuleIndex([bridge(18)]);
     const text = serializeRules(index);
     expect(isCurrentRules(text.slice(0, 512))).toBe(true);
     expect(readRules(text).features()).toEqual(index.features());
-    expect(() => readRules(text.replace('"version":3', '"version":4'))).toThrow();
+    expect(() => readRules(text.replace('"version":4', '"version":5'))).toThrow();
     // An earlier version still loads, for an index whose cells are away, and is not current.
-    const v1 = text.replace('"version":3', '"version":1');
+    const v1 = text.replace('"version":4', '"version":1');
     expect(readRules(v1).features()).toEqual(index.features());
     expect(isCurrentRules(v1.slice(0, 512))).toBe(false);
     expect(() => readRules(text.replace('"count":1', '"count":2'))).toThrow();
@@ -396,6 +449,31 @@ describe("what a planner keeps to", () => {
       twoWay: true,
       designDraft: 2.4
     });
+  });
+
+  test("an FTIA line two cells hold is listed once, from the first, with its depth, name and route", () => {
+    const line = {
+      objectClass: "NAVLINE" as const,
+      geom: ACROSS,
+      twoWay: true,
+      designDraft: 2.4,
+      depth: 2.7,
+      name: "Heisalan väylä",
+      boatRoute: true
+    };
+    const index = withRules([
+      // The Traficom WFS cell's, then the Open Data Charts cell's two pieces of it.
+      { ...line, cellRef: 0, lnam: "ftia-line.42" },
+      { ...line, cellRef: 1, lnam: "ftia-line.42-e22n60" },
+      { ...line, cellRef: 1, lnam: "ftia-line.42-e22n60" },
+      { ...line, cellRef: 1, lnam: "ftia-line.43-e22n60" },
+      // Not the FTIA's: never merged.
+      { ...line, cellRef: 1, lnam: "FI 0000817561" },
+      { ...line, cellRef: 1, lnam: "FI 0000817561" }
+    ]);
+    const objects = chartObjects(index, [22.0, 60.0], [22.05, 60.02]);
+    expect(objects).toHaveLength(4);
+    expect(objects[0]).toMatchObject({ depth: 2.7, name: "Heisalan väylä", boatRoute: true });
   });
 });
 

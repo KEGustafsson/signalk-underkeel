@@ -8,7 +8,8 @@ import type { Bbox, WfsFeature, WfsFetch } from "./wfs-fetch";
 import type { Limit } from "./wfs-fetch";
 import { fetchLayer, limiter, num, retried, WFS_LIMITS } from "./wfs-fetch";
 import { fairwayGaps } from "./fairway-gaps";
-import { fairwayLayers } from "./wfs-ftia";
+import { contractObjects } from "./ftia-contract";
+import { fairwayLayers, registerLayers } from "./wfs-ftia";
 
 export type { Bbox, ByteStream, WfsFetch } from "./wfs-fetch";
 export { WFS_LIMITS } from "./wfs-fetch";
@@ -476,6 +477,9 @@ export async function downloadWfsCell(d: WfsDownload): Promise<{
   soundings: number;
   /** Navigation lines written, or false when the FTIA's WFS failed. */
   lines: number | false;
+  /** The register's objects written (`ftia-contract.ts`), and its layers whose read failed. */
+  objects?: number;
+  failed?: string[];
 }> {
   const parts = d.parts !== undefined && d.parts.length > 0 ? d.parts : [d.bbox];
   const corridor = parts === d.parts;
@@ -495,19 +499,22 @@ export async function downloadWfsCell(d: WfsDownload): Promise<{
     fairways.stop(err);
     throw err;
   });
-  const [lines, swept] = await fairways.read;
+  const [lines, swept, register] = await fairways.read;
   const ftia = { depthAreas: [], dredgedAreas: swept, sweptAreas: swept, soundings: [] };
   clipTo(ftia, parts, clipped, corridor);
   counts.dredgedAreas += swept.length;
   // The gaps the swept areas leave along the lines, under a bridge (`fairway-gaps.ts`): apart
   // from the depths, for pilotage alone.
-  const gaps = fairwayGaps((lines ?? []) as WfsFeature[], swept);
+  const gaps = fairwayGaps(lines ?? [], swept);
   const strips = parts.flatMap((p) => areas(gaps, p));
+  // The register's objects as Open Data Charts makes them (`ftia-contract.ts`).
+  const objects = contractObjects({ ...register.layers, lines: lines ?? [] });
   const layers = {
     ...cellLayers(clipped, parts, d.now, d.catzoc),
-    ...(lines && lines.length > 0 && { NAVLINE: collection(lines) }),
+    ...registerLayers(objects),
     ...(strips.length > 0 && { FAIRWAYGAP: collection(strips) })
   };
   writeCell(d.dir, layers);
-  return { ...counts, lines: lines ? lines.length : false };
+  const failed = register.failed.length > 0 ? { failed: register.failed } : {};
+  return { ...counts, lines: lines ? lines.length : false, objects: objects.length, ...failed };
 }

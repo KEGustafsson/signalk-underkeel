@@ -2,33 +2,31 @@ import type { Bbox, WfsFeature } from "./wfs-fetch";
 import { fetchLayer, limiter, num, readableLine, retried } from "./wfs-fetch";
 import type { WfsDownload } from "./wfs";
 import { referenceOf } from "./fairway-gaps";
+import type { FtiaLayers, FtiaObject } from "./ftia-contract";
+import { contractObjects, FTIA_LAYERS } from "./ftia-contract";
+import type { GeoJsonFeatureCollection } from "./s57-geojson";
 
 /**
  * What the cell takes from the Finnish Transport Infrastructure Agency's open WFS (CC BY 4.0)
- * besides the Traficom depths: navigation lines, a planner's preference, and the fairway areas
- * swept to a depth.
+ * besides the Traficom depths: the fairway areas swept to a depth, and the register's objects
+ * Open Data Charts makes of the same layers (`ingest/ftia-contract.ts`): navigation lines, a
+ * planner's preference, with the draft each is laid out for and the depth it is swept to;
+ * leading lines; restriction areas; and bridges at the lowest clearance the bridge register and
+ * the waterway signs state, drawn across the line under them.
  */
 
-const FTIA_LINES = "vesivaylatiedot:navigointilinjat_uusi";
+const FTIA_LINES = FTIA_LAYERS.lines[0];
 /** The FTIA's fairway areas, each with the depth it is swept to (`haraussyvyys`). */
 const FTIA_AREAS = "vesivaylatiedot:vaylaalueet_uusi";
-
-/**
- * A navigation line as the cell keeps it: its geometry, the draft it is laid out for, the depth
- * the authority keeps it clear to (`haraussyvyys`, the safe clearance depth) and the reference
- * level both are from (`vertaustaso`, a mean water epoch such as MW2020, or N2000).
- */
-function navigationLine(f: WfsFeature): unknown {
-  return {
-    type: "Feature",
-    geometry: f.geometry,
-    properties: {
-      mitoitussyvays: num(f.properties?.mitoitussyvays),
-      haraussyvyys: num(f.properties?.haraussyvyys),
-      vertaustaso: referenceOf(f)
-    }
-  };
-}
+/** The register's layers read besides the lines: a fairway's names and class, its rules, bridges. */
+const REGISTER_LAYERS = [
+  "register",
+  "leading",
+  "restrictions",
+  "signs",
+  "bridges",
+  "opening"
+] as const;
 
 /**
  * `get`, tried again when it fails for a download that asks for it (`WfsDownload.retry`, a
@@ -39,10 +37,11 @@ const again = <T>(d: WfsDownload, get: () => Promise<T>): Promise<T> =>
   d.retry ? retried(get, d.signal) : get();
 
 /**
- * The navigation lines meeting `bbox`, or none when the FTIA's WFS fails: they are a planner's
- * preference, never a depth, so a cell is written without them rather than not at all.
+ * The navigation lines meeting `bbox`, as the FTIA serves them, or undefined when its WFS fails:
+ * they are a planner's preference, never a depth, so a cell is written without them rather than
+ * not at all.
  */
-export async function fetchLines(d: WfsDownload, bbox: Bbox): Promise<unknown[] | undefined> {
+export async function fetchLines(d: WfsDownload, bbox: Bbox): Promise<WfsFeature[] | undefined> {
   if (d.linesUrl === undefined) {
     return [];
   }
@@ -54,20 +53,80 @@ export async function fetchLines(d: WfsDownload, bbox: Bbox): Promise<unknown[] 
       typeName: FTIA_LINES,
       bbox,
       limit: limiter(1),
-      sortBy: "navigointilinjaid",
+      sortBy: FTIA_LAYERS.lines[1],
       ...(d.signal && { signal: d.signal })
     });
   try {
-    const features = await again(d, get);
-    // A malformed line would fail the cell's whole index build: lines are a preference, never a
-    // depth, so one that cannot be read is left out.
-    return features.filter(readableLine).map(navigationLine);
+    // A malformed line would fail the cell's whole index build: one that cannot be read is left out.
+    return (await again(d, get)).filter(readableLine);
   } catch (err) {
     if (d.signal?.aborted) {
       throw err;
     }
     return undefined;
   }
+}
+
+/**
+ * The register's other layers meeting `bbox` (`REGISTER_LAYERS`), one after the other; a layer
+ * whose read fails is left empty and named in `failed`. Its objects then are not in the cell: a
+ * leg over the cell is advisory whatever it holds, and says that the charts' bridges may not be
+ * all there are (`engine/rule-check.ts`).
+ */
+export async function fetchRegister(
+  d: WfsDownload,
+  bbox: Bbox
+): Promise<{ layers: FtiaLayers; failed: string[] }> {
+  const layers: FtiaLayers = {};
+  const failed: string[] = [];
+  if (d.linesUrl === undefined) {
+    return { layers, failed };
+  }
+  const { linesUrl } = d;
+  for (const name of REGISTER_LAYERS) {
+    const [typeName, sortBy] = FTIA_LAYERS[name];
+    const get = (): Promise<WfsFeature[]> =>
+      fetchLayer({
+        fetch: d.fetch,
+        base: linesUrl,
+        typeName,
+        bbox,
+        limit: limiter(1),
+        sortBy,
+        ...(d.signal && { signal: d.signal })
+      });
+    try {
+      layers[name] = await again(d, get);
+    } catch (err) {
+      if (d.signal?.aborted) {
+        throw err;
+      }
+      layers[name] = [];
+      failed.push(name);
+    }
+  }
+  return { layers, failed };
+}
+
+/**
+ * The cell's layers of the register's objects: navigation lines as `NAVLINE`, the lines a
+ * planner keeps to, the rest by their S-57 class; each object's id is its LNAM, as on Open Data
+ * Charts, so a line both hold is listed once (`planning-objects.ts`).
+ */
+export function registerLayers(
+  objects: readonly FtiaObject[]
+): Record<string, GeoJsonFeatureCollection> {
+  const out: Record<string, GeoJsonFeatureCollection> = {};
+  for (const o of objects) {
+    const layer = o.class === "RECTRC" ? "NAVLINE" : o.class;
+    const collection = (out[layer] ??= { type: "FeatureCollection", features: [] });
+    collection.features.push({
+      type: "Feature",
+      geometry: o.geometry as GeoJsonFeatureCollection["features"][number]["geometry"],
+      properties: { ...o.properties, LNAM: o.id }
+    });
+  }
+  return out;
 }
 
 const isPosition = (p: unknown): boolean =>
@@ -144,17 +203,21 @@ export async function fetchSweptAreas(d: WfsDownload, bbox: Bbox): Promise<WfsFe
 }
 
 /**
- * The FTIA's navigation lines and swept areas of the download's box, read from now on; `stop`
+ * The FTIA's navigation lines, swept areas and register of the download's box, read from now on; `stop`
  * ends the reads when the depths fail, whose error is then the download's.
  */
 export function fairwayLayers(d: WfsDownload): {
-  read: Promise<[unknown[] | undefined, WfsFeature[]]>;
+  read: Promise<[WfsFeature[] | undefined, WfsFeature[], { layers: FtiaLayers; failed: string[] }]>;
   stop: (reason: unknown) => void;
 } {
   const failed = new AbortController();
   const signal = d.signal ? AbortSignal.any([d.signal, failed.signal]) : failed.signal;
   const own = { ...d, signal };
-  const read = Promise.all([fetchLines(own, d.bbox), fetchSweptAreas(own, d.bbox)]);
+  const read = Promise.all([
+    fetchLines(own, d.bbox),
+    fetchSweptAreas(own, d.bbox),
+    fetchRegister(own, d.bbox)
+  ]);
   // Awaited after the depths: a rejection before that, or after `stop`, is not left unhandled.
   read.catch(() => undefined);
   return { read, stop: (reason) => failed.abort(reason) };

@@ -86,7 +86,7 @@ describe("WFS refresh job", () => {
         staging: expect.any(String),
         // Its pyramid reaches the edge zoom of leaf zoom 16 (`edgeZoomFor`).
         index: expect.objectContaining({ leafZoom: 18 }),
-        features: { depthAreas: 1, dredgedAreas: 0, soundings: 0, lines: 0 }
+        features: { depthAreas: 1, dredgedAreas: 0, soundings: 0, lines: 0, objects: 0 }
       });
       expect(fs.existsSync(j.build.indexDir)).toBe(false);
       commitChartIndex(j.build.indexDir, r.staging);
