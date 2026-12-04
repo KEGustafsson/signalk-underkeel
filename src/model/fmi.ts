@@ -160,6 +160,9 @@ function query(base: string, params: Record<string, string>): string {
   return `${base}?${q.toString()}`;
 }
 
+/** FMI answered a request with an error status. */
+class Refused extends Error {}
+
 export class FmiProvider implements WaterLevelProvider {
   readonly id = "fmi";
   readonly reference = "series";
@@ -167,6 +170,7 @@ export class FmiProvider implements WaterLevelProvider {
   private observation?: Observation;
   private error?: string;
   private fetches = 0;
+  private noAnswer = false;
   private inFlight?: Promise<void>;
   private readonly controller = new AbortController();
 
@@ -183,6 +187,14 @@ export class FmiProvider implements WaterLevelProvider {
   /** Where the held forecast was fetched for, if any. */
   forecastPosition(): LonLat | undefined {
     return this.forecast?.position;
+  }
+
+  /**
+   * Whether the last forecast request ended with no answer from FMI: a timeout or a dropped
+   * connection, not a refusal such as "No data available" where FMI has no forecast.
+   */
+  unanswered(): boolean {
+    return this.noAnswer;
   }
 
   /** The update in flight, if any; never rejects. */
@@ -223,6 +235,7 @@ export class FmiProvider implements WaterLevelProvider {
     if (this.controller.signal.aborted) {
       return;
     }
+    this.noAnswer = forecast.status === "rejected" && !(forecast.reason instanceof Refused);
     if (forecast.status === "rejected") {
       this.error = `forecast request failed: ${String(forecast.reason)}`;
       return;
@@ -250,7 +263,7 @@ export class FmiProvider implements WaterLevelProvider {
       signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
     });
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      throw new Refused(`HTTP ${res.status}`);
     }
     return res.text();
   }

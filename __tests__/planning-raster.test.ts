@@ -81,8 +81,19 @@ describe("sessionRaster", () => {
   const index = fixtureIndex();
   const z = index.pyramid.leafZoom;
 
-  test("each cell is scored as the walk scores the cell alone: status, stated risk and flags", () => {
-    const i = input();
+  const FALLBACK = { h: 0, sigma: 0.3, source: "fallback", degraded: "no forecast" };
+  const atFallback = (): RouteCheckInput =>
+    input({ waterLevel: () => FALLBACK, highWater: () => FALLBACK });
+
+  test.each([
+    ["a known level", input, false],
+    [
+      "a fallback level, where a cell it clears is unverified and every cell says so",
+      atFallback,
+      true
+    ]
+  ])("each cell is scored as the walk scores the cell alone, at %s", (_name, made, fallback) => {
+    const i = made();
     const wl = i.waterLevel(NOW, NOW + HOUR, []);
     const terms = vesselTerms(i.vessel, {}, i.dynamics);
     const risk = { threshold: thresholdDepth(terms, wl), sigmaExtra: sigmaExtra(terms, wl) };
@@ -100,10 +111,16 @@ describe("sessionRaster", () => {
         });
         const land = d.coveredDMin === -Infinity;
         const charted = d.coveredDMin === Infinity || land ? null : d.coveredDMin;
+        // As `verdictStatus` reads a fallback level: what it clears is not verified.
+        const status = footprintStatus(d.maxRisk, charted, d.flags, land, i.probability);
         const want = {
-          status: footprintStatus(d.maxRisk, charted, d.flags, land, i.probability),
+          status: fallback && status === "ok" ? "unverified" : status,
           risky: Math.round(d.maxRisk * 10000) / 10000 >= i.probability,
-          flags: [...flagNames(d.flags), ...(land ? ["LAND"] : [])].sort()
+          flags: [
+            ...flagNames(d.flags),
+            ...(land ? ["LAND"] : []),
+            ...(fallback ? ["WATER_LEVEL_FALLBACK"] : [])
+          ].sort()
         };
         const got = {
           status: statusOf(r, k),
@@ -118,7 +135,10 @@ describe("sessionRaster", () => {
     }
     expect(wrong.slice(0, 3)).toEqual([]);
     // The fixture's water, shoals and uncharted ground are all among the cells compared.
-    expect([...seen]).toEqual(expect.arrayContaining(["fail", "ok", "unverified"]));
+    expect([...seen]).toEqual(
+      expect.arrayContaining(fallback ? ["fail", "unverified"] : ["fail", "ok", "unverified"])
+    );
+    expect(seen.has("ok")).toBe(!fallback);
   });
 
   test("a cell is stuck when the window's highest water does not bring its P under the probability", () => {
@@ -159,14 +179,23 @@ describe("sessionRaster", () => {
     expect(okAndStuck).toEqual([]);
   });
 
-  test("a fallback water level, a rule object and a living-chart sounding ask the exact check", () => {
+  test("at a fallback level the shoals the level leaves closed are stuck, as at a known one", () => {
+    const b = blockAt(index, BANK, 64);
+    const stuck = (i: RouteCheckInput): number =>
+      Array.from(sessionRaster(index, i, WINDOW, b).cells).filter((c) => c & RASTER.STUCK).length;
+    // The verdicts of a session at a fallback read no level above it.
+    expect(stuck(atFallback())).toBe(stuck(input()));
+    // A highest water that is a fallback beside a known lowest bounds nothing.
+    const highUnknown = input({ highWater: () => FALLBACK });
+    expect(stuck(highUnknown)).toBe(stuck(input({ highWater: undefined })));
+    expect(stuck(highUnknown)).toBeLessThan(stuck(input()));
+  });
+
+  test("a rule object and a living-chart sounding ask the exact check; a fallback level does not", () => {
     const b = blockAt(index, ROCK, 32);
     const asks = (r: Raster): number => Array.from(r.cells).filter((c) => c & RASTER.ASK).length;
     expect(asks(sessionRaster(index, input(), WINDOW, b))).toBe(0);
-    const degraded = input({
-      waterLevel: () => ({ h: 0, sigma: 0.5, source: "f", degraded: "no forecast" })
-    });
-    expect(asks(sessionRaster(index, degraded, WINDOW, b))).toBe(b.cols * b.rows);
+    expect(asks(sessionRaster(index, atFallback(), WINDOW, b))).toBe(0);
     // A bridge across the block, and a navigation line, which no verdict reads.
     const line = (objectClass: RuleFeature["objectClass"]): RuleFeature => ({
       objectClass,
@@ -181,6 +210,8 @@ describe("sessionRaster", () => {
     // The cells the bridge's box meets: a row of them, not the block.
     expect(n).toBeGreaterThan(8);
     expect(n).toBeLessThanOrEqual(2 * b.cols);
+    // At a fallback level too: the bridge is the exact check's.
+    expect(asks(sessionRaster(bridged, atFallback(), WINDOW, b))).toBe(n);
     const lined = { ...index, rules: new RuleIndex([line("NAVLNE")]) };
     expect(asks(sessionRaster(lined, input(), WINDOW, b))).toBe(0);
     // A sounding of the boat's own under the rock's tile.
@@ -324,8 +355,17 @@ describe("the raster and a leg's verdict (property)", () => {
     return d;
   }
 
-  /** What the cells near the leg a → b say of it in session `s`. */
-  function concluded(s: Session, a: LonLat, b: LonLat): { allOk: boolean; stuckInside: boolean } {
+  /**
+   * What the cells near the leg a → b say of it in session `s`: `allOk`, every one is `clear`
+   * (by default `ok` and not to be asked); `stuckInside`, a stuck one lies in its corridor.
+   */
+  function concluded(
+    s: Session,
+    a: LonLat,
+    b: LonLat,
+    clear: (cell: number, flags: readonly string[]) => boolean = (c) =>
+      (c & (RASTER.STATUS | RASTER.ASK)) === 0
+  ): { allOk: boolean; stuckInside: boolean } {
     const [ca, cb] = [cellOf(a), cellOf(b)];
     // Every cell the verdict can count: the corridor's rectangle, its corners √2 half-widths
     // from the leg's ends, and the chart's reach past it, with a cell to spare.
@@ -340,7 +380,7 @@ describe("the raster and a leg's verdict (property)", () => {
     for (let k = 0; k < r.cells.length; k++) {
       const c = r.cells[k] as number;
       const d = toCell(ca, cb, x0 + (k % cols), y0 + Math.floor(k / cols));
-      if (d <= hold && (c & (RASTER.STATUS | RASTER.ASK)) !== 0) {
+      if (d <= hold && !clear(c, r.flagSets[r.flags[k] as number] ?? [])) {
         out.allOk = false;
       }
       // Well inside the corridor: within half its width of the leg.
@@ -383,6 +423,57 @@ describe("the raster and a leg's verdict (property)", () => {
     });
     expect(wrong.slice(0, 2)).toEqual([]);
     // Both conclusions are drawn often enough to mean something.
+    expect(counts.passed).toBeGreaterThan(40);
+    expect(counts.failed).toBeGreaterThan(20);
+  });
+
+  test("at a fallback level: a leg with every cell near it clear is unverified for the level alone; one with a stuck cell does not pass", async () => {
+    const fallback = { h: 0, sigma: 0.3, source: "fallback", degraded: "no forecast" };
+    const unknown = planningApi(
+      () => ({ ...deps, waterLevel: () => fallback, highWater: () => fallback }),
+      "test"
+    );
+    const UNVERIFIED = RASTER_STATUS.indexOf("unverified");
+    // Clear at a fallback: not verified, its P under the probability, for the level alone.
+    const clear = (c: number, flags: readonly string[]): boolean =>
+      (c & (RASTER.STATUS | RASTER.ASK | RASTER.RISKY)) === UNVERIFIED &&
+      flags.length === 1 &&
+      flags[0] === "WATER_LEVEL_FALLBACK";
+    const leg = fc.tuple(
+      fc.double({ min: 22.003, max: 22.037, noNaN: true }),
+      fc.double({ min: 60.002, max: 60.018, noNaN: true }),
+      fc.double({ min: 0, max: 2 * Math.PI, noNaN: true }),
+      fc.double({ min: 20, max: 500, noNaN: true })
+    );
+    const wrong: unknown[] = [];
+    const counts = { passed: 0, failed: 0 };
+    const params = { departure: NOW, until: NOW + HOUR, speed: 3, xteLimit: 10 };
+    await unknown.session(params, NEVER, (s) => {
+      fc.assert(
+        fc.property(leg, ([lon, lat, brg, len]) => {
+          const a: LonLat = [lon, lat];
+          const b: LonLat = [
+            lon + (len * Math.sin(brg)) / (111_320 * Math.cos((lat * Math.PI) / 180)),
+            lat + (len * Math.cos(brg)) / 110_540
+          ];
+          const { allOk, stuckInside } = concluded(s, a, b, clear);
+          const v = s.segment(a, b);
+          counts.passed += allOk ? 1 : 0;
+          counts.failed += stuckInside ? 1 : 0;
+          const passes =
+            v.status === "unverified" &&
+            v.risk < 0.01 &&
+            v.flags.length === 1 &&
+            v.flags[0] === "WATER_LEVEL_FALLBACK";
+          if ((allOk && !passes) || (stuckInside && passes) || v.status === "ok") {
+            wrong.push({ a, b, allOk, stuckInside, v });
+          }
+        }),
+        { numRuns: 400 }
+      );
+      return Promise.resolve();
+    });
+    expect(wrong.slice(0, 2)).toEqual([]);
     expect(counts.passed).toBeGreaterThan(40);
     expect(counts.failed).toBeGreaterThan(20);
   });

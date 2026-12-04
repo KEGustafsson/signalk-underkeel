@@ -931,7 +931,10 @@ and `h = 0` would then assume more water than was last observed.
   once its forecast is older than the update interval. The region's level is one value at every
   position: at each time the lowest of its points for depth and the highest for clearances, with
   the widest σ, so a level kept for an interval stands for every box and leg of the plan. A
-  point FMI has no forecast for (inland, or outside its model; it answers 400) is left out.
+  point FMI has no forecast for (inland, or outside its model; it answers 400) is left out. A
+  request FMI does not answer (a timeout, a dropped connection) is made once more before the
+  plan goes on: the first after a start took 11 s of the 15 s timeout on the running server,
+  and a region whose request timed out was at chart datum for the next minute.
   With no point answering, or a region over 48 cells, the region has no level: chart datum
   with σ 0.3 m, marked `WATER_LEVEL_FALLBACK`, never the vessel's last level. A source whose
   level does not depend on position (manual, Signal K tide, none) serves a region as it is.
@@ -1734,11 +1737,20 @@ the session's window over the block, with these bits beside its status:
 - `STUCK`: no water level in the window brings its P under that probability: land, no charted
   depth, or a depth whose P at the window's highest water, with no σ for the level, is still at
   or above it (with the mean UKC at or under zero P is at least 0.5 whatever σ). Without a
-  highest water, only land and uncharted ground;
+  highest water, only land and uncharted ground. At a fallback level the highest is the highest
+  the verdicts read, the source's level or the fallback, so a shoal the fallback leaves closed
+  is stuck;
 - `ASK`: nothing here answers for a leg, which is asked of `segment`: a cell in the bounds of a
   rule object a verdict reads (a bridge, cable or pipe, a restricted area, a traffic lane, a
-  fairway gap strip), under a living-chart sounding, in a block of the index not loaded, or
-  every cell when the water level is a fallback.
+  fairway gap strip), under a living-chart sounding or in a block of the index not loaded.
+
+At a fallback water level a cell is scored at that level as a verdict there reads (decision,
+2026-12-04): one the level clears is `unverified`, never `ok`, and every cell's flags carry
+`WATER_LEVEL_FALLBACK`. Before, every cell was `ASK`, so a plan where no level is known asked
+the exact check for every box and leg and took about twice the work: the lowest-risk route from
+GK Port to Stenskär, 5.5 M work units at a known level, reached the planner's 12 M limit. A
+planner that does not plan through water of unknown level finds no such cell passing, as it
+finds no such leg passing.
 
 With each cell's flags and the raster's `reach`, the chart position reach of the index's widest
 σ, a planner concludes of a leg what `segment` would say: it passes where every cell within its
@@ -1748,8 +1760,8 @@ The verdict of every leg offered is still the route check's. Painted blocks are 
 (160 of them and 32 MiB of cells and flags, least lately read dropped) under the scoring's own
 values, the living chart's revision and the block cache's, so a plan's sessions, which differ in
 their corridor alone, paint a block once. A block costs its walk's visits in work units, a kept one a query's fixed
-work. Invariants: a raster changes no verdict (2, 4); a fallback level and a block not loaded
-never read as passing (3).
+work. Invariants: a raster changes no verdict (2, 4); a fallback level never reads as `ok`
+and a block not loaded never as passing (3).
 
 **Corridors and the depth survey** (features `corridor` and `survey`). A trip longer than a
 planning box holds, 50 nm across the archipelago for one, is planned in a corridor. The planner

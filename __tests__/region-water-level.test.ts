@@ -185,6 +185,33 @@ describe("a planned region's water level", () => {
     }
   });
 
+  test("a request FMI does not answer is made once more; one it refuses is not", async () => {
+    const asked: LonLat[] = [];
+    let drop = 1;
+    const answering = fmi(() => 25, asked);
+    // The first forecast request for the region times out, as at a busy start.
+    const flaky: FetchLike = (url, init) => {
+      if (askedAt(url) && west(askedAt(url) as LonLat) === false && drop-- > 0) {
+        asked.push(askedAt(url) as LonLat);
+        return Promise.reject(new DOMException("The operation timed out", "TimeoutError"));
+      }
+      return answering(url, init);
+    };
+    const s = await service(flaky);
+    asked.length = 0;
+    drop = 1;
+    const low = (await s.area(HELSINKI, NOW))?.over(NOW, NOW + HOUR, NOW);
+    expect(asked).toHaveLength(2);
+    expect(low).toMatchObject({ h: 0.25, source: "fmi:forecast" });
+    expect(low?.degraded).toBeUndefined();
+    // "No data available" is FMI's answer: the region is at chart datum, and it is not asked again.
+    const none: LonLat[] = [];
+    const inland = await service(fmi((p) => (west(p) ? 10 : undefined), none));
+    none.length = 0;
+    expect((await inland.area(HELSINKI, NOW))?.over(NOW, NOW + HOUR, NOW).degraded).toBeDefined();
+    expect(none).toHaveLength(1);
+  });
+
   test("a level kept for an interval is dropped when a point is fetched again", async () => {
     let cm = 10;
     const s = await service(fmi(() => cm));
