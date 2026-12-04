@@ -213,7 +213,7 @@ Expert settings, with their defaults:
 | Group        | Settings                                                                                                                                                                                                                                                      |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Chart index  | index directory, rebuild at start, index leaf zoom (20), box around the vessel (10 km)                                                                                                                                                                        |
-| Boat         | length, beam (fallback: Signal K `design.*`); draft σ (0.05 m); wave allowance factor (0.4 × Hs)                                                                                                                                                              |
+| Boat         | length, beam, air height (fallback: Signal K `design.*`); air margin under bridges and overhead cables (0.5 m); draft σ (0.05 m); wave allowance factor (0.4 × Hs)                                                                                            |
 | Look-ahead   | minimum horizon (60 s); position buffer (10 m, 2σ); fan spread (COG 5°, rate of turn 0.1°/s); escape-heading rate of turn (3°/s); and the distance, probabilities and windows of the warning style, each overriding the style when set                        |
 | Water level  | manual height and σ; FMI refresh (600 s); chart-datum mappings for FMI                                                                                                                                                                                        |
 | Route check  | planning speed (2.5 m/s), cross-track limit (30 m), accepted P(UKC < 0) (1 %)                                                                                                                                                                                 |
@@ -542,6 +542,12 @@ While it runs, the plugin also publishes an in-process planning API (version 1) 
 K server. A planner session checks a box or a single leg against this index, water level and
 vessel with the route check's own scoring, inside the same request queue, and the API serves
 `/route-check` itself for the planner's final check. It is removed when the plugin stops.
+
+A prepared region is held to the water level of the region itself, not the vessel's (see
+[Water level](#water-level)): with FMI its sessions and its route check read the forecast
+across the region, the lowest for depth and the highest for bridges, and chart datum, marked
+`WATER_LEVEL_FALLBACK`, where FMI has none there. A source whose level is the same everywhere
+serves the region as it is.
 
 A planner asks for a region past the chart box with `prepare(region)`. The index in use serves it
 when the index is whole, or when the region lies inside the chart box less the widest chart
