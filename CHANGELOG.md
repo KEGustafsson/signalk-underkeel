@@ -6,10 +6,12 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Fixed
 
-- A plan where no water level is known costs the work of one where it is. The planning raster
-  scores its cells at chart datum, marked `WATER_LEVEL_FALLBACK` and never `ok`, where it sent
-  every box and leg to the exact check before: the lowest-risk route from GK Port to Stenskär
-  then reached the planner's work limit and was refused.
+- A plan at a fallback water level costs the work of one at a known level. The planning raster
+  scores its cells at the fallback (chart datum, or the source's last level when that is
+  lower), marked `WATER_LEVEL_FALLBACK` and never `ok`, where it sent every box and leg to the
+  exact check before: the lowest-risk route from GK Port to Stenskär then reached the planner's
+  work limit and was refused. With no source on a chart whose datum is a low water, chart datum
+  is the level and no fallback, as before.
 - A water-level forecast request for a planned region that FMI does not answer is made once
   more. The first request after a start could time out while the server was busy, and plans in
   that region were then at chart datum for a minute.
