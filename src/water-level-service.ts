@@ -188,6 +188,7 @@ export class WaterLevelService {
     const due = this.config.waterLevel.updateInterval * 1000;
     const out: FmiProvider[] = [];
     const waits: Promise<void>[] = [];
+    const asked: [FmiProvider, LonLat][] = [];
     for (const p of points) {
       const key = pointKey(p);
       const a = this.areas.get(key) ?? { source: new FmiProvider(this.fetch), asked: -Infinity };
@@ -198,6 +199,7 @@ export class WaterLevelService {
       if (age >= due && now - a.asked >= FMI_RETRY_MS) {
         a.asked = now;
         void a.source.update(p, now);
+        asked.push([a.source, p]);
       }
       // A request another plan started is waited for as this one's is.
       const pending = a.source.pending();
@@ -214,6 +216,9 @@ export class WaterLevelService {
       this.areas.delete(key);
     }
     await Promise.all(waits);
+    // A request FMI did not answer is made once more: the first one after a start can time out
+    // while the server is busy, and the region would be at chart datum until the next is due.
+    await Promise.all(asked.filter(([s]) => s.unanswered()).map(([s, p]) => s.update(p, now)));
     return out;
   }
 

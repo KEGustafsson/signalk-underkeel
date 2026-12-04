@@ -6,6 +6,7 @@ import { fromMercator, tileRect, tileSize } from "./foundation/geo";
 import { geomBounds } from "./foundation/geometry";
 import { probabilityBelowZero } from "./foundation/stats";
 import { PREFERENCE_CLASSES } from "./ingest/rule-features";
+import type { WaterLevel } from "./model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "./model/uncertainty";
 import { vesselTerms } from "./model/vessel";
 import type { ChartIndex } from "./spatial/chart-index";
@@ -47,8 +48,8 @@ export const RASTER = {
   MIXED: 64,
   /**
    * Nothing here answers for a leg: a rule object (a bridge, a restricted area, a traffic
-   * lane, a fairway gap strip), a living-chart sounding, a block of the index not loaded, or a
-   * fallback water level. A leg reaching the cell is asked of `segment`.
+   * lane, a fairway gap strip), a living-chart sounding or a block of the index not loaded.
+   * A leg reaching the cell is asked of `segment`.
    */
   ASK: 128
 } as const;
@@ -93,7 +94,7 @@ interface Scored {
 interface Scoring {
   threshold: number;
   sigmaExtra: number;
-  /** The UKC-zero depth at the highest water; -Infinity when that level is not known. */
+  /** The UKC-zero depth at the highest level a verdict reads; -Infinity when none bounds it. */
   thresholdHigh: number;
   /** σ of the draft and waves alone: the least `sigmaExtra` any water level leaves. */
   sigmaLeast: number;
@@ -311,6 +312,16 @@ function ask(out: Raster, r: Rect): void {
 const PREFERENCES: ReadonlySet<string> = new Set(PREFERENCE_CLASSES);
 
 /**
+ * The highest level a verdict of the session reads, if one bounds them. With a fallback among
+ * the levels, each verdict reads the source's level or the fallback, and the highest of those
+ * is `high` too: it bounds the verdicts, though not the water. A fallback in `high` alone
+ * bounds neither.
+ */
+function verdictBound(wl: WaterLevel, high: WaterLevel | undefined): WaterLevel | undefined {
+  return high && (high.degraded === undefined || wl.degraded !== undefined) ? high : undefined;
+}
+
+/**
  * The raster of the block of `cols` × `rows` cells whose north-west cell is tile
  * (x0, y0), for a session's `input` over `window`. Throws RangeError for a block that is empty,
  * over MAX_RASTER_CELLS or off the tile grid.
@@ -338,10 +349,11 @@ export function sessionRaster(
   const wl = input.waterLevel(window.start, window.end, at, true);
   const high = input.highWater?.(window.start, window.end, at, true);
   const terms = vesselTerms(input.vessel, { waveHeight: input.waveHeight }, input.dynamics);
+  const bound = verdictBound(wl, high);
   const s: Scoring = {
     threshold: thresholdDepth(terms, wl),
     sigmaExtra: sigmaExtra(terms, wl),
-    thresholdHigh: high && high.degraded === undefined ? thresholdDepth(terms, high) : -Infinity,
+    thresholdHigh: bound ? thresholdDepth(terms, bound) : -Infinity,
     sigmaLeast: Math.hypot(terms.draft.sigma, terms.wave.sigma),
     probability: input.probability
   };
@@ -413,6 +425,27 @@ function keptFor(index: ChartIndex): Kept {
   return held;
 }
 
+/** The flag of a verdict taken at a fallback water level (`verdictStatus`, route-check.ts). */
+const LEVEL_FALLBACK = "WATER_LEVEL_FALLBACK";
+
+/**
+ * `out`, scored at a fallback water level, as a verdict at that level reads (`verdictStatus`):
+ * a fallback is a guess, so a cell it clears is `unverified`, never `ok`, and every cell's
+ * flags say so (invariant 3). A planner that plans through water whose level is not known
+ * settles a leg on these cells as on any others; one that does not finds none of them passing.
+ */
+function atFallback(out: Raster): void {
+  const ok = RASTER_STATUS.indexOf("ok");
+  const unverified = RASTER_STATUS.indexOf("unverified");
+  for (let k = 0; k < out.cells.length; k++) {
+    const c = out.cells[k] as number;
+    if ((c & RASTER.STATUS) === ok) {
+      out.cells[k] = (c & ~RASTER.STATUS) | unverified;
+    }
+  }
+  out.flagSets = out.flagSets.map((set) => [...set, LEVEL_FALLBACK]);
+}
+
 function paintRaster(
   index: ChartIndex,
   s: Scoring,
@@ -452,11 +485,7 @@ function paintRaster(
   }
   out.work = p.visits + QUERY_WORK;
   if (degraded) {
-    // A fallback level is a guess: every leg here is the exact check's (invariant 3).
-    for (let k = 0; k < out.cells.length; k++) {
-      out.cells[k] = (out.cells[k] as number) | RASTER.ASK;
-    }
-    return out;
+    atFallback(out);
   }
   // What a verdict reads besides the tiles: the rule objects, and the living chart's soundings.
   for (const f of index.rules.size === 0 ? [] : index.rules.near(bounds)) {
