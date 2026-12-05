@@ -15,6 +15,7 @@ import type {
   Port,
   ToThread
 } from "./request-thread-protocol";
+import { monotonic } from "./request-thread-protocol";
 import type { CacheOptions } from "./spatial/block-cache";
 import { DEFAULT_CACHE } from "./spatial/block-cache";
 import type { ChartIndex } from "./spatial/chart-index";
@@ -57,18 +58,31 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
 /** The features a hosted job's API serves: the main thread's less what only it can do. */
 const MAIN_ONLY = new Set(["prepare", "corridor", "survey", "held", "offload"]);
 
+interface Stop {
+  signal: AbortSignal;
+  /** Aborts `signal` now: the server's thread said the request was aborted. */
+  abort(): void;
+  pause(): Promise<void>;
+}
+
 /** One job's abort flag as a signal, and the pause that reads it. */
-function stopOf(abort: SharedArrayBuffer): { signal: AbortSignal; pause: () => Promise<void> } {
-  const flag = new Int32Array(abort);
+function stopOf(flagged: SharedArrayBuffer): Stop {
+  const flag = new Int32Array(flagged);
   const stop = new AbortController();
-  const check = (): boolean => {
-    if (!stop.signal.aborted && Atomics.load(flag, 0) !== 0) {
+  const abort = (): void => {
+    if (!stop.signal.aborted) {
       stop.abort(new Error("request aborted"));
+    }
+  };
+  const check = (): boolean => {
+    if (Atomics.load(flag, 0) !== 0) {
+      abort();
     }
     return stop.signal.aborted;
   };
   return {
     signal: stop.signal,
+    abort,
     // A real turn of the event loop: messages arrive and the block cache trims in it.
     pause: () =>
       new Promise((resolve, reject) =>
@@ -79,13 +93,15 @@ function stopOf(abort: SharedArrayBuffer): { signal: AbortSignal; pause: () => P
 
 type RunJob = Extract<ToThread, { t: "run" }>;
 type HostJob = Extract<ToThread, { t: "host" }>;
-type Stop = ReturnType<typeof stopOf>;
 type SessionArgs = Parameters<PlanningApiV1["session"]>;
+
+/** `signal`'s reason as a message field, when it is aborted already. */
+const abortedOf = (signal: AbortSignal | undefined): { aborted?: string } =>
+  signal?.aborted ? { aborted: message(signal.reason) } : {};
 
 /** The input and the sources of a description, its clock running on from when it was made. */
 function inputOf(d: Described): { input: RouteCheckInput; src: SessionSources; now: () => number } {
-  const t0 = performance.now();
-  const now = (): number => d.now + (performance.now() - t0);
+  const now = (): number => d.now + (monotonic() - d.made);
   const waterLevel = levelOf(d.low, now);
   const highWater = d.high && levelOf(d.high, now);
   return {
@@ -99,6 +115,8 @@ class Runtime {
   private readonly mounts = new Map<number, ChartIndex>();
   private readonly sessions = new Map<number, (m: Admitted) => void>();
   private readonly calls = new Map<number, (m: Reply) => void>();
+  /** The jobs under way, each with what aborts it. */
+  private readonly stops = new Map<number, () => void>();
   private nextId = 1;
 
   constructor(
@@ -129,14 +147,23 @@ class Runtime {
         this.calls.get(m.cid)?.(m);
         this.calls.delete(m.cid);
         break;
+      case "stop":
+        this.stops.get(m.id)?.();
+        break;
     }
   }
 
   private finish(id: number, work: Promise<unknown>): void {
+    const done = (m: FromThread): void => {
+      this.port.postMessage(m);
+      // A session the job left running ends at its next pause.
+      this.stops.get(id)?.();
+      this.stops.delete(id);
+    };
     work.then(
-      (value) => this.port.postMessage({ t: "done", id, ok: true, value }),
+      (value) => done({ t: "done", id, ok: true, value }),
       (err: unknown) =>
-        this.port.postMessage({
+        done({
           t: "done",
           id,
           ok: false,
@@ -144,6 +171,12 @@ class Runtime {
           ...(err instanceof Unmounted && { unmounted: true })
         })
     );
+  }
+
+  private stopFor(m: RunJob | HostJob): Stop {
+    const stop = stopOf(m.abort);
+    this.stops.set(m.id, stop.abort);
+    return stop;
   }
 
   private indexOf(ref: MountRef): ChartIndex {
@@ -175,11 +208,12 @@ class Runtime {
 
   private run(m: RunJob): Promise<unknown> {
     const index = this.indexOf(m.index);
-    const { input, now } = inputOf(m.desc);
-    const { pause } = stopOf(m.abort);
+    const { input } = inputOf(m.desc);
+    const { pause } = this.stopFor(m);
     switch (m.work.kind) {
       case "check":
-        return checkRouteYielding(index, input, now(), pause);
+        // Checked at the instant its inputs were taken, as on the server's thread.
+        return checkRouteYielding(index, input, m.desc.now, pause);
       case "repair":
         return repairRoute(index, input, DEFAULT_REPAIR, pause);
       case "window":
@@ -188,7 +222,7 @@ class Runtime {
   }
 
   private host(m: HostJob): unknown {
-    const stop = stopOf(m.abort);
+    const stop = this.stopFor(m);
     const load = this.opts.load ?? ((file: string): unknown => require(file));
     const fn = (load(m.job.module) as Record<string, unknown>)[m.job.name ?? "default"];
     if (typeof fn !== "function") {
@@ -216,18 +250,7 @@ class Runtime {
       coverage: () => snap.coverage,
       defaults: () => snap.defaults,
       session: <T>(...args: SessionArgs) => this.session<T>(m.id, stop, taken, args),
-      routeCheck: async (body: unknown): Promise<ApiReply> => {
-        const cid = this.nextId++;
-        const got = await new Promise<Reply>((resolve) => {
-          this.calls.set(cid, resolve);
-          this.port.postMessage({ t: "call", id: m.id, cid, body });
-        });
-        taken(got.api);
-        if ("thrown" in got.reply) {
-          throw new Error(got.reply.thrown);
-        }
-        return got.reply;
-      },
+      routeCheck: (body: unknown, signal?: AbortSignal) => this.call(m.id, taken, body, signal),
       prepare: () =>
         Promise.resolve({
           ok: false,
@@ -235,6 +258,42 @@ class Runtime {
           error: "an index is prepared on the server's thread, before the job is handed over"
         })
     };
+  }
+
+  /**
+   * Tells the server's thread when the signal of operation `op` of job `id` aborts, so the
+   * operation ends there as it does here and the job's others go on. Returns what stops the
+   * telling.
+   */
+  private watch(id: number, op: number, signal: AbortSignal | undefined): () => void {
+    if (!signal || signal.aborted) {
+      return () => undefined;
+    }
+    const cancel = (): void =>
+      this.port.postMessage({ t: "cancel", id, op, why: message(signal.reason) });
+    signal.addEventListener("abort", cancel, { once: true });
+    return () => signal.removeEventListener("abort", cancel);
+  }
+
+  /** A hosted job's route check: the service on the server's thread answers it. */
+  private async call(
+    id: number,
+    taken: (api: ApiSnapshot) => void,
+    body: unknown,
+    signal: AbortSignal | undefined
+  ): Promise<ApiReply> {
+    const cid = this.nextId++;
+    const unwatch = this.watch(id, cid, signal);
+    const got = await new Promise<Reply>((resolve) => {
+      this.calls.set(cid, resolve);
+      this.port.postMessage({ t: "call", id, cid, body, ...abortedOf(signal) });
+    });
+    unwatch();
+    taken(got.api);
+    if ("thrown" in got.reply) {
+      throw new Error(got.reply.thrown);
+    }
+    return got.reply;
   }
 
   /** A session: admitted and queued by the server's thread, its job run here at its turn. */
@@ -245,33 +304,42 @@ class Runtime {
     [params, signal, job]: SessionArgs
   ): Promise<SessionResult<T>> {
     const sid = this.nextId++;
+    const unwatch = this.watch(id, sid, signal);
     const got = await new Promise<Admitted>((resolve) => {
       this.sessions.set(sid, resolve);
-      this.port.postMessage({ t: "open", id, sid, params });
+      this.port.postMessage({ t: "open", id, sid, params, ...abortedOf(signal) });
     });
     taken(got.api);
     if (!got.admitted.ok) {
+      unwatch();
       return got.admitted;
     }
     const pause = async (): Promise<void> => {
       await stop.pause();
       signal.throwIfAborted();
     };
+    const { index: ref, desc } = got.admitted;
+    let unmounted: number | undefined;
     try {
-      const index = this.indexOf(got.admitted.index);
-      const { desc } = got.admitted;
+      // Aborted while the admission was on its way here: the job is not started.
+      signal.throwIfAborted();
+      const index = this.indexOf(ref);
       const { input, src } = inputOf(desc);
       const sources = { ...src, ownTracks: () => desc.tracks };
       const s = sessionFor(sources, index, input, desc.params, pause);
       return { ok: true, value: (await job(s)) as T };
     } catch (err) {
       const gone = signal.aborted ? signal : stop.signal.aborted ? stop.signal : undefined;
+      if (err instanceof Unmounted) {
+        unmounted = ref.id;
+      }
       if (gone || err instanceof Unmounted) {
         return { ok: false, status: 503, error: message(gone ? gone.reason : err) };
       }
       throw err;
     } finally {
-      this.port.postMessage({ t: "close", id, sid });
+      unwatch();
+      this.port.postMessage({ t: "close", id, sid, ...(unmounted !== undefined && { unmounted }) });
     }
   }
 }

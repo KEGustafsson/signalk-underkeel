@@ -208,6 +208,45 @@ describe("work in the request thread", () => {
     }
   });
 
+  test("the wait for the thread to take a job counts toward a water level's age", async () => {
+    const w = fresh();
+    const tide = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "signalk-tide", sigma: 0.1 } }),
+      w.inline.index,
+      noFetch
+    );
+    tide.record("environment.tide.heightNow", 1.4, NOW - 60_000);
+    tide.record("environment.tide.heightLow", 0.3, NOW - 60_000);
+    let waited = 0;
+    const thread = new RequestThread(() => {
+      const l = loopbackThread();
+      const post = l.postMessage.bind(l);
+      // As if each job had waited this long for the thread to take it.
+      l.postMessage = (m) =>
+        post(m.t === "run" ? { ...m, desc: { ...m.desc, made: m.desc.made - waited } } : m);
+      return l;
+    });
+    const deps: RouteServiceDeps = {
+      ...w.inline,
+      waterLevel: planned(
+        (start, end, at, area) => tide.over(start, end, at, NOW, area),
+        () => tide.plan("low")
+      ),
+      highWater: undefined,
+      thread: () => thread
+    };
+    const degraded = async (): Promise<unknown> =>
+      ((await routeCheck(route(FAIRWAY), deps)).body as { waterLevelDegraded?: string })
+        .waterLevelDegraded;
+    try {
+      expect(await degraded()).toBeUndefined();
+      waited = 31 * 60_000;
+      expect(await degraded()).toMatch(/signalk-tide is 3\d min old/);
+    } finally {
+      thread.stop();
+    }
+  });
+
   test("an aborted request answers 503 with its reason and frees the queue", async () => {
     const w = fresh();
     const client = new AbortController();

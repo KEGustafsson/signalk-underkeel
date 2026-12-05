@@ -11,7 +11,8 @@ import { routeCheck } from "./route-service";
  * `PlanningApiV1.offload` (feature "offload", plan §6): a planner's function run in the request
  * thread with a planning API whose sessions run there. The planner's search, the box and leg
  * queries it makes and the rasters it reads all leave the server's thread; admission, the
- * request queue, planning boxes and the route check that proves each offered leg stay on it.
+ * request queue and planning boxes stay on it. A route check the job asks is this service's:
+ * admitted and queued on the server's thread, its work done in the request thread.
  */
 
 const NOT_HERE = (error: string) => ({ ok: false, status: 501, error }) as const;

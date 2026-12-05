@@ -1,4 +1,7 @@
 import fc from "fast-check";
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { parseConfig } from "../src/config";
 import type { LonLat } from "../src/foundation/geo";
 import { tileAt, toMercator } from "../src/foundation/geo";
@@ -8,6 +11,7 @@ import { planningApi } from "../src/planning-api";
 import { RequestThread } from "../src/request-thread";
 import type { RouteServiceDeps } from "../src/route-service";
 import { RequestQueue, routeCheck } from "../src/route-service";
+import { loadChartIndex, saveChartIndex } from "../src/spatial/chart-index";
 import { WaterLevelService } from "../src/water-level-service";
 import { fixtureIndex } from "./helpers/fixture-index";
 import type { Loopback } from "./helpers/thread-loopback";
@@ -15,7 +19,7 @@ import { loopbackThread } from "./helpers/thread-loopback";
 
 /**
  * `PlanningApiV1.offload`: a planner's function run in the request thread. Its sessions answer
- * as sessions on the server's thread, and admission, the queue and the route check stay there.
+ * as sessions on the server's thread, and admission and the queue stay there.
  */
 
 const NOW = Date.parse("2026-10-18T07:00:00Z");
@@ -87,11 +91,65 @@ const JOBS = {
       return "not reached";
     });
   },
+  /** Waits for its signal, never pausing. */
+  async listens(host: Host) {
+    await new Promise((resolve) => host.signal.addEventListener("abort", resolve, { once: true }));
+    return "heard";
+  },
+  /** Returns while one session holds the queue's turn and another waits behind it. */
+  async leaves(host: Host) {
+    let started = (): void => undefined;
+    const running = new Promise<void>((resolve) => (started = resolve));
+    void host.api.session(PARAMS, host.signal, async (s) => {
+      started();
+      for (;;) {
+        await s.pause();
+      }
+    });
+    await running;
+    void host.api.session(PARAMS, host.signal, () => Promise.resolve("never run"));
+    await turns();
+    return "left";
+  },
+  /** A session and a route check under a signal of their own, aborted before and while queued. */
+  async cancels(host: Host, body: unknown) {
+    const before = new AbortController();
+    before.abort(new Error("given up before"));
+    const own = new AbortController();
+    const queued: Promise<unknown>[] = [];
+    const first = await host.api.session(PARAMS, host.signal, async (s) => {
+      queued.push(
+        host.api.session(PARAMS, own.signal, () => Promise.resolve("ran")),
+        host.api.routeCheck(body, own.signal)
+      );
+      await turns();
+      own.abort(new Error("no longer wanted"));
+      await s.pause();
+      return s.halfWidth;
+    });
+    return {
+      first,
+      queued: await Promise.all(queued),
+      before: [
+        await host.api.session(PARAMS, before.signal, () => Promise.resolve("ran")),
+        await host.api.routeCheck(body, before.signal)
+      ],
+      // The job's own signal is whole: its other sessions go on.
+      after: await host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth))
+    };
+  },
   fails(): never {
     throw new Error("the plan broke");
   },
   notAFunction: 3
 };
+
+/** A few turns of the event loop: messages posted before them have arrived. */
+async function turns(n = 5): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await new Promise((r) => setImmediate(r));
+  }
+}
 
 interface World {
   deps: RouteServiceDeps;
@@ -257,7 +315,7 @@ describe("a hosted job's session", () => {
 });
 
 describe("a hosted job", () => {
-  test("has the API's answers, the route check on the server's thread, and no prepare", async () => {
+  test("has the API's answers, the route check service's reply, and no prepare", async () => {
     const box: [number, number, number, number] = [21.9, 59.9, 22.2, 60.1];
     const w = world({ chartBox: () => box });
     const r = await w.api.offload?.(job("about", ROUTE), NEVER);
@@ -363,6 +421,78 @@ describe("a hosted job", () => {
     expect(here).toEqual({ ok: false, status: 503, error: "the search gave up" });
     expect(await w.api.offload?.(job("gives"), NEVER)).toEqual({ ok: true, value: here });
     expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+  });
+
+  test("that waits on its signal without a pause hears the abort", async () => {
+    const w = world();
+    const client = new AbortController();
+    const pending = w.api.offload?.(job("listens"), client.signal);
+    await turns();
+    client.abort(new Error("client went away"));
+    expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
+    expect(w.loops[0]?.sent.filter((m) => m.t === "stop")).toHaveLength(1);
+  });
+
+  test("that ends with a session queued leaves the queue free, and the session never runs", async () => {
+    const w = world();
+    let turnsTaken = 0;
+    const run = w.deps.queue.run.bind(w.deps.queue);
+    w.deps.queue.run = (signal, work) =>
+      run(signal, (s) => {
+        turnsTaken++;
+        return work(s);
+      });
+    expect(await w.api.offload?.(job("leaves"), NEVER)).toEqual({ ok: true, value: "left" });
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    // The session that held the turn and the check: the one that waited was refused.
+    expect(turnsTaken).toBe(2);
+    const refused = w.loops[0]?.sent.flatMap((m) =>
+      m.t === "session" && !m.admitted.ok ? [m.admitted.error] : []
+    );
+    expect(refused).toEqual(["the job ended"]);
+  });
+
+  test("whose session or route check is cancelled by its own signal goes on, as on the server's thread", async () => {
+    const w = world();
+    const here = await JOBS.cancels({ api: w.inline, signal: NEVER }, ROUTE);
+    expect(here).toMatchObject({
+      first: { ok: true },
+      queued: [
+        { ok: false, status: 503, error: "no longer wanted" },
+        { status: 503, body: { errors: ["no longer wanted"] } }
+      ],
+      before: [
+        { ok: false, status: 503, error: "given up before" },
+        { status: 503, body: { errors: ["given up before"] } }
+      ],
+      after: { ok: true }
+    });
+    expect(await w.api.offload?.(job("cancels", ROUTE), NEVER)).toEqual({ ok: true, value: here });
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+  });
+
+  test("whose session's index cannot be opened answers 503, and the index is sent again", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));
+    try {
+      saveChartIndex(dir, fixtureIndex());
+      const w = world({ index: loadChartIndex(dir) });
+      const file = path.join(dir, "pyramid.bin");
+      fs.writeFileSync(file, Buffer.concat([fs.readFileSync(file), Buffer.alloc(8)]));
+      const asked = { params: PARAMS, boxes: [], legs: [] };
+      for (let i = 0; i < 2; i++) {
+        expect(await w.api.offload?.(job("verdicts", asked), NEVER)).toEqual({
+          ok: true,
+          value: { ok: false, status: 503, error: expect.stringMatching(/pyramid/) }
+        });
+      }
+      const offers = w.loops[0]?.sent.flatMap((m) =>
+        m.t === "session" && m.admitted.ok ? [m.admitted.index.mount !== undefined] : []
+      );
+      expect(offers).toEqual([true, true]);
+      expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("lost with its thread answers 503, and its session's turn in the queue ends", async () => {

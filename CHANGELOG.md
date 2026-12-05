@@ -14,9 +14,10 @@ All notable changes to signalk-underkeel are documented here.
   the answers are those of the same check on the server's thread. `GET /status` reports
   `requestThread`: `running`, `idle` or `off`.
 - Planning API feature `offload`: `offload(job, signal)` runs a planner's function in the
-  request thread with a planning API whose sessions run there. Admission, the request queue,
-  planning boxes and the route check stay on the server's thread. It answers 501 when the job
-  cannot run there, and the planner then runs it itself.
+  request thread with a planning API whose sessions run there. Admission, the request queue
+  and planning boxes stay on the server's thread; a route check the job asks is admitted there
+  and runs in the request thread as any other. It answers 501 when the job cannot run there,
+  and the planner then runs it itself.
 - **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
   under Route check. Off, the work runs on the server's thread as in 0.13.0.
 

@@ -2462,8 +2462,8 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - **Frozen at admission** (touches invariants 3 and 5). A request in the thread reads the level
   and the soundings of the instant its turn came; on the server's thread a forecast fetched or
   a sounding taken mid-request reached the rest of it. The thread's clock runs on from that
-  instant, so its copy of the level goes stale after 30 minutes as the source's data does and
-  then degrades with its reason, never silently. Soundings were already taken once a job for a
+  instant, the wait for the thread to take the job counted, so its copy of the level goes stale
+  after 30 minutes as the source's data does and then degrades with its reason, never silently. Soundings were already taken once a job for a
   planning box (`carryAdjustments`); the index in use is now the same.
 - **Blocks read on the spot.** On the server's thread a block compressed to over 256 kB loads
   off the event loop and reads as its stand-ins meanwhile, which a leg cannot pass as `ok`. The
@@ -2473,6 +2473,8 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - **A replaced index file.** The thread reads a file only while it is the one the index was
   loaded from. A mount of a replaced file is refused and the request runs on the server's
   thread; a block of an index already mounted reads as its stand-ins (`index-mount.test.ts`).
+  A hosted job's session over an index the thread cannot open answers 503, and the index is
+  sent again with the next job over it.
 - **Failure.** The thread dying fails the request in it with 503 and `Retry-After`; nothing is
   run twice. The next request starts a new one; after three deaths in a row requests run on
   the server's thread until the plugin restarts. A request the thread cannot take (no compiled
@@ -2480,7 +2482,11 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   be copied) runs on the server's thread. `routeCheck.ownThread: false` turns the thread off.
 - **Abort.** Each job has a shared flag the server's thread sets when the request is aborted
   or the plugin stops; the thread reads it at every pause, as the inline work read its signal.
-  `stop()` terminates the worker.
+  A message follows the flag, for a hosted job that waits on its signal without a pause. A
+  hosted job's session or route check given a signal of its own is cancelled by that signal
+  alone, on both threads, and the job's others go on. When a hosted job ends, its sessions
+  still waiting in the queue leave it and those running stop at their next pause. `stop()`
+  terminates the worker.
 - **Planning API feature `offload`** (`planning-offload.ts`). `offload(job, signal)` requires
   a module of the planner's in the thread and calls its function with a planning API whose
   `session` is admitted and queued on the server's thread and run in the thread, whose

@@ -113,7 +113,11 @@ test("the plugin makes a thread at start unless the setting turns it off, and st
   }
 });
 
-(built ? describe : describe.skip)("the request thread as a worker", () => {
+describe("the request thread as a worker (compiled lib/)", () => {
+  if (!built) {
+    throw new Error("lib/ is not built: run `npm run build` before the tests");
+  }
+
   let dir: string;
   let thread: RequestThread;
   let workers: Worker[];

@@ -539,9 +539,9 @@ Signal K server keeps handling deltas and requests while one runs. The thread st
 first such request and stops with the plugin; `GET /status` reports it as `requestThread`
 (`running`, `idle` or `off`). A request in it reads the water level and the living chart's
 soundings as they stood when its turn came. The thread holds part of the chart index a second
-time: the hazards, and up to 32 MB of depth blocks. **Run route work in a thread of its own**
-under Route check (`routeCheck.ownThread`) turns it off, and the work then runs on the server's
-thread.
+time: the hazards, and up to 32 MB of depth blocks. Clearing **Run route work in a thread of
+its own** under Route check (`routeCheck.ownThread: false`) turns it off, and the work then runs
+on the server's thread.
 
 ### Planning API for signalk-route-planner
 

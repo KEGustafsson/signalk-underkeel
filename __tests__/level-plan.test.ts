@@ -110,11 +110,10 @@ const question = fc.record({
 describe("a level function's plan", () => {
   test("answers as the service does, for every source, datum set and side", async () => {
     const all = await services();
-    for (const [name, s] of Object.entries(all)) {
+    for (const s of Object.values(all)) {
       for (const cells of [undefined, OTHER]) {
         const low = levelOf(posted(s.plan("low", cells)), () => NOW);
         const high = levelOf(posted(s.plan("high", cells)), () => NOW);
-        const differing: unknown[] = [];
         fc.assert(
           fc.property(question, (q) => {
             const start = NOW + q.start * HOUR;
@@ -124,13 +123,10 @@ describe("a level function's plan", () => {
               s.highest(start, end, q.at, NOW, q.area, cells)
             ];
             const b = [low(start, end, q.at, q.area), high(start, end, q.at, q.area)];
-            if (JSON.stringify(a) !== JSON.stringify(b)) {
-              differing.push({ name, q, a, b });
-            }
+            expect(JSON.stringify(b)).toBe(JSON.stringify(a));
           }),
           { numRuns: 150 }
         );
-        expect(differing).toEqual([]);
       }
     }
   });

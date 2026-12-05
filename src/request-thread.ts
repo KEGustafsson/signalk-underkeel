@@ -67,11 +67,17 @@ type Done = Extract<FromThread, { t: "done" }>;
 type Outcome = Done | { lost: string };
 
 interface Job {
-  signal: AbortSignal;
+  /**
+   * Aborts when the request does and when the job ends, so a session of it still waiting for
+   * its turn in the queue leaves the queue.
+   */
+  life: AbortController;
   serve: HostServe | undefined;
   /** Sessions the job holds a queue turn for, each with what ends the turn. */
   sessions: Map<number, () => void>;
-  /** Sets the job's abort flag. */
+  /** The job's sessions and route checks under way, each with what cancels it alone. */
+  ops: Map<number, AbortController>;
+  /** Sets the job's abort flag and tells the thread. */
   stop(): void;
   settle(o: Outcome): void;
 }
@@ -295,17 +301,30 @@ export class RequestThread {
       return undefined;
     }
     const flag = new Int32Array(abort);
-    const stop = (): void => void Atomics.store(flag, 0, 1);
+    const life = new AbortController();
+    const stop = (): void => {
+      Atomics.store(flag, 0, 1);
+      if (signal.aborted) {
+        life.abort(signal.reason);
+      }
+      // The flag is read at a pause; the message reaches a job that waits without one.
+      if (this.handle === h) {
+        this.send(h, { t: "stop", id });
+      }
+    };
     return new Promise((resolve) => {
       const sessions = new Map<number, () => void>();
       this.jobs.set(id, {
-        signal,
+        life,
         serve,
         sessions,
+        ops: new Map(),
         stop,
         settle: (o) => {
           signal.removeEventListener("abort", stop);
           this.jobs.delete(id);
+          // A session still waiting for its turn is refused; one holding a turn gives it back.
+          life.abort(new Error("the job ended"));
           [...sessions.values()].forEach((release) => release());
           resolve(o);
         }
@@ -339,23 +358,44 @@ export class RequestThread {
         job.settle(m);
         break;
       case "open":
-        this.open(h, job, m.sid, m.params);
+        this.open(h, job, m);
         break;
       case "close":
+        if (m.unmounted !== undefined) {
+          // Not held after all: the next job over it sends the index again.
+          this.held.delete(m.unmounted);
+        }
         job.sessions.get(m.sid)?.();
         break;
       case "call":
-        this.call(h, job, m.cid, m.body);
+        this.call(h, job, m);
+        break;
+      case "cancel":
+        job.ops.get(m.op)?.abort(new Error(m.why));
         break;
     }
   }
 
+  /**
+   * The signal of one session or route check of `job`: the job's life, and the operation's own
+   * cancellation, already made when the thread says so.
+   */
+  private op(job: Job, op: number, aborted: string | undefined): AbortSignal {
+    const own = new AbortController();
+    if (aborted !== undefined) {
+      own.abort(new Error(aborted));
+    }
+    job.ops.set(op, own);
+    return AbortSignal.any([job.life.signal, own.signal]);
+  }
+
   /** A hosted job asked for a session: it is admitted here, and run in the thread at its turn. */
-  private open(h: ThreadHandle, job: Job, sid: number, params: SessionParams): void {
+  private open(h: ThreadHandle, job: Job, m: Extract<FromThread, { t: "open" }>): void {
     const serve = job.serve;
     if (!serve) {
       return;
     }
+    const { sid } = m;
     const refuse = (status: number, error: string): void => {
       this.send(h, {
         t: "session",
@@ -367,6 +407,11 @@ export class RequestThread {
     let handed = false;
     const run = (index: ChartIndex, desc: SessionDescribed): Promise<void> =>
       new Promise((release) => {
+        if (job.life.signal.aborted) {
+          // The job ended while this waited: nothing is left to close the turn.
+          release();
+          return;
+        }
         const ref = this.ref(index);
         const admitted = { ok: true, index: ref, desc } as const;
         if (!this.send(h, { t: "session", sid, api: serve.snapshot(), admitted })) {
@@ -380,13 +425,15 @@ export class RequestThread {
           release();
         });
       });
-    serve.session(params, job.signal, run).then(
+    serve.session(m.params, this.op(job, sid, m.aborted), run).then(
       (r) => {
+        job.ops.delete(sid);
         if (!handed) {
           refuse(r.ok ? 503 : r.status, r.ok ? "the session could not be handed over" : r.error);
         }
       },
       (err: unknown) => {
+        job.ops.delete(sid);
         if (!handed) {
           refuse(500, message(err));
         }
@@ -395,18 +442,21 @@ export class RequestThread {
   }
 
   /** A hosted job's route check: the service on this thread answers it. */
-  private call(h: ThreadHandle, job: Job, cid: number, body: unknown): void {
+  private call(h: ThreadHandle, job: Job, m: Extract<FromThread, { t: "call" }>): void {
     const serve = job.serve;
     if (!serve) {
       return;
     }
+    const { cid } = m;
     const thrown = (err: unknown): void => {
+      job.ops.delete(cid);
       this.send(h, { t: "reply", cid, api: serve.snapshot(), reply: { thrown: message(err) } });
     };
-    serve.routeCheck(body, job.signal).then((reply) => {
+    serve.routeCheck(m.body, this.op(job, cid, m.aborted)).then((reply) => {
       if (!this.send(h, { t: "reply", cid, api: serve.snapshot(), reply })) {
         thrown("the reply could not be handed over");
       }
+      job.ops.delete(cid);
     }, thrown);
   }
 }
