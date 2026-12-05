@@ -133,7 +133,7 @@ export class RequestThread {
     if (!h) {
       return undefined;
     }
-    const ref = this.ref(index);
+    const { ref, sent } = this.ref(index);
     const started = this.start(h, signal, undefined, (id, abort) => ({
       t: "run",
       id,
@@ -143,9 +143,9 @@ export class RequestThread {
       desc
     }));
     if (!started) {
-      this.held.delete(ref.id);
       return undefined;
     }
+    sent();
     const o = await started;
     if (signal.aborted) {
       throw signal.reason;
@@ -263,31 +263,34 @@ export class RequestThread {
     }
   }
 
-  /** `index` for the thread: its number, and whatever of it the thread does not hold yet. */
-  private ref(index: ChartIndex): MountRef {
-    let id = this.ids.get(index);
-    if (id === undefined) {
-      id = this.nextIndex++;
-      this.ids.set(index, id);
-    }
+  /**
+   * `index` for the thread: its number, and whatever of it the thread does not hold yet.
+   * `sent` records it as held once the message with it was posted; until then nothing here
+   * changes, so a message that could not be posted leaves the record as the thread is.
+   */
+  private ref(index: ChartIndex): { ref: MountRef; sent: () => void } {
+    const id = this.ids.get(index) ?? this.nextIndex++;
+    this.ids.set(index, id);
     const ref: MountRef = { id };
-    const known = this.held.has(id);
-    const sent = this.held.get(id);
-    this.held.delete(id);
-    if (!known) {
+    if (!this.held.has(id)) {
       ref.mount = mountOf(index);
       const drop = [...this.held.keys()].slice(0, Math.max(0, this.held.size + 1 - MAX_MOUNTS));
       if (drop.length > 0) {
-        drop.forEach((d) => this.held.delete(d));
         ref.drop = drop;
       }
     }
     const adjustments = index.pyramid.adjustments;
-    if (sent !== adjustments.revision) {
+    const { revision } = adjustments;
+    if (this.held.get(id) !== revision) {
       ref.adjust = [...adjustments];
     }
-    this.held.set(id, adjustments.revision);
-    return ref;
+    const sent = (): void => {
+      ref.drop?.forEach((d) => this.held.delete(d));
+      // Last in the map: the most recently used.
+      this.held.delete(id);
+      this.held.set(id, revision);
+    };
+    return { ref, sent };
   }
 
   /** Posts a job; undefined when it cannot be posted, else its outcome. */
@@ -418,13 +421,13 @@ export class RequestThread {
           release();
           return;
         }
-        const ref = this.ref(index);
+        const { ref, sent } = this.ref(index);
         const admitted = { ok: true, index: ref, desc } as const;
         if (!this.send(h, { t: "session", sid, api: serve.snapshot(), admitted })) {
-          this.held.delete(ref.id);
           release();
           return;
         }
+        sent();
         handed = true;
         job.sessions.set(sid, () => {
           job.sessions.delete(sid);

@@ -743,6 +743,31 @@ describe("a hosted job", () => {
     }
   });
 
+  test("whose session's admission cannot be posted is refused, and the index stays held", async () => {
+    const w = world();
+    expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
+    const loop = w.loops[0] as Loopback;
+    const post = loop.postMessage.bind(loop);
+    let refused = true;
+    loop.postMessage = (m) => {
+      if (refused && m.t === "session" && m.admitted.ok) {
+        refused = false;
+        throw new Error("could not be cloned");
+      }
+      post(m);
+    };
+    expect(await w.api.offload?.(job("mounts"), NEVER)).toEqual({
+      ok: true,
+      value: { ok: false, status: 503, error: "the session could not be handed over" }
+    });
+    expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
+    // The thread has the index from the first session: it is not sent a second time.
+    const offers = loop.sent.flatMap((m) =>
+      m.t === "session" && m.admitted.ok ? [m.admitted.index.mount !== undefined] : []
+    );
+    expect(offers).toEqual([true, false]);
+  });
+
   test("lost with its thread answers 503, and its session's turn in the queue ends", async () => {
     const w = world();
     const pending = w.api.offload?.(job("waits"), NEVER);

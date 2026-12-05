@@ -30,7 +30,8 @@ All notable changes to signalk-underkeel are documented here.
 
 - A request in the thread reads the water level as it stood when its turn in the queue came. A
   forecast fetched while it runs reaches the next request, not the rest of this one. The copy
-  goes stale after 30 minutes as the source's data does.
+  keeps the time of its source's newest data and goes stale 30 minutes after that, as on the
+  server's thread; a manual level never goes stale.
 - A request the thread cannot take runs on the server's thread: no compiled worker beside the
   plugin, a water-level function it cannot be given, an index file replaced since it was
   loaded or while the request ran in the thread. When the thread dies the request in it

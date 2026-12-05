@@ -181,6 +181,42 @@ describe("work in the request thread", () => {
     expect(again?.t === "run" && again.index.mount !== undefined).toBe(true);
   });
 
+  test("a job that cannot be posted leaves the record of what the thread holds as it was", async () => {
+    const w = fresh();
+    const indexes = [0, 1, 2, 3].map(() => ({ ...fixtureIndex() }));
+    for (const index of indexes.slice(0, 3)) {
+      expect((await routeCheck(route(FAIRWAY), { ...w.deps, index })).status).toBe(200);
+    }
+    const loop = w.loops[0] as Loopback;
+    const post = loop.postMessage.bind(loop);
+    let refused = false;
+    loop.postMessage = (m) => {
+      if (refused) {
+        throw new Error("could not be cloned");
+      }
+      post(m);
+    };
+    // A fourth index, then one the thread holds: neither job leaves, and each is checked here.
+    for (const index of [indexes[3], indexes[1]]) {
+      refused = true;
+      const here = await routeCheck(route(FAIRWAY), { ...w.deps, index });
+      refused = false;
+      expect(here).toEqual(await routeCheck(route(FAIRWAY), { ...w.inline, index }));
+    }
+    expect(w.logged).toEqual(
+      Array(2).fill("underkeel request thread: run not sent: could not be cloned")
+    );
+    // The thread holds the first three still. The second is not sent again, and the fourth
+    // has the least recently used let go.
+    await routeCheck(route(FAIRWAY), { ...w.deps, index: indexes[1] });
+    await routeCheck(route(FAIRWAY), { ...w.deps, index: indexes[3] });
+    const refs = loop.sent.flatMap((m) => (m.t === "run" ? [m.index] : []));
+    expect(refs.slice(3).map((r) => [r.mount !== undefined, r.drop])).toEqual([
+      [false, undefined],
+      [true, [refs[0]?.id]]
+    ]);
+  });
+
   test("a level function with no plan, or no worker, leaves the work on the server's thread", async () => {
     const w = fresh();
     const bare = { ...w.deps, waterLevel: () => ({ h: 0.2, sigma: 0.05, source: "manual" }) };

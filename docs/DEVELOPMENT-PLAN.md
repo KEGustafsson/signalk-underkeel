@@ -2447,7 +2447,8 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
     features copied; a pyramid read block by block named by its file and the file's identity
     (inode, size, mtime), which the thread opens with a 32 MB block cache of its own; a
     pyramid held in memory copied as its columns. At most three indexes, the least recently
-    used let go;
+    used let go. The server's thread records an index as held, and another as let go, once
+    the message saying so was posted: one that could not be posted changes nothing;
   - the water levels as plans (`model/level-plan.ts`): the provider's data (the manual
     height, the Signal K tide readings, the FMI forecast and observation, a region's
     forecasts), the datum uses, and which of the lowest and the highest is asked. The thread
@@ -2462,9 +2463,11 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - **Frozen at admission** (touches invariants 3 and 5). A request in the thread reads the level
   and the soundings of the instant its turn came; on the server's thread a forecast fetched or
   a sounding taken mid-request reached the rest of it. The thread's clock runs on from that
-  instant, the wait for the thread to take the job counted, so its copy of the level goes stale
-  after 30 minutes as the source's data does and then degrades with its reason, never silently. Soundings were already taken once a job for a
-  planning box (`carryAdjustments`); the index in use is now the same.
+  instant, the wait for the thread to take the job counted. Its copy of the level keeps the
+  time of the source's newest data, so it goes stale when the source's data does, 30 minutes
+  after that time (a manual level never), and then degrades with its reason, never silently.
+  Soundings were already taken once a job for a planning box (`carryAdjustments`); the index
+  in use is now the same.
 - **Blocks read on the spot.** On the server's thread a block compressed to over 256 kB loads
   off the event loop and reads as its stand-ins meanwhile, which a leg cannot pass as `ok`. The
   thread may wait for the disk, so it reads every block where a query reaches it. Its answer is
