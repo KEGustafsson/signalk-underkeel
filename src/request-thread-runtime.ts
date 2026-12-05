@@ -321,9 +321,12 @@ class Runtime {
     const { index: ref, desc } = got.admitted;
     let unmounted: number | undefined;
     try {
-      // Aborted while the admission was on its way here: the job is not started.
-      signal.throwIfAborted();
+      // Before anything can refuse the session: the server's thread counts the index and the
+      // soundings sent with this admission as held here.
       const index = this.indexOf(ref);
+      // Aborted, or its job ended, while the admission was on its way: the job is not started.
+      stop.signal.throwIfAborted();
+      signal.throwIfAborted();
       const { input, src } = inputOf(desc);
       const sources = { ...src, ownTracks: () => desc.tracks };
       const s = sessionFor(sources, index, input, desc.params, pause);

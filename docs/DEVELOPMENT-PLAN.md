@@ -2483,12 +2483,15 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - **Abort.** Each job has a shared flag the server's thread sets when the request is aborted
   or the plugin stops; the thread reads it at every pause, as the inline work read its signal.
   A message follows the flag, for a hosted job that waits on its signal without a pause. A
-  hosted job's session or route check given a signal of its own is cancelled by that signal
-  alone, on both threads, and the job's others go on. One whose signal is aborted before it
+  signal of its own given to a hosted job's session or route check cancels that one and no
+  other, on both threads; the request's abort and the job's end stop them all, whatever
+  signal each was given. One whose signal is aborted before it
   is asked answers 503 without a turn in the queue, also when the session asking holds the
   turn. When a hosted job ends, its sessions
   still waiting in the queue leave it and those running stop at their next pause. `stop()`
-  terminates the worker.
+  terminates the worker. An index, and the soundings, sent with a session's admission are
+  taken by the thread also when the session was cancelled on the way, since the server's
+  thread counts them as held there.
 - **Planning API feature `offload`** (`planning-offload.ts`). `offload(job, signal)` requires
   a module of the planner's in the thread and calls its function with a planning API whose
   `session` is admitted and queued on the server's thread and run in the thread, whose

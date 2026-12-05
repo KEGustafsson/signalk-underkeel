@@ -4,7 +4,7 @@ import os from "os";
 import path from "path";
 import { parseConfig } from "../src/config";
 import type { LonLat } from "../src/foundation/geo";
-import { tileAt, toMercator } from "../src/foundation/geo";
+import { tileAt, tileKey, toMercator } from "../src/foundation/geo";
 import { planned } from "../src/model/level-plan";
 import type { Host, PlanningApiV1, SessionParams } from "../src/planning-api";
 import { planningApi } from "../src/planning-api";
@@ -82,6 +82,14 @@ const JOBS = {
     });
     return { r, aborted: host.signal.aborted };
   },
+  /** A session under a signal of its own that never aborts, pausing until the request does. */
+  async apart(host: Host) {
+    return host.api.session(PARAMS, new AbortController().signal, async (s) => {
+      for (;;) {
+        await s.pause();
+      }
+    });
+  },
   /** A session given a signal of its own, aborted from inside. */
   async gives(host: Host) {
     const own = new AbortController();
@@ -146,6 +154,18 @@ const JOBS = {
       ],
       // The job's own signal is whole: its other sessions go on.
       after: await host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth))
+    };
+  },
+  /** A session cancelled while its admission is on the way to the thread, then one that is not. */
+  async overtaken(host: Host, [p, q]: [LonLat, LonLat]) {
+    const own = new AbortController();
+    const cancelled = host.api.session(PARAMS, own.signal, () => Promise.resolve("ran"));
+    own.abort(new Error("given up on the way"));
+    return {
+      cancelled: await cancelled,
+      next: await host.api.session(PARAMS, host.signal, (s) =>
+        Promise.resolve(s.segment(p, q, { start: NOW, end: NOW + 600_000 }))
+      )
     };
   },
   fails(): never {
@@ -425,6 +445,17 @@ describe("a hosted job", () => {
     });
   });
 
+  test("aborted ends a session given a signal of its own too, and the queue is free again", async () => {
+    const w = world();
+    const client = new AbortController();
+    const pending = w.api.offload?.(job("apart"), client.signal);
+    await turns();
+    client.abort(new Error("client went away"));
+    expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
+    // The session ended and gave up its turn: the next request is answered.
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+  });
+
   test("whose session's own signal aborts gets 503 for the session, as on the server's thread", async () => {
     const w = world();
     const here = await JOBS.gives({ api: w.inline, signal: NEVER });
@@ -483,6 +514,53 @@ describe("a hosted job", () => {
     });
     expect(await w.api.offload?.(job("cancels", ROUTE), NEVER)).toEqual({ ok: true, value: here });
     expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+  });
+
+  test("whose session is cancelled on its admission's way still takes the index and soundings sent with it", async () => {
+    const w = world();
+    const leg: [LonLat, LonLat] = [
+      [22.004, 60.0102],
+      [22.012, 60.0102]
+    ];
+    const overtaken = async (): Promise<unknown> => {
+      const here = await JOBS.overtaken({ api: w.inline, signal: NEVER }, leg);
+      expect(here.next.ok).toBe(true);
+      // The cancelled admission carried what the thread lacked: the next one finds it there.
+      expect(await w.api.offload?.(job("overtaken", leg), NEVER)).toEqual({
+        ok: true,
+        value: {
+          cancelled: { ok: false, status: 503, error: "given up on the way" },
+          next: here.next
+        }
+      });
+      return here.next;
+    };
+    const charted = await overtaken();
+    // An own sounding of 1 m on the leg, sent with the next cancelled admission.
+    const store = w.deps.index?.pyramid;
+    if (!store) {
+      throw new Error("the world has no index");
+    }
+    const { x, y } = tileAt(store.adjustZoom, ...toMercator(22.008, 60.0102));
+    store.adjustments.set(tileKey(store.adjustZoom, x, y), {
+      dMin: 1,
+      sigmaD: 0.2,
+      sigmaP: 5,
+      flags: 0,
+      cellRef: 0
+    } as never);
+    expect(await overtaken()).not.toEqual(charted);
+    const sent = w.loops[0]?.sent.flatMap((m) =>
+      m.t === "session" && m.admitted.ok
+        ? [[m.admitted.index.mount !== undefined, m.admitted.index.adjust?.length]]
+        : []
+    );
+    expect(sent).toEqual([
+      [true, 0],
+      [false, undefined],
+      [false, 1],
+      [false, undefined]
+    ]);
   });
 
   test("whose session's index cannot be opened answers 503, and the index is sent again", async () => {
