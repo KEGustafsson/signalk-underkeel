@@ -205,7 +205,8 @@ export interface PlanningApiV1 {
    * `job.name` ("default" when absent) called with `({ api, signal }, job.args)`; what it
    * resolves to is the value, copied back. `api` is this API as the thread serves it: `session`
    * is admitted and queued on the server's thread as ever and its job runs in the thread, on the
-   * index, the water levels and the living chart's soundings as they stood when its turn came;
+   * index, the water levels and the living chart's soundings as they stood when its turn came
+   * (the index in use then, where a session on the server's thread keeps its admission's);
    * `routeCheck` is this service; `prepare` and `survey` are not there. A session or route check
    * asked from within a session's job there is refused with 409, where on the server's thread
    * it waits for the turn the session holds. Arguments and value are structured-cloned, so
@@ -243,7 +244,7 @@ function inputFor(deps: RouteServiceDeps, p: SessionParams): RouteCheckInput | s
   };
 }
 
-/** What a session runs with once its turn in the queue comes: the values checked at admission. */
+/** What a session runs with once its turn in the queue comes. */
 export interface Admitted {
   deps: RouteServiceDeps;
   index: ChartIndex;
@@ -253,22 +254,13 @@ export interface Admitted {
   signal: AbortSignal;
 }
 
-/**
- * Admits a session over the index `deps` gives now and runs `run` at its turn in the request
- * queue: 503 without an index, 400 for bad parameters, 422 without a draft.
- */
-export async function admitted<T>(
-  deps: () => RouteServiceDeps,
-  params: SessionParams,
-  signal: AbortSignal,
-  run: (a: Admitted) => Promise<T>
-): Promise<SessionResult<T>> {
-  const d = deps();
+type Refused = Extract<SessionResult<never>, { ok: false }>;
+
+/** The index and the input a session of `p` runs with over `d`, or why it has none. */
+function ready(d: RouteServiceDeps, p: SessionParams): Pick<Admitted, "index" | "input"> | Refused {
   if (!d.index) {
     return { ok: false, status: 503, error: d.indexReason ?? "no chart index loaded" };
   }
-  // One copy at admission: the job, after its wait in the queue, uses the values checked.
-  const p = { ...params };
   const bad = paramsError(
     p,
     p.probability ?? d.config.routeCheck.probability,
@@ -281,11 +273,38 @@ export async function admitted<T>(
   if (typeof input === "string") {
     return { ok: false, status: 422, error: input };
   }
-  const index = d.index;
+  return { index: d.index, input };
+}
+
+/**
+ * Admits a session over what `deps` gives now and runs `run` at its turn in the request queue:
+ * 503 without an index, 400 for bad parameters, 422 without a draft. `run` gets the index and
+ * the values checked at admission; with `atTurn`, those `deps` gives when the turn comes,
+ * checked again, so a session that waited runs on the index in use then.
+ */
+export async function admitted<T>(
+  deps: () => RouteServiceDeps,
+  params: SessionParams,
+  signal: AbortSignal,
+  run: (a: Admitted) => Promise<T>,
+  atTurn = false
+): Promise<SessionResult<T>> {
+  const d = deps();
+  // One copy at admission: the job, after its wait in the queue, uses the values checked.
+  const p = { ...params };
+  const first = ready(d, p);
+  if ("ok" in first) {
+    return first;
+  }
   const scoped = AbortSignal.any([signal, d.queue.stopSignal]);
   let value: { v: T } | undefined;
   const reply = await d.queue.run(scoped, async (s) => {
-    value = { v: await run({ deps: d, index, input, params: p, signal: s }) };
+    const now = atTurn ? deps() : d;
+    const at = atTurn ? ready(now, p) : first;
+    if ("ok" in at) {
+      return { status: at.status, body: { errors: [at.error] } };
+    }
+    value = { v: await run({ deps: now, ...at, params: p, signal: s }) };
     return { status: 200, body: null };
   });
   return value && reply.status === 200

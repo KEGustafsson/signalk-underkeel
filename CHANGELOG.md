@@ -20,9 +20,12 @@ All notable changes to signalk-underkeel are documented here.
   request thread with a planning API whose sessions run there. Admission, the request queue
   and planning boxes stay on the server's thread; a route check the job asks is admitted there
   and runs in the request thread as any other. It answers 501 when the job cannot run there,
-  and the planner then runs it itself. A session or route check the job asks from within one
-  of its sessions is refused with 409: the session holds the queue's turn until its job ends,
-  so the job would wait for itself.
+  and the planner then runs it itself, and 503 without running it when the request was
+  aborted before it was asked. A session of the job runs on the chart index in use when its
+  turn in the queue comes, so a session that waited while a new index replaced the old one
+  runs on the new one. A session or route check the job asks from within one of its sessions
+  is refused with 409: the session holds the queue's turn until its job ends, so the job
+  would wait for itself.
 - **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
   under Route check. Off, the work runs on the server's thread as in 0.13.0.
 

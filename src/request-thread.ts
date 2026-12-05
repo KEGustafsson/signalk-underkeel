@@ -62,6 +62,14 @@ export interface HostServe {
   routeCheck(body: unknown, signal: AbortSignal): Promise<ApiReply>;
 }
 
+/** The answer to a hosted job whose request was aborted. */
+export const abortedHost = (signal: AbortSignal) =>
+  ({
+    ok: false,
+    status: 503,
+    error: signal.reason instanceof Error ? signal.reason.message : "request aborted"
+  }) as const;
+
 /** The thread did the work, or died doing it. */
 export type ThreadResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -170,6 +178,10 @@ export class RequestThread {
    * job's own error when it throws.
    */
   async host<T>(job: HostedJob, serve: HostServe, signal: AbortSignal): Promise<SessionResult<T>> {
+    if (signal.aborted) {
+      // Not posted: the thread would call the function before it heard of the abort.
+      return abortedHost(signal);
+    }
     const h = this.port();
     const started =
       h &&
@@ -185,8 +197,7 @@ export class RequestThread {
     }
     const o = await started;
     if (signal.aborted) {
-      const why = signal.reason instanceof Error ? signal.reason.message : "request aborted";
-      return { ok: false, status: 503, error: why };
+      return abortedHost(signal);
     }
     if ("lost" in o) {
       return { ok: false, status: 503, error: `the request thread stopped (${o.lost}); try again` };

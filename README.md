@@ -557,7 +557,8 @@ With `offload(job, signal)` (feature `offload`) a planner runs a function of its
 plugin's request thread: `job.module` is required there and its export called with a planning
 API whose sessions run in the thread. The planner's search then leaves the server's thread. Each
 session is still admitted and queued on the server's thread, and the route check is the same
-service. `offload` answers 501 when the job cannot run there, and the planner runs it itself. A
+service. A session of the job runs on the chart index in use when its turn in the queue comes.
+`offload` answers 501 when the job cannot run there, and the planner runs it itself. A
 session holds the queue's turn until its job ends, so a session or route check asked from
 within a session's job is refused with 409 in the thread; asked there on the server's thread it
 waits for that turn.

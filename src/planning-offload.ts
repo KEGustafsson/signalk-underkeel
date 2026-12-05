@@ -4,6 +4,7 @@ import type { Admitted, PlanningApiV1 } from "./planning-api";
 import { admitted } from "./planning-api";
 import type { ApiSnapshot, SessionDescribed } from "./request-thread-protocol";
 import { describe } from "./request-thread-protocol";
+import { abortedHost } from "./request-thread";
 import type { RouteServiceDeps } from "./route-service";
 import { routeCheck } from "./route-service";
 
@@ -12,7 +13,10 @@ import { routeCheck } from "./route-service";
  * thread with a planning API whose sessions run there. The planner's search, the box and leg
  * queries it makes and the rasters it reads all leave the server's thread; admission, the
  * request queue and planning boxes stay on it. A route check the job asks is this service's:
- * admitted and queued on the server's thread, its work done in the request thread.
+ * admitted and queued on the server's thread, its work done in the request thread. A session
+ * of the job runs on the index in use when its turn in the queue comes, not the one of its
+ * admission: the thread opens an index by its file, and a file replaced during the wait is
+ * not to be opened.
  */
 
 const NOT_HERE = (error: string) => ({ ok: false, status: 501, error }) as const;
@@ -33,6 +37,11 @@ export function offloadOver(
   api: () => ApiSnapshot
 ): NonNullable<PlanningApiV1["offload"]> {
   return (job, signal) => {
+    // Before anything else: an aborted request is answered 503 whether or not a thread is to
+    // be had, and its function is never called.
+    if (signal.aborted) {
+      return Promise.resolve(abortedHost(signal));
+    }
     const d = deps();
     const thread = d.thread?.();
     if (!thread) {
@@ -46,14 +55,16 @@ export function offloadOver(
       job,
       {
         snapshot: api,
-        session: (params, s, run) =>
-          admitted(deps, params, s, (a) => {
+        session: (params, s, run) => {
+          const hand = (a: Admitted): Promise<void> => {
             const desc = sessionAsValues(a);
             if (!desc) {
               throw new Error(NO_PLAN);
             }
             return run(a.index, desc);
-          }),
+          };
+          return admitted(deps, params, s, hand, true);
+        },
         routeCheck: (body, s) => routeCheck(body, deps(), s)
       },
       signal

@@ -215,6 +215,13 @@ async function turns(n = 5): Promise<void> {
   }
 }
 
+/** Resolves once the first thread of `w` was sent a session admitted: its turn is held. */
+async function sessionHeld(w: World): Promise<void> {
+  while (!w.loops[0]?.sent.some((m) => m.t === "session" && m.admitted.ok)) {
+    await turns(1);
+  }
+}
+
 interface World {
   deps: RouteServiceDeps;
   api: PlanningApiV1;
@@ -281,6 +288,8 @@ function world(over: Partial<RouteServiceDeps> = {}): World {
   worlds.push(w);
   return w;
 }
+
+type Verdicts = Awaited<ReturnType<typeof JOBS.verdicts>>;
 
 const job = (name: keyof typeof JOBS, args?: unknown) => ({ module: "/jobs.js", name, args });
 
@@ -465,19 +474,34 @@ describe("a hosted job", () => {
     const w = world();
     const client = new AbortController();
     const pending = w.api.offload?.(job("waits"), client.signal);
-    for (let i = 0; i < 5; i++) {
-      await new Promise((r) => setImmediate(r));
-    }
+    await sessionHeld(w);
     client.abort(new Error("client went away"));
     expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
     expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
-    // Aborted before its session's turn came: the session is refused, never run.
+  });
+
+  test("aborted before it is asked answers 503, thread or none, and is never sent to one", async () => {
+    const w = world();
     const early = new AbortController();
     early.abort(new Error("gone at once"));
-    expect(await w.api.offload?.(job("waits"), early.signal)).toEqual({
+    const gone = { ok: false, status: 503, error: "gone at once" };
+    expect(await w.api.offload?.(job("idles"), early.signal)).toEqual(gone);
+    // 501 would have the caller run it itself.
+    expect(await w.inline.offload?.(job("idles"), early.signal)).toEqual(gone);
+    // The thread posts nothing for one either: its function would be called before the abort
+    // was heard there.
+    const unasked = (): never => {
+      throw new Error("not asked");
+    };
+    const serve = { snapshot: unasked, session: unasked, routeCheck: unasked };
+    expect(await w.thread.host(job("idles"), serve, early.signal)).toEqual(gone);
+    expect(w.loops).toHaveLength(0);
+    const unnamed = new AbortController();
+    unnamed.abort("no reason given");
+    expect(await w.api.offload?.(job("idles"), unnamed.signal)).toEqual({
       ok: false,
       status: 503,
-      error: "gone at once"
+      error: "request aborted"
     });
   });
 
@@ -743,6 +767,72 @@ describe("a hosted job", () => {
     }
   });
 
+  test("whose session waited in the queue runs on the index in use when its turn came", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));
+    try {
+      saveChartIndex(dir, fixtureIndex());
+      const w = world();
+      let index: RouteServiceDeps["index"] = loadChartIndex(dir);
+      let indexReason: string | undefined;
+      const api = planningApi(() => ({ ...w.deps, index, indexReason }), "test");
+      const asked: Asked = {
+        params: PARAMS,
+        boxes: fc.sample(small, { numRuns: 20, seed: 3 }),
+        legs: fc.sample(small, { numRuns: 20, seed: 4 })
+      };
+      /** Asks the job while another request holds the turn, and changes the index meanwhile. */
+      const across = async (change: () => void) => {
+        const queue = w.deps.queue;
+        let leave = (): void => undefined;
+        const left = new Promise<void>((resolve) => (leave = resolve));
+        const holder = queue.run(NEVER, async () => {
+          await left;
+          return { status: 200, body: null };
+        });
+        const run = queue.run.bind(queue);
+        const waiting = new Promise<void>((resolve) => {
+          queue.run = (signal, work) => {
+            queue.run = run;
+            resolve();
+            return run(signal, work);
+          };
+        });
+        const pending = api.offload?.<Verdicts>(job("verdicts", asked), NEVER);
+        await waiting;
+        change();
+        leave();
+        await holder;
+        return pending;
+      };
+      const here = await JOBS.verdicts({ api: w.inline, signal: NEVER }, asked);
+      expect(here.ok).toBe(true);
+      // A new build replaced the file of the index the session was admitted on.
+      const swapped = await across(() => {
+        const file = path.join(dir, "pyramid.bin");
+        fs.writeFileSync(file, Buffer.concat([fs.readFileSync(file), Buffer.alloc(8)]));
+        index = w.deps.index;
+      });
+      // Less the work: a raster kept for the server's index by an earlier test costs less.
+      const answers = (v: Verdicts | undefined): unknown =>
+        v?.ok ? { ...v.value, work: 0, raster: { ...v.value.raster, work: 0 } } : v;
+      expect(swapped?.ok && answers(swapped.value)).toEqual(answers(here));
+      // None in use when the turn comes: refused with the reason, and nothing sent to run.
+      const none = await across(() => {
+        index = undefined;
+        indexReason = "the chart box is being rebuilt";
+      });
+      expect(none).toEqual({
+        ok: true,
+        value: { ok: false, status: 503, error: "the chart box is being rebuilt" }
+      });
+      const sessions = w.loops[0]?.sent.filter((m) => m.t === "session" && m.admitted.ok);
+      expect(sessions).toHaveLength(1);
+      expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("whose session's admission cannot be posted is refused, and the index stays held", async () => {
     const w = world();
     expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
@@ -771,9 +861,8 @@ describe("a hosted job", () => {
   test("lost with its thread answers 503, and its session's turn in the queue ends", async () => {
     const w = world();
     const pending = w.api.offload?.(job("waits"), NEVER);
-    for (let i = 0; i < 5; i++) {
-      await new Promise((r) => setImmediate(r));
-    }
+    // Not before its session holds the turn: a job lost earlier would answer the same.
+    await sessionHeld(w);
     w.loops[0]?.die(1);
     expect(await pending).toEqual({
       ok: false,

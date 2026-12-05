@@ -2506,7 +2506,17 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   `session` is admitted and queued on the server's thread and run in the thread, whose
   `routeCheck` is this service, and which has no `prepare` or `survey`. The planner hands its
   whole plan over, so the search and the squares, rasters and legs it asks cross no thread
-  boundary. Every offered leg is still proved by the route check (its invariant 1).
+  boundary. Every offered leg is still proved by the route check (its invariant 1). A request
+  aborted before it is asked answers 503 before any other check and is never posted: the
+  thread would call the function before it heard of the abort, and 501 would have the planner
+  run it itself.
+- **A hosted session's index is the one in use at its turn.** A session on the server's thread
+  and a route check run on the index of their admission, whatever replaced it while they
+  waited in the queue: the object is still whole in memory there. The thread opens an index by
+  its file, and a file replaced during the wait is not to be opened, so a hosted job's session
+  reads what `deps` gives when its turn comes, index and input checked again: 503 when none is
+  in use then, with the reason. A route check of the admission's index whose file was replaced
+  runs on the server's thread, as above.
 - **Nothing asked from within a session.** A session holds the queue's turn until its job ends,
   so a job that awaits a session or route check asked from within it waits for itself. In the
   thread such a request is refused with 409 and never reaches the queue; the thread knows the
