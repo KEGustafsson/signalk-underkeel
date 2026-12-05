@@ -1,0 +1,75 @@
+import type { Bbox } from "./ingest/wfs";
+import { levelPlanOf } from "./model/level-plan";
+import type { Admitted, PlanningApiV1 } from "./planning-api";
+import { admitted } from "./planning-api";
+import type { ApiSnapshot, SessionDescribed } from "./request-thread-protocol";
+import { describe } from "./request-thread-protocol";
+import type { RouteServiceDeps } from "./route-service";
+import { routeCheck } from "./route-service";
+
+/**
+ * `PlanningApiV1.offload` (feature "offload", plan §6): a planner's function run in the request
+ * thread with a planning API whose sessions run there. The planner's search, the box and leg
+ * queries it makes and the rasters it reads all leave the server's thread; admission, the
+ * request queue, planning boxes and the route check that proves each offered leg stay on it.
+ */
+
+const NOT_HERE = (error: string) => ({ ok: false, status: 501, error }) as const;
+const NO_PLAN = "the water-level source cannot be handed to the request thread";
+
+/** The session `a` was admitted with, as values; undefined when its water levels have no plan. */
+function sessionAsValues(a: Admitted): SessionDescribed | undefined {
+  const d = describe(a.input, a.deps.now());
+  return d && { ...d, params: a.params, tracks: a.deps.ownTracks?.() ?? [] };
+}
+
+/**
+ * `offload` over what `deps` gives: the same index, levels and queue as `session` and
+ * `routeCheck` over them. `api` is what the job's planning API answers without work.
+ */
+export function offloadOver(
+  deps: () => RouteServiceDeps,
+  api: () => ApiSnapshot
+): NonNullable<PlanningApiV1["offload"]> {
+  return (job, signal) => {
+    const d = deps();
+    const thread = d.thread?.();
+    if (!thread) {
+      return Promise.resolve(NOT_HERE("no request thread to run the job in"));
+    }
+    // Asked before anything runs, so a job is never left half done on a level it cannot take.
+    if (!levelPlanOf(d.waterLevel) || (d.highWater && !levelPlanOf(d.highWater))) {
+      return Promise.resolve(NOT_HERE(NO_PLAN));
+    }
+    return thread.host(
+      job,
+      {
+        snapshot: api,
+        session: (params, s, run) =>
+          admitted(deps, params, s, (a) => {
+            const desc = sessionAsValues(a);
+            if (!desc) {
+              throw new Error(NO_PLAN);
+            }
+            return run(a.index, desc);
+          }),
+        routeCheck: (body, s) => routeCheck(body, deps(), s)
+      },
+      signal
+    );
+  };
+}
+
+/** What the planning API over `deps` answers without work, with `coverage` as its index's box. */
+export function snapshotOf(
+  base: Pick<PlanningApiV1, "provider" | "features" | "unavailable" | "defaults">,
+  coverage: () => Bbox | undefined
+): () => ApiSnapshot {
+  return () => ({
+    provider: base.provider,
+    features: [...base.features],
+    unavailable: base.unavailable(),
+    coverage: coverage(),
+    defaults: base.defaults()
+  });
+}

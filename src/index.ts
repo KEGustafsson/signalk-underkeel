@@ -23,6 +23,7 @@ import { PilotageService } from "./pilotage-watch";
 import type { PluginState } from "./api-wiring";
 import { apiFor, routeDepsFor } from "./api-wiring";
 import { planningApi, registerPlanningApi } from "./planning-api";
+import { RequestThread, spawnRequestThread } from "./request-thread";
 import { RequestQueue } from "./route-service";
 import { stoppedNotification } from "./notifications";
 import { loadZones } from "./zones";
@@ -74,8 +75,17 @@ function pilotageFor(
   return p;
 }
 
+/** The request thread, when it is on: started at the first request it can take, not here. */
+function requestThreadFor(app: ServerAPI, config: PluginConfig): RequestThread | undefined {
+  return config.routeCheck.ownThread
+    ? new RequestThread(spawnRequestThread, (m) => app.error(m))
+    : undefined;
+}
+
 function stopPlugin(app: ServerAPI, clock: Clock, state: PluginState): void {
   state.requests.abortAll("plugin stopped");
+  state.thread?.stop();
+  state.thread = undefined;
   state.planning?.stop();
   state.planning = undefined;
   state.wfs?.stop();
@@ -282,6 +292,7 @@ export = function underkeel(
       monitor.start();
       Object.assign(state, { config, load, monitor, acks, livechart, wfs, zoneErrors: [] });
       Object.assign(state, { planning, pilotage, options: migration.config, restart });
+      state.thread = requestThreadFor(app, config);
       if ("load" in plan) {
         wfs?.start();
       } else {

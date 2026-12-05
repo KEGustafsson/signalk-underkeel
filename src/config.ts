@@ -80,6 +80,11 @@ export interface PluginConfig {
      * none, metres: a planned value, never the wave sensor of the moment (`model/allowances.ts`).
      */
     waveHeight: number;
+    /**
+     * Route checks, repairs, departure windows and a planner's searches run in a worker thread
+     * of their own rather than on the server's (`request-thread.ts`); undefined reads as true.
+     */
+    ownThread: boolean;
   };
 }
 
@@ -320,7 +325,8 @@ export function parseConfig(raw: unknown): PluginConfig {
         LIMITS.minProbability,
         LIMITS.maxProbability
       ),
-      waveHeight: num(rc.waveHeight, DEFAULT_ROUTE_CHECK.waveHeight, 0, LIMITS.maxWaveHeight)
+      waveHeight: num(rc.waveHeight, DEFAULT_ROUTE_CHECK.waveHeight, 0, LIMITS.maxWaveHeight),
+      ownThread: rc.ownThread !== false
     }
   };
 }

@@ -1,20 +1,19 @@
 import type { ApiReply } from "./api/routes";
-import { checkFootprint, checkLeg } from "./engine/route-check";
-import { areaKm2, grownBox } from "./planning-geometry";
 import type { RouteCheckInput } from "./engine/route-check";
 import type { LonLat } from "./foundation/geo";
-import { EARTH_RADIUS, haversine } from "./foundation/geo";
 import type { CellInfo } from "./ingest/cells";
 import type { Bbox } from "./ingest/wfs";
 import type { HeldBox, PlanningBoxes } from "./planning-box";
 import { carryAdjustments, holds, regionError } from "./planning-box";
 import { inRegion } from "./planning-levels";
-import { type ChartObject, sessionObjects } from "./planning-objects";
+import type { ChartObject } from "./planning-objects";
 import type { Raster } from "./planning-raster";
-import { sessionRaster } from "./planning-raster";
+import { offloadOver, snapshotOf } from "./planning-offload";
+import { sessionFor } from "./planning-session";
+import type { HostedJob } from "./request-thread-protocol";
 import type { RouteQueue, RouteServiceDeps } from "./route-service";
-import { routeCheck, vesselFor } from "./route-service";
-import { heldBox } from "./engine/held-box";
+import { pauseFor, routeCheck, vesselFor } from "./route-service";
+import type { ChartIndex } from "./spatial/chart-index";
 import { FALLBACK_HULL, hullBuffer } from "./model/vessel";
 import type { SurveyResult } from "./planning-survey";
 import { corridorError, surveyOver } from "./planning-survey";
@@ -113,8 +112,12 @@ export interface Prepared {
   routeCheck(body: unknown, signal: AbortSignal): Promise<ApiReply>;
   /** Frees a planning box early; its sessions then answer 503. Nothing for the other kinds. */
   release(): void;
+  /** `offload` over this index: the job's API has this index's sessions and route check. */
+  offload?<T>(job: HostedJob, signal: AbortSignal): Promise<SessionResult<T>>;
 }
 
+export type { HostedJob } from "./request-thread-protocol";
+export type { Host } from "./request-thread-runtime";
 export type { Survey } from "./survey";
 export type { SurveyResult } from "./planning-survey";
 
@@ -122,7 +125,15 @@ export type PrepareResult =
   { ok: true; value: Prepared } | { ok: false; status: number; error: string };
 
 /** What this provider adds to version 1, for a planner to test before it calls it. */
-export const FEATURES = ["prepare", "corridor", "survey", "objects", "raster", "held"] as const;
+export const FEATURES = [
+  "prepare",
+  "corridor",
+  "survey",
+  "objects",
+  "raster",
+  "held",
+  "offload"
+] as const;
 
 export interface PlanningApiV1 {
   readonly version: 1;
@@ -185,22 +196,26 @@ export interface PlanningApiV1 {
    * can survey, 503 when it fails.
    */
   survey?(region: Bbox, cellMetres: number, signal: AbortSignal): Promise<SurveyResult>;
+  /**
+   * Runs a function of the caller's in underkeel's request thread, off the server's own
+   * (feature "offload", `request-thread.ts`): `job.module` is required there and its export
+   * `job.name` ("default" when absent) called with `({ api, signal }, job.args)`; what it
+   * resolves to is the value, copied back. `api` is this API as the thread serves it: `session`
+   * is admitted and queued on the server's thread as ever and its job runs in the thread, on the
+   * index, the water levels and the living chart's soundings as they stood when its turn came;
+   * `routeCheck` is this service; `prepare` and `survey` are not there. Arguments and value are
+   * structured-cloned, so neither holds a function.
+   *
+   * 501 when the job cannot run there and nothing ran (no thread on this install, a water-level
+   * source that cannot be handed over): the caller runs it itself. 503 when the request was
+   * aborted or the thread died, 500 with the function's own error when it throws.
+   */
+  offload?<T>(job: HostedJob, signal: AbortSignal): Promise<SessionResult<T>>;
 }
 
-/**
- * A box's area with its buffer, and a leg's corridor, may be at most this, km²: their
- * queries run without a pause and cost about their area.
- */
-export const MAX_BOX_KM2 = 25;
+export { MAX_BOX_KM2 } from "./planning-session";
 
 export { greatCircleBulge, grownBox } from "./planning-geometry";
-
-function pauseFor(signal: AbortSignal): () => Promise<void> {
-  return () =>
-    new Promise((resolve, reject) =>
-      setImmediate(() => (signal.aborted ? reject(signal.reason) : resolve()))
-    );
-}
 
 function inputFor(deps: RouteServiceDeps, p: SessionParams): RouteCheckInput | string {
   const vessel = vesselFor(p, deps);
@@ -223,99 +238,62 @@ function inputFor(deps: RouteServiceDeps, p: SessionParams): RouteCheckInput | s
   };
 }
 
-/** A session over the index in use; its verdicts hold for every instant in `window`. */
-function sessionFor(
-  deps: RouteServiceDeps,
-  index: NonNullable<RouteServiceDeps["index"]>,
-  input: RouteCheckInput,
-  p: SessionParams,
-  signal: AbortSignal
-): Session {
-  const halfWidth = input.xteLimit + input.hullBuffer;
-  const whole: Window = { start: p.departure, end: p.until };
-  let work = 0;
-  return {
-    halfWidth,
-    box(sw, ne, window = whole) {
-      const ring = grownBox(sw, ne, halfWidth);
-      if (areaKm2(ring) > MAX_BOX_KM2) {
-        throw new RangeError(`box over ${MAX_BOX_KM2} km² with its buffer`);
-      }
-      const v = heldBox(index, input, ring, p.speed, window);
-      work += v.work;
-      return { status: v.status, risk: v.risk, flags: v.flags, worst: v.worst };
-    },
-    segment(a, b, window = whole) {
-      // Its corridor queries run without a pause, so a leg is bounded as a box is.
-      if (((haversine(a, b) + 2 * halfWidth) * 2 * halfWidth) / 1e6 > MAX_BOX_KM2) {
-        throw new RangeError(`leg corridor over ${MAX_BOX_KM2} km²`);
-      }
-      // The leg's own level is the window's lowest, whatever its arrival time.
-      const high = deps.highWater;
-      const leg = {
-        ...input,
-        coordinates: [a, b],
-        waterLevel: () => level(window, [a, b]),
-        // The leg's clearances at the window's highest water, whatever its arrival time.
-        ...(high && { highWater: () => high(window.start, window.end, [a, b]) })
-      };
-      const c = checkLeg(index, leg, 0, window.start);
-      work += c.work;
-      return {
-        status: c.leg.status,
-        risk: c.leg.risk,
-        flags: c.leg.flags,
-        worst: c.leg.worst?.position
-      };
-    },
-    objects: (sw, ne) =>
-      sessionObjects(index, deps.ownTracks?.() ?? [], sw, ne, (at) => level(whole, at)),
-    rasterZoom: index.pyramid.leafZoom,
-    raster(x0, y0, cols, rows) {
-      const r = sessionRaster(index, input, whole, { x0, y0, cols, rows });
-      work += r.work;
-      return r;
-    },
-    work: () => work,
-    pause: pauseFor(signal)
-  };
-  function level(window: Window, at: readonly LonLat[]) {
-    return deps.waterLevel(window.start, window.end, at);
+/** What a session runs with once its turn in the queue comes: the values checked at admission. */
+export interface Admitted {
+  deps: RouteServiceDeps;
+  index: ChartIndex;
+  input: RouteCheckInput;
+  params: SessionParams;
+  /** Aborts when the caller's signal does or the plugin stops. */
+  signal: AbortSignal;
+}
+
+/**
+ * Admits a session over the index `deps` gives now and runs `run` at its turn in the request
+ * queue: 503 without an index, 400 for bad parameters, 422 without a draft.
+ */
+export async function admitted<T>(
+  deps: () => RouteServiceDeps,
+  params: SessionParams,
+  signal: AbortSignal,
+  run: (a: Admitted) => Promise<T>
+): Promise<SessionResult<T>> {
+  const d = deps();
+  if (!d.index) {
+    return { ok: false, status: 503, error: d.indexReason ?? "no chart index loaded" };
   }
+  // One copy at admission: the job, after its wait in the queue, uses the values checked.
+  const p = { ...params };
+  const bad = paramsError(
+    p,
+    p.probability ?? d.config.routeCheck.probability,
+    p.xteLimit ?? d.config.routeCheck.xteLimit
+  );
+  if (bad) {
+    return { ok: false, status: 400, error: bad };
+  }
+  const input = inputFor(d, p);
+  if (typeof input === "string") {
+    return { ok: false, status: 422, error: input };
+  }
+  const index = d.index;
+  const scoped = AbortSignal.any([signal, d.queue.stopSignal]);
+  let value: { v: T } | undefined;
+  const reply = await d.queue.run(scoped, async (s) => {
+    value = { v: await run({ deps: d, index, input, params: p, signal: s }) };
+    return { status: 200, body: null };
+  });
+  return value && reply.status === 200
+    ? { ok: true, value: value.v }
+    : { ok: false, status: reply.status, error: errorOf(reply) };
 }
 
 /** `session` over the index `deps` gives at admission. */
 function sessionOver(deps: () => RouteServiceDeps): PlanningApiV1["session"] {
-  return async (params, signal, job) => {
-    const d = deps();
-    if (!d.index) {
-      return { ok: false, status: 503, error: d.indexReason ?? "no chart index loaded" };
-    }
-    // One copy at admission: the job, after its wait in the queue, uses the values checked.
-    const p = { ...params };
-    const bad = paramsError(
-      p,
-      p.probability ?? d.config.routeCheck.probability,
-      p.xteLimit ?? d.config.routeCheck.xteLimit
+  return (params, signal, job) =>
+    admitted(deps, params, signal, (a) =>
+      job(sessionFor(a.deps, a.index, a.input, a.params, pauseFor(a.signal)))
     );
-    if (bad) {
-      return { ok: false, status: 400, error: bad };
-    }
-    const input = inputFor(d, p);
-    if (typeof input === "string") {
-      return { ok: false, status: 422, error: input };
-    }
-    const index = d.index;
-    const scoped = AbortSignal.any([signal, d.queue.stopSignal]);
-    let value: { v: Awaited<ReturnType<typeof job>> } | undefined;
-    const reply = await d.queue.run(scoped, async (s) => {
-      value = { v: await job(sessionFor(d, index, input, p, s)) };
-      return { status: 200, body: null };
-    });
-    return value && reply.status === 200
-      ? { ok: true, value: value.v }
-      : { ok: false, status: reply.status, error: errorOf(reply) };
-  };
 }
 
 /** `box` less the band inside its edge where a query still reads past it. */
@@ -406,6 +384,7 @@ const noop = (): void => undefined;
  * and released, when the request was aborted while they were fetched.
  */
 async function preparedIn(
+  base: PlanningApiV1,
   over: () => RouteServiceDeps,
   region: Bbox,
   box: { cells?: readonly CellInfo[]; coverage: Bbox | undefined; release: () => void },
@@ -416,10 +395,11 @@ async function preparedIn(
     box.release();
     return ABORTED;
   }
-  return { ok: true, value: preparedOver(levelled, box.coverage, box.release) };
+  return { ok: true, value: preparedOver(base, levelled, box.coverage, box.release) };
 }
 
 function preparedOver(
+  base: PlanningApiV1,
   deps: () => RouteServiceDeps,
   coverage: Bbox | undefined,
   release: () => void
@@ -428,7 +408,64 @@ function preparedOver(
     coverage,
     session: sessionOver(deps),
     routeCheck: (body, signal) => routeCheck(body, deps(), signal),
-    release
+    release,
+    offload: offloadOver(
+      deps,
+      snapshotOf(base, () => coverage)
+    )
+  };
+}
+
+/** `PlanningApiV1.prepare` of `api`, over what `deps` and `boxes` give. */
+function prepareOver(
+  api: PlanningApiV1,
+  deps: () => RouteServiceDeps,
+  boxes: () => PlanningBoxes | undefined
+): PlanningApiV1["prepare"] {
+  return async (region, signal, corridor, how) => {
+    const bad =
+      regionError(region) ?? (corridor === undefined ? undefined : corridorError(region, corridor));
+    if (bad) {
+      return { ok: false, status: 400, error: bad };
+    }
+    if (signal.aborted) {
+      return ABORTED;
+    }
+    const r: Bbox = [region[0], region[1], region[2], region[3]];
+    const d = deps();
+    if (!d.index) {
+      return { ok: false, status: 503, error: d.indexReason ?? "no chart index loaded" };
+    }
+    const box = boxOf(d);
+    if (box === undefined || boxHolds(box, r)) {
+      const whole = { coverage: box, release: noop };
+      return preparedIn(api, onIndexInUse(deps, r, box), r, whole, signal);
+    }
+    const b = boxes();
+    if (!b) {
+      return {
+        ok: false,
+        status: 503,
+        error:
+          "the region lies outside the chart box around the vessel, and no planning box can be built"
+      };
+    }
+    const parts = corridor?.map((p): Bbox => [p[0], p[1], p[2], p[3]]);
+    const got =
+      how?.held === true
+        ? await b.heldFor(r, signal, parts)
+        : await b.prepare(r, signal, undefined, parts);
+    if (!got.ok) {
+      return got;
+    }
+    const { held } = got;
+    const release = (): void => {
+      if (b.current() === held) {
+        b.release();
+      }
+    };
+    const built = { cells: held.index.catalogue.cells, coverage: held.bbox, release };
+    return preparedIn(api, onPlanningBox(deps, held, b), r, built, signal);
   };
 }
 
@@ -437,7 +474,7 @@ export function planningApi(
   provider: string,
   boxes: () => PlanningBoxes | undefined = () => undefined
 ): PlanningApiV1 {
-  return {
+  const api: PlanningApiV1 = {
     version: 1,
     provider,
     features: FEATURES,
@@ -462,53 +499,14 @@ export function planningApi(
     session: sessionOver(deps),
     routeCheck: (body, signal) => routeCheck(body, deps(), signal),
     survey: surveyOver(boxes),
-    async prepare(region, signal, corridor, how) {
-      const bad =
-        regionError(region) ??
-        (corridor === undefined ? undefined : corridorError(region, corridor));
-      if (bad) {
-        return { ok: false, status: 400, error: bad };
-      }
-      if (signal.aborted) {
-        return ABORTED;
-      }
-      const r: Bbox = [region[0], region[1], region[2], region[3]];
-      const d = deps();
-      if (!d.index) {
-        return { ok: false, status: 503, error: d.indexReason ?? "no chart index loaded" };
-      }
-      const box = boxOf(d);
-      if (box === undefined || boxHolds(box, r)) {
-        const whole = { coverage: box, release: noop };
-        return preparedIn(onIndexInUse(deps, r, box), r, whole, signal);
-      }
-      const b = boxes();
-      if (!b) {
-        return {
-          ok: false,
-          status: 503,
-          error:
-            "the region lies outside the chart box around the vessel, and no planning box can be built"
-        };
-      }
-      const parts = corridor?.map((p): Bbox => [p[0], p[1], p[2], p[3]]);
-      const got =
-        how?.held === true
-          ? await b.heldFor(r, signal, parts)
-          : await b.prepare(r, signal, undefined, parts);
-      if (!got.ok) {
-        return got;
-      }
-      const { held } = got;
-      const release = (): void => {
-        if (b.current() === held) {
-          b.release();
-        }
-      };
-      const built = { cells: held.index.catalogue.cells, coverage: held.bbox, release };
-      return preparedIn(onPlanningBox(deps, held, b), r, built, signal);
-    }
+    offload: (job, signal) =>
+      offloadOver(
+        deps,
+        snapshotOf(api, () => deps().chartBox?.())
+      )(job, signal),
+    prepare: (...args) => prepareOver(api, deps, boxes)(...args)
   };
+  return api;
 }
 
 function errorOf(reply: ApiReply): string {

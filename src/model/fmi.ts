@@ -81,13 +81,13 @@ const REQUEST_TIMEOUT_MS = 15000;
 
 type Series = [t: number, h: number][];
 
-interface Forecast {
+export interface Forecast {
   fetchedAt: number;
   position: LonLat;
   series: Record<LevelSeries, Series>;
 }
 
-interface Observation {
+export interface Observation {
   station: Station;
   km: number;
   latest: Partial<Record<LevelSeries, { t: number; h: number }>>;
@@ -163,6 +163,18 @@ function query(base: string, params: Record<string, string>): string {
 /** FMI answered a request with an error status. */
 class Refused extends Error {}
 
+/** What an `FmiProvider` holds (`ProviderState`): its last forecast and observation. */
+export interface FmiState {
+  kind: "fmi";
+  forecast?: Forecast;
+  observation?: Observation;
+  error?: string;
+  fetches: number;
+}
+
+/** The fetch of a provider made from a state: it asks FMI nothing. */
+const NO_FETCH: FetchLike = () => Promise.reject(new Error("a copied forecast is not refreshed"));
+
 export class FmiProvider implements WaterLevelProvider {
   readonly id = "fmi";
   readonly reference = "series";
@@ -178,6 +190,28 @@ export class FmiProvider implements WaterLevelProvider {
     private readonly fetch: FetchLike,
     private readonly base = BASE_URL
   ) {}
+
+  /** A provider holding what `state` says; it fetches nothing (`update` does nothing). */
+  static of(state: FmiState): FmiProvider {
+    const p = new FmiProvider(NO_FETCH);
+    p.forecast = state.forecast;
+    p.observation = state.observation;
+    p.error = state.error;
+    p.fetches = state.fetches;
+    p.abort();
+    return p;
+  }
+
+  /** The forecast and observation held, shared, not copied: neither is written after it is set. */
+  state(): FmiState {
+    return {
+      kind: "fmi",
+      ...(this.forecast && { forecast: this.forecast }),
+      ...(this.observation && { observation: this.observation }),
+      ...(this.error !== undefined && { error: this.error }),
+      fetches: this.fetches
+    };
+  }
 
   /** Cancels any request in flight; later updates do nothing. */
   abort(): void {

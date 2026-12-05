@@ -1,0 +1,283 @@
+import type { ApiReply } from "./api/routes";
+import { departureWindow } from "./engine/departure-window";
+import type { RouteCheckInput } from "./engine/route-check";
+import { checkRouteYielding } from "./engine/route-check";
+import { DEFAULT_REPAIR, repairRoute } from "./engine/route-repair";
+import { levelOf } from "./model/level-plan";
+import type { PlanningApiV1, SessionResult } from "./planning-api";
+import type { SessionSources } from "./planning-session";
+import { sessionFor } from "./planning-session";
+import type {
+  ApiSnapshot,
+  Described,
+  FromThread,
+  MountRef,
+  Port,
+  ToThread
+} from "./request-thread-protocol";
+import type { CacheOptions } from "./spatial/block-cache";
+import { DEFAULT_CACHE } from "./spatial/block-cache";
+import type { ChartIndex } from "./spatial/chart-index";
+import { mountedIndex } from "./spatial/index-mount";
+
+/**
+ * The request thread's side (plan §6): route checks, repairs, departure windows and hosted
+ * planning jobs, run on indexes mounted from the server's thread and water levels made from
+ * its plans. It runs the same engine functions the server's thread runs inline, and holds no
+ * state of its own that an answer depends on.
+ */
+
+/**
+ * A block is read where a query reaches it, whatever its size: this thread may wait for the
+ * disk, and no query then reads a stand-in for a block that is on it.
+ */
+export const THREAD_CACHE: CacheOptions = { ...DEFAULT_CACHE, syncBytes: Infinity };
+
+/** What a hosted function is called with. */
+export interface Host {
+  /** The planning API as this thread serves it: sessions run here, `prepare` is refused. */
+  api: PlanningApiV1;
+  /** Aborts when the request does. */
+  signal: AbortSignal;
+}
+
+export interface RuntimeOptions {
+  cache?: CacheOptions;
+  /** Loads a hosted job's module; `require` by default. */
+  load?: (module: string) => unknown;
+}
+
+type Admitted = Extract<ToThread, { t: "session" }>;
+type Reply = Extract<ToThread, { t: "reply" }>;
+
+class Unmounted extends Error {}
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** The features a hosted job's API serves: the main thread's less what only it can do. */
+const MAIN_ONLY = new Set(["prepare", "corridor", "survey", "held", "offload"]);
+
+/** One job's abort flag as a signal, and the pause that reads it. */
+function stopOf(abort: SharedArrayBuffer): { signal: AbortSignal; pause: () => Promise<void> } {
+  const flag = new Int32Array(abort);
+  const stop = new AbortController();
+  const check = (): boolean => {
+    if (!stop.signal.aborted && Atomics.load(flag, 0) !== 0) {
+      stop.abort(new Error("request aborted"));
+    }
+    return stop.signal.aborted;
+  };
+  return {
+    signal: stop.signal,
+    // A real turn of the event loop: messages arrive and the block cache trims in it.
+    pause: () =>
+      new Promise((resolve, reject) =>
+        setImmediate(() => (check() ? reject(stop.signal.reason) : resolve()))
+      )
+  };
+}
+
+type RunJob = Extract<ToThread, { t: "run" }>;
+type HostJob = Extract<ToThread, { t: "host" }>;
+type Stop = ReturnType<typeof stopOf>;
+type SessionArgs = Parameters<PlanningApiV1["session"]>;
+
+/** The input and the sources of a description, its clock running on from when it was made. */
+function inputOf(d: Described): { input: RouteCheckInput; src: SessionSources; now: () => number } {
+  const t0 = performance.now();
+  const now = (): number => d.now + (performance.now() - t0);
+  const waterLevel = levelOf(d.low, now);
+  const highWater = d.high && levelOf(d.high, now);
+  return {
+    input: { ...d.input, waterLevel, ...(highWater && { highWater }) },
+    src: { waterLevel, ...(highWater && { highWater }) },
+    now
+  };
+}
+
+class Runtime {
+  private readonly mounts = new Map<number, ChartIndex>();
+  private readonly sessions = new Map<number, (m: Admitted) => void>();
+  private readonly calls = new Map<number, (m: Reply) => void>();
+  private nextId = 1;
+
+  constructor(
+    private readonly port: Port<FromThread, ToThread>,
+    private readonly opts: RuntimeOptions
+  ) {}
+
+  receive(m: ToThread): void {
+    switch (m.t) {
+      case "run":
+        // In a turn of its own, so a throw before the first pause is the job's, not the port's.
+        this.finish(
+          m.id,
+          Promise.resolve().then(() => this.run(m))
+        );
+        break;
+      case "host":
+        this.finish(
+          m.id,
+          Promise.resolve().then(() => this.host(m))
+        );
+        break;
+      case "session":
+        this.sessions.get(m.sid)?.(m);
+        this.sessions.delete(m.sid);
+        break;
+      case "reply":
+        this.calls.get(m.cid)?.(m);
+        this.calls.delete(m.cid);
+        break;
+    }
+  }
+
+  private finish(id: number, work: Promise<unknown>): void {
+    work.then(
+      (value) => this.port.postMessage({ t: "done", id, ok: true, value }),
+      (err: unknown) =>
+        this.port.postMessage({
+          t: "done",
+          id,
+          ok: false,
+          error: message(err),
+          ...(err instanceof Unmounted && { unmounted: true })
+        })
+    );
+  }
+
+  private indexOf(ref: MountRef): ChartIndex {
+    for (const id of ref.drop ?? []) {
+      this.mounts.delete(id);
+    }
+    let index = this.mounts.get(ref.id);
+    if (!index) {
+      if (!ref.mount) {
+        throw new Unmounted(`chart index ${ref.id} is not held by the request thread`);
+      }
+      try {
+        index = mountedIndex(ref.mount, this.opts.cache ?? THREAD_CACHE);
+      } catch (err) {
+        throw new Unmounted(message(err));
+      }
+      this.mounts.set(ref.id, index);
+    }
+    if (ref.adjust) {
+      // Only when they changed: the raster kept for a store is keyed by their revision.
+      const to = index.pyramid.adjustments;
+      to.clear();
+      for (const [key, values] of ref.adjust) {
+        to.set(key, values);
+      }
+    }
+    return index;
+  }
+
+  private run(m: RunJob): Promise<unknown> {
+    const index = this.indexOf(m.index);
+    const { input, now } = inputOf(m.desc);
+    const { pause } = stopOf(m.abort);
+    switch (m.work.kind) {
+      case "check":
+        return checkRouteYielding(index, input, now(), pause);
+      case "repair":
+        return repairRoute(index, input, DEFAULT_REPAIR, pause);
+      case "window":
+        return departureWindow(index, input, m.work.from, m.work.to, m.work.step, pause);
+    }
+  }
+
+  private host(m: HostJob): unknown {
+    const stop = stopOf(m.abort);
+    const load = this.opts.load ?? ((file: string): unknown => require(file));
+    const fn = (load(m.job.module) as Record<string, unknown>)[m.job.name ?? "default"];
+    if (typeof fn !== "function") {
+      throw new Error(`${m.job.module} has no function ${m.job.name ?? "default"}`);
+    }
+    const hosted: Host = { api: this.apiFor(m, stop), signal: stop.signal };
+    return (fn as (host: Host, args: unknown) => unknown)(hosted, m.job.args);
+  }
+
+  /** The planning API a hosted job gets: what the server's thread answered last, and sessions here. */
+  private apiFor(m: HostJob, stop: Stop): PlanningApiV1 {
+    let snap: ApiSnapshot = m.api;
+    const taken = (api: ApiSnapshot): void => {
+      snap = api;
+    };
+    return {
+      version: 1,
+      get provider() {
+        return snap.provider;
+      },
+      get features() {
+        return snap.features.filter((f) => !MAIN_ONLY.has(f));
+      },
+      unavailable: () => snap.unavailable,
+      coverage: () => snap.coverage,
+      defaults: () => snap.defaults,
+      session: <T>(...args: SessionArgs) => this.session<T>(m.id, stop, taken, args),
+      routeCheck: async (body: unknown): Promise<ApiReply> => {
+        const cid = this.nextId++;
+        const got = await new Promise<Reply>((resolve) => {
+          this.calls.set(cid, resolve);
+          this.port.postMessage({ t: "call", id: m.id, cid, body });
+        });
+        taken(got.api);
+        if ("thrown" in got.reply) {
+          throw new Error(got.reply.thrown);
+        }
+        return got.reply;
+      },
+      prepare: () =>
+        Promise.resolve({
+          ok: false,
+          status: 501,
+          error: "an index is prepared on the server's thread, before the job is handed over"
+        })
+    };
+  }
+
+  /** A session: admitted and queued by the server's thread, its job run here at its turn. */
+  private async session<T>(
+    id: number,
+    stop: Stop,
+    taken: (api: ApiSnapshot) => void,
+    [params, signal, job]: SessionArgs
+  ): Promise<SessionResult<T>> {
+    const sid = this.nextId++;
+    const got = await new Promise<Admitted>((resolve) => {
+      this.sessions.set(sid, resolve);
+      this.port.postMessage({ t: "open", id, sid, params });
+    });
+    taken(got.api);
+    if (!got.admitted.ok) {
+      return got.admitted;
+    }
+    const pause = async (): Promise<void> => {
+      await stop.pause();
+      signal.throwIfAborted();
+    };
+    try {
+      const index = this.indexOf(got.admitted.index);
+      const { desc } = got.admitted;
+      const { input, src } = inputOf(desc);
+      const sources = { ...src, ownTracks: () => desc.tracks };
+      const s = sessionFor(sources, index, input, desc.params, pause);
+      return { ok: true, value: (await job(s)) as T };
+    } catch (err) {
+      const gone = signal.aborted ? signal : stop.signal.aborted ? stop.signal : undefined;
+      if (gone || err instanceof Unmounted) {
+        return { ok: false, status: 503, error: message(gone ? gone.reason : err) };
+      }
+      throw err;
+    } finally {
+      this.port.postMessage({ t: "close", id, sid });
+    }
+  }
+}
+
+/** Serves the thread's side of `port` until the port closes. */
+export function serveThread(port: Port<FromThread, ToThread>, opts: RuntimeOptions = {}): void {
+  const runtime = new Runtime(port, opts);
+  port.on("message", (m) => runtime.receive(m));
+}

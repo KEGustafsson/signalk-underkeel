@@ -3,8 +3,8 @@ import { gzipSync } from "zlib";
 import { tileKey } from "../foundation/geo";
 import type { CacheOptions } from "./block-cache";
 import { attachBlocks, cacheOf, DEFAULT_CACHE } from "./block-cache";
-import type { BlockReader } from "./block-reader";
-import { bufferReader, fileReader, fileReaderAsync } from "./block-reader";
+import type { BlockReader, FileSource } from "./block-reader";
+import { bufferReader, fileReader, fileReaderAs, fileReaderAsync, sourceOf } from "./block-reader";
 import type { NodeColumns } from "./node-store";
 import { NodeStore } from "./node-store";
 import type { BlockEntry, BlockLayout, BlockSplit } from "./pyramid-blocks";
@@ -350,7 +350,7 @@ export function openPyramid(file: string, opts: CacheOptions = DEFAULT_CACHE): N
     reader.readSync(length, header.head),
     headBytes(header.blocks, header.resident)
   );
-  return assemble(header, length, head, reader.size, reader, opts);
+  return opened(assemble(header, length, head, reader.size, reader, opts), reader);
 }
 
 /** `openPyramid` with the reads and the head's inflate off the event loop. */
@@ -364,7 +364,35 @@ export async function openPyramidAsync(
     await reader.read(length, header.head),
     headBytes(header.blocks, header.resident)
   );
-  return assemble(header, length, head, reader.size, reader, opts);
+  return opened(assemble(header, length, head, reader.size, reader, opts), reader);
+}
+
+/** The file each store read block by block was opened from. */
+const files = new WeakMap<NodeStore, FileSource>();
+
+function opened(store: NodeStore, reader: BlockReader): NodeStore {
+  const source = sourceOf(reader);
+  if (source) {
+    files.set(store, source);
+  }
+  return store;
+}
+
+/** The file `store` reads its blocks from; undefined for a store held in memory. */
+export const pyramidFile = (store: NodeStore): FileSource | undefined => files.get(store);
+
+/**
+ * A second store over the file another was opened from (`pyramidFile`), with a block cache of
+ * its own, for another thread. Refused when the file at the path is no longer that one.
+ */
+export function openPyramidAs(source: FileSource, opts: CacheOptions = DEFAULT_CACHE): NodeStore {
+  const reader = fileReaderAs(source);
+  const { header, length } = parseHeader(reader.readSync(0, Math.min(reader.size, HEADER_MAX)));
+  const head = inflateSync(
+    reader.readSync(length, header.head),
+    headBytes(header.blocks, header.resident)
+  );
+  return opened(assemble(header, length, head, reader.size, reader, opts), reader);
 }
 
 /** The header line is far shorter than this. */

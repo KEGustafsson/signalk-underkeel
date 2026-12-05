@@ -1,0 +1,412 @@
+import fs from "fs";
+import path from "path";
+import { Worker } from "worker_threads";
+import type { ApiReply } from "./api/routes";
+import type { SessionParams, SessionResult } from "./planning-api";
+import type {
+  ApiSnapshot,
+  Described,
+  FromThread,
+  HostedJob,
+  MountRef,
+  Port,
+  SessionDescribed,
+  ToThread,
+  Work
+} from "./request-thread-protocol";
+import type { ChartIndex } from "./spatial/chart-index";
+import { mountOf } from "./spatial/index-mount";
+
+/**
+ * The request thread, from the server's side (plan §6). The route services' long work (a route
+ * check, a repair, a departure window, a planner's search) blocks the thread it runs on between
+ * its pauses; run on the server's thread, that is every delta, every REST request and the
+ * look-ahead tick. One worker thread, started at the first request that can use it and kept
+ * until the plugin stops, takes that work. The server's thread keeps the request queue, the
+ * admission of each job and everything that changes: the thread is handed the chart index
+ * (`spatial/index-mount.ts`), the water levels as plans (`model/level-plan.ts`) and the living
+ * chart's adjustments, each as it stood when the job's turn came.
+ *
+ * A request the thread cannot take runs on the server's thread as before: no worker file
+ * (tests run from `src/`), a water-level function with no plan, an index the thread cannot
+ * open. After MAX_FAILURES deaths in a row the thread is left off until the plugin restarts.
+ */
+
+/** Indexes the thread holds at most: the index in use, a planning box, and one being replaced. */
+const MAX_MOUNTS = 3;
+/** Deaths in a row after which the thread is not started again. */
+const MAX_FAILURES = 3;
+
+/** The worker as this module uses it; a test gives a channel in the same thread. */
+export interface ThreadHandle extends Port<ToThread, FromThread> {
+  on(event: "message", listener: (message: FromThread) => void): unknown;
+  on(event: "error", listener: (err: Error) => void): unknown;
+  on(event: "exit", listener: (code: number) => void): unknown;
+  terminate(): unknown;
+}
+
+/** What a hosted job's planning API asks of the server's thread. */
+export interface HostServe {
+  snapshot(): ApiSnapshot;
+  /**
+   * Admits a session as `PlanningApiV1.session` does, and at its turn in the request queue
+   * calls `run` with the index and the session as values; the turn lasts until `run` settles.
+   */
+  session(
+    params: SessionParams,
+    signal: AbortSignal,
+    run: (index: ChartIndex, desc: SessionDescribed) => Promise<void>
+  ): Promise<SessionResult<void>>;
+  routeCheck(body: unknown, signal: AbortSignal): Promise<ApiReply>;
+}
+
+/** The thread did the work, or died doing it. */
+export type ThreadResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+type Done = Extract<FromThread, { t: "done" }>;
+type Outcome = Done | { lost: string };
+
+interface Job {
+  signal: AbortSignal;
+  serve: HostServe | undefined;
+  /** Sessions the job holds a queue turn for, each with what ends the turn. */
+  sessions: Map<number, () => void>;
+  /** Sets the job's abort flag. */
+  stop(): void;
+  settle(o: Outcome): void;
+}
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const NOT_HERE = { ok: false, status: 501, error: "no request thread to run the job in" } as const;
+
+/** Starts the worker; undefined where its compiled file is not beside this one. */
+export function spawnRequestThread(): ThreadHandle | undefined {
+  const file = path.join(__dirname, "request-thread-worker.js");
+  if (!fs.existsSync(file)) {
+    return undefined;
+  }
+  const worker = new Worker(file);
+  // The thread never keeps the server's process alive.
+  worker.unref();
+  return worker;
+}
+
+export class RequestThread {
+  private handle: ThreadHandle | undefined;
+  private off = false;
+  private failures = 0;
+  private nextId = 1;
+  private nextIndex = 1;
+  private readonly ids = new WeakMap<ChartIndex, number>();
+  /** The indexes the thread holds, least recently used first, each with the adjustments' revision sent. */
+  private readonly held = new Map<number, number | undefined>();
+  private readonly jobs = new Map<number, Job>();
+
+  constructor(
+    private readonly spawn: () => ThreadHandle | undefined = spawnRequestThread,
+    private readonly log: (message: string) => void = () => undefined
+  ) {}
+
+  /** "off" once it cannot run here, "running" while the worker lives, else "idle". */
+  state(): "off" | "idle" | "running" {
+    return this.off ? "off" : this.handle ? "running" : "idle";
+  }
+
+  /**
+   * Runs `work` over `index` in the thread. Undefined when the thread cannot take it, and
+   * nothing ran: the caller does the work itself. Rejects with the signal's reason once
+   * `signal` is aborted, and with the work's own error when it throws.
+   */
+  async run<T>(
+    work: Work,
+    index: ChartIndex,
+    desc: Described,
+    signal: AbortSignal
+  ): Promise<ThreadResult<T> | undefined> {
+    const h = this.port();
+    if (!h) {
+      return undefined;
+    }
+    const ref = this.ref(index);
+    const started = this.start(h, signal, undefined, (id, abort) => ({
+      t: "run",
+      id,
+      abort,
+      work,
+      index: ref,
+      desc
+    }));
+    if (!started) {
+      this.held.delete(ref.id);
+      return undefined;
+    }
+    const o = await started;
+    if (signal.aborted) {
+      throw signal.reason;
+    }
+    if ("lost" in o) {
+      return { ok: false, error: `the request thread stopped (${o.lost}); try again` };
+    }
+    if (o.ok) {
+      this.failures = 0;
+      return { ok: true, value: o.value as T };
+    }
+    if (o.unmounted) {
+      this.held.delete(ref.id);
+      return undefined;
+    }
+    throw new Error(o.error);
+  }
+
+  /**
+   * Runs a hosted job in the thread (`PlanningApiV1.offload`): 501 when the thread cannot take
+   * it and nothing ran, 503 when the request was aborted or the thread died, 500 with the
+   * job's own error when it throws.
+   */
+  async host<T>(job: HostedJob, serve: HostServe, signal: AbortSignal): Promise<SessionResult<T>> {
+    const h = this.port();
+    const started =
+      h &&
+      this.start(h, signal, serve, (id, abort) => ({
+        t: "host",
+        id,
+        abort,
+        job,
+        api: serve.snapshot()
+      }));
+    if (!started) {
+      return NOT_HERE;
+    }
+    const o = await started;
+    if (signal.aborted) {
+      const why = signal.reason instanceof Error ? signal.reason.message : "request aborted";
+      return { ok: false, status: 503, error: why };
+    }
+    if ("lost" in o) {
+      return { ok: false, status: 503, error: `the request thread stopped (${o.lost}); try again` };
+    }
+    if (o.ok) {
+      this.failures = 0;
+      return { ok: true, value: o.value as T };
+    }
+    return { ok: false, status: 500, error: o.error };
+  }
+
+  /** Terminates the worker; work in it ends as lost, and nothing starts it again. */
+  stop(): void {
+    this.off = true;
+    const h = this.handle;
+    this.handle = undefined;
+    this.held.clear();
+    this.end("plugin stopped");
+    void h?.terminate();
+  }
+
+  private port(): ThreadHandle | undefined {
+    if (this.handle || this.off) {
+      return this.handle;
+    }
+    let h: ThreadHandle | undefined;
+    try {
+      h = this.spawn();
+    } catch (err) {
+      this.failed(`could not start: ${message(err)}`);
+      return undefined;
+    }
+    if (!h) {
+      this.off = true;
+      return undefined;
+    }
+    const worker = h;
+    worker.on("message", (m) => this.receive(worker, m));
+    worker.on("error", (err) => this.lost(worker, message(err)));
+    worker.on("exit", (code) => this.lost(worker, `exit code ${code}`));
+    this.handle = worker;
+    return worker;
+  }
+
+  private failed(why: string): void {
+    this.failures++;
+    if (this.failures >= MAX_FAILURES) {
+      this.off = true;
+    }
+    this.log(
+      `underkeel request thread: ${why}${this.off ? "; requests run on the server's thread until the plugin restarts" : ""}`
+    );
+  }
+
+  private lost(h: ThreadHandle, why: string): void {
+    if (this.handle !== h) {
+      return;
+    }
+    this.handle = undefined;
+    this.held.clear();
+    this.failed(why);
+    this.end(why);
+    void h.terminate();
+  }
+
+  private end(why: string): void {
+    for (const job of [...this.jobs.values()]) {
+      // A thread that is slow to end stops its work at the next pause.
+      job.stop();
+      job.settle({ lost: why });
+    }
+  }
+
+  /** `index` for the thread: its number, and whatever of it the thread does not hold yet. */
+  private ref(index: ChartIndex): MountRef {
+    let id = this.ids.get(index);
+    if (id === undefined) {
+      id = this.nextIndex++;
+      this.ids.set(index, id);
+    }
+    const ref: MountRef = { id };
+    const known = this.held.has(id);
+    const sent = this.held.get(id);
+    this.held.delete(id);
+    if (!known) {
+      ref.mount = mountOf(index);
+      const drop = [...this.held.keys()].slice(0, Math.max(0, this.held.size + 1 - MAX_MOUNTS));
+      if (drop.length > 0) {
+        drop.forEach((d) => this.held.delete(d));
+        ref.drop = drop;
+      }
+    }
+    const adjustments = index.pyramid.adjustments;
+    if (sent !== adjustments.revision) {
+      ref.adjust = [...adjustments];
+    }
+    this.held.set(id, adjustments.revision);
+    return ref;
+  }
+
+  /** Posts a job; undefined when it cannot be posted, else its outcome. */
+  private start(
+    h: ThreadHandle,
+    signal: AbortSignal,
+    serve: HostServe | undefined,
+    make: (id: number, abort: SharedArrayBuffer) => ToThread
+  ): Promise<Outcome> | undefined {
+    const id = this.nextId++;
+    const abort = new SharedArrayBuffer(4);
+    if (!this.send(h, make(id, abort))) {
+      return undefined;
+    }
+    const flag = new Int32Array(abort);
+    const stop = (): void => void Atomics.store(flag, 0, 1);
+    return new Promise((resolve) => {
+      const sessions = new Map<number, () => void>();
+      this.jobs.set(id, {
+        signal,
+        serve,
+        sessions,
+        stop,
+        settle: (o) => {
+          signal.removeEventListener("abort", stop);
+          this.jobs.delete(id);
+          [...sessions.values()].forEach((release) => release());
+          resolve(o);
+        }
+      });
+      if (signal.aborted) {
+        stop();
+      } else {
+        signal.addEventListener("abort", stop, { once: true });
+      }
+    });
+  }
+
+  /** False when the message cannot be copied to the thread. */
+  private send(h: ThreadHandle, m: ToThread): boolean {
+    try {
+      h.postMessage(m);
+      return true;
+    } catch (err) {
+      this.log(`underkeel request thread: ${m.t} not sent: ${message(err)}`);
+      return false;
+    }
+  }
+
+  private receive(h: ThreadHandle, m: FromThread): void {
+    const job = this.jobs.get(m.id);
+    if (!job || this.handle !== h) {
+      return;
+    }
+    switch (m.t) {
+      case "done":
+        job.settle(m);
+        break;
+      case "open":
+        this.open(h, job, m.sid, m.params);
+        break;
+      case "close":
+        job.sessions.get(m.sid)?.();
+        break;
+      case "call":
+        this.call(h, job, m.cid, m.body);
+        break;
+    }
+  }
+
+  /** A hosted job asked for a session: it is admitted here, and run in the thread at its turn. */
+  private open(h: ThreadHandle, job: Job, sid: number, params: SessionParams): void {
+    const serve = job.serve;
+    if (!serve) {
+      return;
+    }
+    const refuse = (status: number, error: string): void => {
+      this.send(h, {
+        t: "session",
+        sid,
+        api: serve.snapshot(),
+        admitted: { ok: false, status, error }
+      });
+    };
+    let handed = false;
+    const run = (index: ChartIndex, desc: SessionDescribed): Promise<void> =>
+      new Promise((release) => {
+        const ref = this.ref(index);
+        const admitted = { ok: true, index: ref, desc } as const;
+        if (!this.send(h, { t: "session", sid, api: serve.snapshot(), admitted })) {
+          this.held.delete(ref.id);
+          release();
+          return;
+        }
+        handed = true;
+        job.sessions.set(sid, () => {
+          job.sessions.delete(sid);
+          release();
+        });
+      });
+    serve.session(params, job.signal, run).then(
+      (r) => {
+        if (!handed) {
+          refuse(r.ok ? 503 : r.status, r.ok ? "the session could not be handed over" : r.error);
+        }
+      },
+      (err: unknown) => {
+        if (!handed) {
+          refuse(500, message(err));
+        }
+      }
+    );
+  }
+
+  /** A hosted job's route check: the service on this thread answers it. */
+  private call(h: ThreadHandle, job: Job, cid: number, body: unknown): void {
+    const serve = job.serve;
+    if (!serve) {
+      return;
+    }
+    const thrown = (err: unknown): void => {
+      this.send(h, { t: "reply", cid, api: serve.snapshot(), reply: { thrown: message(err) } });
+    };
+    serve.routeCheck(body, job.signal).then((reply) => {
+      if (!this.send(h, { t: "reply", cid, api: serve.snapshot(), reply })) {
+        thrown("the reply could not be handed over");
+      }
+    }, thrown);
+  }
+}

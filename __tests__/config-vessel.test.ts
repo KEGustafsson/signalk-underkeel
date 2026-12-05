@@ -16,6 +16,12 @@ describe("plugin configuration", () => {
     }
   });
 
+  test("route work runs in its own thread unless the setting says not", () => {
+    expect(parseConfig({}).routeCheck.ownThread).toBe(true);
+    expect(parseConfig({ routeCheck: { ownThread: "no" } }).routeCheck.ownThread).toBe(true);
+    expect(parseConfig({ routeCheck: { ownThread: false } }).routeCheck.ownThread).toBe(false);
+  });
+
   test("look-ahead distance and minimum horizon are capped at 5 NM and 600 s", () => {
     const c = parseConfig({ lookahead: { distance: 10 * 1852, minHorizon: 3600 } });
     expect(c.lookahead.distance).toBe(5 * 1852);

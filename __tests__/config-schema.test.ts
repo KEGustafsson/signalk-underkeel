@@ -42,7 +42,7 @@ describe("admin form", () => {
   test("the flat schema holds every setting once, without showExpert", () => {
     const all = fields(SCHEMA as Schema);
     expect(new Set(all).size).toBe(all.length);
-    expect(all).toHaveLength(59);
+    expect(all).toHaveLength(60);
     expect(all).not.toContain("showExpert");
     for (const f of [
       "waterLevel.height",
@@ -54,6 +54,7 @@ describe("admin form", () => {
       "groundingDetector.imuPath",
       "lookahead.certainWithin",
       "routeCheck.probability",
+      "routeCheck.ownThread",
       "mooringZones",
       "leafZoom",
       "boxMaxRadiusKm"

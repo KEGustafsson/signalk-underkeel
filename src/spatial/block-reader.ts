@@ -22,7 +22,19 @@ export function bufferReader(buf: Buffer): BlockReader {
   };
 }
 
-type Identity = Pick<fs.Stats, "ino" | "size" | "mtimeMs">;
+/** What tells one file at a path from the next renamed over it. */
+export type Identity = Pick<fs.Stats, "ino" | "size" | "mtimeMs">;
+
+/** The file a reader reads, as it was when the reader was made. */
+export interface FileSource {
+  file: string;
+  identity: Identity;
+}
+
+const sources = new WeakMap<BlockReader, FileSource>();
+
+/** The file behind a reader made by `fileReader`, `fileReaderAsync` or `fileReaderAs`. */
+export const sourceOf = (reader: BlockReader): FileSource | undefined => sources.get(reader);
 
 /**
  * A rebuild renames a new file into the same path, and its blocks lie
@@ -89,8 +101,9 @@ export async function readsSettled(dir: string): Promise<void> {
 }
 
 /** Each read opens the file and closes it after, so a rebuild may rename over it meanwhile. */
-function readerOf(file: string, was: Identity): BlockReader {
-  return {
+function readerOf(file: string, stats: Identity): BlockReader {
+  const was: Identity = { ino: stats.ino, size: stats.size, mtimeMs: stats.mtimeMs };
+  const reader: BlockReader = {
     size: was.size,
     readSync(offset, bytes) {
       const fd = fs.openSync(file, "r");
@@ -116,7 +129,16 @@ function readerOf(file: string, was: Identity): BlockReader {
       );
     }
   };
+  sources.set(reader, { file, identity: was });
+  return reader;
 }
+
+/**
+ * A reader of the file another reader was made of (`sourceOf`), for a second thread: it reads
+ * while the file at the path is still that one, and refuses once it was replaced.
+ */
+export const fileReaderAs = (source: FileSource): BlockReader =>
+  readerOf(source.file, source.identity);
 
 export const fileReader = (file: string): BlockReader => readerOf(file, fs.statSync(file));
 

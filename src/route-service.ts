@@ -10,7 +10,7 @@ import {
 } from "./api/route-request";
 import type { PluginConfig } from "./config";
 import { departureWindow } from "./engine/departure-window";
-import type { RouteCheckInput } from "./engine/route-check";
+import type { RouteCheckInput, RouteCheckResult } from "./engine/route-check";
 import { checkRouteYielding } from "./engine/route-check";
 import { explainOutsideBox } from "./engine/chart-box";
 import { DEFAULT_REPAIR, repairRoute } from "./engine/route-repair";
@@ -19,6 +19,9 @@ import type { Bbox } from "./ingest/wfs";
 import type { WaterLevel } from "./model/uncertainty";
 import type { VesselModel } from "./model/vessel";
 import { FALLBACK_HULL, hullBuffer } from "./model/vessel";
+import type { RequestThread } from "./request-thread";
+import type { Work } from "./request-thread-protocol";
+import { describe } from "./request-thread-protocol";
 import type { ChartIndex } from "./spatial/chart-index";
 import type { CellInfo } from "./ingest/cells";
 
@@ -67,6 +70,11 @@ export interface RouteServiceDeps {
   chartBox?: () => Bbox | undefined;
   /** The box saved with the index in use (`box.json`), known before the box service's. */
   indexBox?: () => Bbox | undefined;
+  /**
+   * The thread the queued work runs in, off the server's own (`request-thread.ts`). Absent, or
+   * when it cannot take a job, the work runs on the server's thread.
+   */
+  thread?: () => RequestThread | undefined;
 }
 
 /** The request queue as the route services use it. */
@@ -287,11 +295,33 @@ function abortReason(signal: AbortSignal): string {
  * Lets look-ahead ticks and other requests run between the steps of a long
  * request, and ends the request there once its signal aborts.
  */
-function pauseFor(signal: AbortSignal): () => Promise<void> {
+export function pauseFor(signal: AbortSignal): () => Promise<void> {
   return () =>
     new Promise((resolve, reject) =>
       setImmediate(() => (signal.aborted ? reject(signal.reason) : resolve()))
     );
+}
+
+/**
+ * `work` over the prepared check, done in the request thread: its value, a 503 when the thread
+ * died doing it, or undefined when the work is to be done here (no thread, a water level it
+ * cannot be given, an index it cannot open).
+ */
+async function inThread<T>(
+  deps: RouteServiceDeps,
+  p: PreparedCheck,
+  work: Work,
+  signal: AbortSignal
+): Promise<{ value: T } | ApiReply | undefined> {
+  const thread = deps.thread?.();
+  const desc = thread && describe(p.input, deps.now());
+  const r = thread && desc && (await thread.run<T>(work, p.index, desc, signal));
+  if (!r) {
+    return undefined;
+  }
+  return r.ok
+    ? { value: r.value }
+    : { status: 503, body: { errors: [r.error] }, headers: { "Retry-After": "2" } };
 }
 
 export async function routeCheck(
@@ -305,15 +335,18 @@ export async function routeCheck(
     return p;
   }
   const halfWidth = p.input.xteLimit + p.input.hullBuffer;
-  return deps.queue.run(scoped, async (signal) => ({
-    status: 200,
-    body: explainOutsideBox(
-      await checkRouteYielding(p.index, p.input, deps.now(), pauseFor(signal)),
-      deps.chartBox?.(),
-      halfWidth
-    )
-  }));
+  return deps.queue.run(scoped, async (signal) => {
+    const off = await inThread<RouteCheckResult>(deps, p, { kind: "check" }, signal);
+    if (off && isReply(off)) {
+      return off;
+    }
+    const result =
+      off?.value ?? (await checkRouteYielding(p.index, p.input, deps.now(), pauseFor(signal)));
+    return { status: 200, body: explainOutsideBox(result, deps.chartBox?.(), halfWidth) };
+  });
 }
+
+type Repaired = Awaited<ReturnType<typeof repairRoute>>;
 
 /** `POST /route-repair`: suggested waypoints for each failing or marginal leg. */
 export async function routeRepair(
@@ -328,12 +361,12 @@ export async function routeRepair(
   }
   return deps.queue.run(scoped, async (signal) => {
     const checkedAt = new Date(deps.now()).toISOString();
-    const { repairs, route } = await repairRoute(
-      p.index,
-      p.input,
-      DEFAULT_REPAIR,
-      pauseFor(signal)
-    );
+    const off = await inThread<Repaired>(deps, p, { kind: "repair" }, signal);
+    if (off && isReply(off)) {
+      return off;
+    }
+    const { repairs, route } =
+      off?.value ?? (await repairRoute(p.index, p.input, DEFAULT_REPAIR, pauseFor(signal)));
     return { status: 200, body: { checkedAt, repairs, route } };
   });
 }
@@ -363,15 +396,17 @@ export async function departureWindowReply(
   }
   const from = p.input.departure;
   const to = from + opts.value.horizon * 1000;
-  return deps.queue.run(scoped, async (signal) => ({
-    status: 200,
-    body: await departureWindow(
-      p.index,
-      p.input,
-      from,
-      to,
-      opts.value.step * 1000,
-      pauseFor(signal)
-    )
-  }));
+  const step = opts.value.step * 1000;
+  return deps.queue.run(scoped, async (signal) => {
+    const off = await inThread<unknown>(deps, p, { kind: "window", from, to, step }, signal);
+    if (off && isReply(off)) {
+      return off;
+    }
+    return {
+      status: 200,
+      body: off
+        ? off.value
+        : await departureWindow(p.index, p.input, from, to, step, pauseFor(signal))
+    };
+  });
 }

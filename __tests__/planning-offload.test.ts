@@ -1,0 +1,403 @@
+import fc from "fast-check";
+import { parseConfig } from "../src/config";
+import type { LonLat } from "../src/foundation/geo";
+import { tileAt, toMercator } from "../src/foundation/geo";
+import { planned } from "../src/model/level-plan";
+import type { Host, PlanningApiV1, SessionParams } from "../src/planning-api";
+import { planningApi } from "../src/planning-api";
+import { RequestThread } from "../src/request-thread";
+import type { RouteServiceDeps } from "../src/route-service";
+import { RequestQueue, routeCheck } from "../src/route-service";
+import { WaterLevelService } from "../src/water-level-service";
+import { fixtureIndex } from "./helpers/fixture-index";
+import type { Loopback } from "./helpers/thread-loopback";
+import { loopbackThread } from "./helpers/thread-loopback";
+
+/**
+ * `PlanningApiV1.offload`: a planner's function run in the request thread. Its sessions answer
+ * as sessions on the server's thread, and admission, the queue and the route check stay there.
+ */
+
+const NOW = Date.parse("2026-10-18T07:00:00Z");
+const HOUR = 3_600_000;
+const NEVER = new AbortController().signal;
+const PARAMS: SessionParams = { departure: NOW, until: NOW + HOUR, speed: 3 };
+
+interface Asked {
+  params: SessionParams;
+  boxes: [LonLat, LonLat][];
+  legs: [LonLat, LonLat][];
+}
+
+/** The hosted functions: each also runs here against the API itself, for the answer to match. */
+const JOBS = {
+  /** One session: every box and leg asked, the objects, a raster and the work counted. */
+  async verdicts(host: Host, a: Asked) {
+    return host.api.session(a.params, host.signal, async (s) => {
+      const boxes = a.boxes.map(([sw, ne]) => s.box(sw, ne));
+      await s.pause();
+      const legs = a.legs.map(([p, q]) => s.segment(p, q, { start: NOW, end: NOW + 600_000 }));
+      const { x, y } = tileAt(s.rasterZoom, ...toMercator(22.004, 60.012));
+      const raster = s.raster(x, y, 40, 30);
+      const objects = s.objects([22.0, 59.98], [22.04, 60.02]);
+      return { halfWidth: s.halfWidth, boxes, legs, raster, objects, work: s.work() };
+    });
+  },
+  /** What the API answers without work, a route check through it, and a refused prepare. */
+  async about(host: Host, body: unknown) {
+    const { api } = host;
+    return {
+      version: api.version,
+      provider: api.provider,
+      features: [...api.features],
+      unavailable: api.unavailable(),
+      coverage: api.coverage(),
+      defaults: api.defaults(),
+      check: await api.routeCheck(body, host.signal),
+      prepare: await api.prepare([22, 60, 22.1, 60.1], host.signal)
+    };
+  },
+  /** Two sessions and a check between them; a session job that throws rejects the session. */
+  async twice(host: Host, body: unknown) {
+    const first = await host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
+    const check = await host.api.routeCheck(body, host.signal);
+    const thrown = await host.api
+      .session(PARAMS, host.signal, () => Promise.reject(new RangeError("box over 25 km²")))
+      .catch((err: Error) => err.message);
+    const second = await host.api.session({ ...PARAMS, draft: 1 }, host.signal, (s) =>
+      Promise.resolve(s.box([22.004, 60.0101], [22.005, 60.0103]).status)
+    );
+    return { first, status: check.status, thrown, second };
+  },
+  /** A session that pauses until it is aborted, then says how it ended. */
+  async waits(host: Host) {
+    const r = await host.api.session(PARAMS, host.signal, async (s) => {
+      for (;;) {
+        await s.pause();
+      }
+    });
+    return { r, aborted: host.signal.aborted };
+  },
+  /** A session given a signal of its own, aborted from inside. */
+  async gives(host: Host) {
+    const own = new AbortController();
+    return host.api.session(PARAMS, own.signal, async (s) => {
+      own.abort(new Error("the search gave up"));
+      await s.pause();
+      return "not reached";
+    });
+  },
+  fails(): never {
+    throw new Error("the plan broke");
+  },
+  notAFunction: 3
+};
+
+interface World {
+  deps: RouteServiceDeps;
+  api: PlanningApiV1;
+  /** The same API with no thread. */
+  inline: PlanningApiV1;
+  thread: RequestThread;
+  loops: Loopback[];
+}
+
+let worlds: World[] = [];
+afterEach(() => {
+  worlds.forEach((w) => w.thread.stop());
+  worlds = [];
+});
+
+function world(over: Partial<RouteServiceDeps> = {}): World {
+  const index = fixtureIndex();
+  const levels = new WaterLevelService(
+    parseConfig({ waterLevel: { source: "manual", height: 0.2, sigma: 0.05 } }),
+    index,
+    () => Promise.reject(new Error("offline"))
+  );
+  const loops: Loopback[] = [];
+  const thread = new RequestThread(() => {
+    const l = loopbackThread({ load: () => JOBS });
+    loops.push(l);
+    return l;
+  });
+  const base: RouteServiceDeps = {
+    index,
+    indexReason: undefined,
+    config: parseConfig({}),
+    vessel: () => ({ draft: 2.1, length: 12, beam: 4, airHeight: 16 }),
+    waterLevel: planned(
+      (start, end, at, area) => levels.over(start, end, at, NOW, area),
+      () => levels.plan("low")
+    ),
+    highWater: planned(
+      (start, end, at, area) => levels.highest(start, end, at, NOW, area),
+      () => levels.plan("high")
+    ),
+    ownTracks: () => [
+      {
+        coordinates: [
+          [22.005, 60.0102],
+          [22.02, 60.0102]
+        ],
+        level: 0.1
+      }
+    ],
+    getRoute: () => Promise.reject(new Error("no routes")),
+    now: () => NOW,
+    queue: new RequestQueue(),
+    ...over
+  };
+  const deps = { ...base, thread: () => thread };
+  const w: World = {
+    deps,
+    api: planningApi(() => deps, "signalk-underkeel test"),
+    inline: planningApi(() => base, "signalk-underkeel test"),
+    thread,
+    loops
+  };
+  worlds.push(w);
+  return w;
+}
+
+const job = (name: keyof typeof JOBS, args?: unknown) => ({ module: "/jobs.js", name, args });
+
+const ROUTE = {
+  route: {
+    type: "LineString",
+    coordinates: [
+      [22.004, 60.01],
+      [22.03, 60.01]
+    ]
+  },
+  departure: new Date(NOW).toISOString(),
+  speed: 3
+};
+
+const point = fc.tuple(
+  fc.double({ min: 22.0, max: 22.04, noNaN: true }),
+  fc.double({ min: 59.985, max: 60.015, noNaN: true })
+);
+const small = fc
+  .tuple(point, fc.double({ min: 0.0002, max: 0.004, noNaN: true }))
+  .map(([p, d]): [LonLat, LonLat] => [p, [p[0] + 2 * d, p[1] + d]]);
+
+describe("a hosted job's session", () => {
+  test("answers every box, leg, raster and object as a session on the server's thread", async () => {
+    const w = world();
+    for (const draft of [undefined, 1.2, 3.6]) {
+      const asked: Asked = {
+        params: { ...PARAMS, ...(draft !== undefined && { draft }), airHeight: 20 },
+        boxes: fc.sample(small, { numRuns: 150, seed: 7 }),
+        legs: fc.sample(small, { numRuns: 150, seed: 11 })
+      };
+      const here = await JOBS.verdicts({ api: w.inline, signal: NEVER }, asked);
+      const there = await w.api.offload?.(job("verdicts", asked), NEVER);
+      expect(there).toEqual({ ok: true, value: here });
+      expect(here.ok && here.value.work).toBeGreaterThan(0);
+      const statuses = new Set(here.ok ? here.value.boxes.map((b) => b.status) : []);
+      expect(statuses.size).toBeGreaterThan(1);
+    }
+    expect(w.loops).toHaveLength(1);
+  });
+
+  test("is refused as on the server's thread: bad parameters, no draft, no index", async () => {
+    const w = world();
+    for (const params of [
+      { ...PARAMS, speed: -1 },
+      { ...PARAMS, until: NOW - 1 }
+    ]) {
+      const asked = { params, boxes: [], legs: [] };
+      const here = await JOBS.verdicts({ api: w.inline, signal: NEVER }, asked);
+      expect(here).toMatchObject({ ok: false, status: 400 });
+      expect(await w.api.offload?.(job("verdicts", asked), NEVER)).toEqual({
+        ok: true,
+        value: here
+      });
+    }
+    const asked = { params: PARAMS, boxes: [], legs: [] };
+    const draftless = world({ vessel: () => undefined });
+    expect(await draftless.api.offload?.(job("verdicts", asked), NEVER)).toEqual({
+      ok: true,
+      value: { ok: false, status: 422, error: "vessel draft not configured" }
+    });
+    const empty = world({ index: undefined, indexReason: "building the index" });
+    expect(await empty.api.offload?.(job("verdicts", asked), NEVER)).toEqual({
+      ok: true,
+      value: { ok: false, status: 503, error: "building the index" }
+    });
+  });
+
+  test("holds its turn in the request queue until it ends, and each in turn", async () => {
+    const w = world();
+    const order: string[] = [];
+    const run = w.deps.queue.run.bind(w.deps.queue);
+    w.deps.queue.run = (signal, work) =>
+      run(signal, async (s) => {
+        order.push("in");
+        try {
+          return await work(s);
+        } finally {
+          order.push("out");
+        }
+      });
+    const r = await w.api.offload?.(job("twice", ROUTE), NEVER);
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        first: { ok: true, value: 32 },
+        status: 200,
+        thrown: "box over 25 km²",
+        second: { ok: true, value: "ok" }
+      }
+    });
+    // Two sessions and the check between them, then the session that threw.
+    expect(order).toEqual(["in", "out", "in", "out", "in", "out", "in", "out"]);
+  });
+});
+
+describe("a hosted job", () => {
+  test("has the API's answers, the route check on the server's thread, and no prepare", async () => {
+    const box: [number, number, number, number] = [21.9, 59.9, 22.2, 60.1];
+    const w = world({ chartBox: () => box });
+    const r = await w.api.offload?.(job("about", ROUTE), NEVER);
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        version: 1,
+        provider: "signalk-underkeel test",
+        features: ["objects", "raster"],
+        unavailable: undefined,
+        coverage: box,
+        defaults: w.api.defaults(),
+        check: await routeCheck(ROUTE, w.deps),
+        prepare: { ok: false, status: 501, error: expect.stringMatching(/server's thread/) }
+      }
+    });
+  });
+
+  test("over a prepared index has that index's coverage and services", async () => {
+    const box: [number, number, number, number] = [21.9, 59.9, 22.2, 60.1];
+    const w = world({ chartBox: () => box });
+    const prepared = await w.api.prepare([22.0, 59.98, 22.04, 60.02], NEVER);
+    if (!prepared.ok) {
+      throw new Error(prepared.error);
+    }
+    const r = await prepared.value.offload?.(job("about", ROUTE), NEVER);
+    expect(r).toMatchObject({ ok: true, value: { coverage: box, check: { status: 200 } } });
+    // A draft no other test asks: a raster kept for the index (`planning-raster.ts`) costs less
+    // work the second time, and the thread's index keeps its own.
+    const asked: Asked = {
+      params: { ...PARAMS, draft: 1.7 },
+      boxes: fc.sample(small, { numRuns: 20, seed: 3 }),
+      legs: []
+    };
+    expect(await prepared.value.offload?.(job("verdicts", asked), NEVER)).toEqual({
+      ok: true,
+      value: await JOBS.verdicts({ api: w.inline, signal: NEVER }, asked)
+    });
+  });
+
+  test("answers 501, and nothing runs, with no thread or a water level it cannot be given", async () => {
+    const w = world();
+    expect(await w.inline.offload?.(job("fails"), NEVER)).toMatchObject({ ok: false, status: 501 });
+    const bare = world({ waterLevel: () => ({ h: 0, sigma: 0.3, source: "chart-datum" }) });
+    expect(await bare.api.offload?.(job("fails"), NEVER)).toMatchObject({
+      ok: false,
+      status: 501,
+      error: expect.stringMatching(/water-level source/)
+    });
+    const high = world({ highWater: () => ({ h: 0, sigma: 0.3, source: "chart-datum" }) });
+    expect(await high.api.offload?.(job("fails"), NEVER)).toMatchObject({ ok: false, status: 501 });
+    const off = new RequestThread(() => undefined);
+    const none = planningApi(() => ({ ...w.deps, thread: () => off }), "test");
+    expect(await none.offload?.(job("fails"), NEVER)).toMatchObject({ ok: false, status: 501 });
+    expect([...w.loops, ...bare.loops, ...high.loops]).toHaveLength(0);
+    expect(w.api.features).toContain("offload");
+  });
+
+  test("that throws, or names no function, answers 500 with the reason", async () => {
+    const w = world();
+    expect(await w.api.offload?.(job("fails"), NEVER)).toEqual({
+      ok: false,
+      status: 500,
+      error: "the plan broke"
+    });
+    expect(await w.api.offload?.(job("notAFunction"), NEVER)).toEqual({
+      ok: false,
+      status: 500,
+      error: "/jobs.js has no function notAFunction"
+    });
+    const unnamed = await w.api.offload?.({ module: "/jobs.js", args: 1 }, NEVER);
+    expect(unnamed).toMatchObject({ status: 500, error: "/jobs.js has no function default" });
+    const uncloned = await w.api.offload?.(
+      job("fails", () => 1),
+      NEVER
+    );
+    expect(uncloned).toMatchObject({ ok: false, status: 501 });
+  });
+
+  test("aborted in a session answers 503 with the reason, and the queue is free again", async () => {
+    const w = world();
+    const client = new AbortController();
+    const pending = w.api.offload?.(job("waits"), client.signal);
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => setImmediate(r));
+    }
+    client.abort(new Error("client went away"));
+    expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    // Aborted before its session's turn came: the session is refused, never run.
+    const early = new AbortController();
+    early.abort(new Error("gone at once"));
+    expect(await w.api.offload?.(job("waits"), early.signal)).toEqual({
+      ok: false,
+      status: 503,
+      error: "gone at once"
+    });
+  });
+
+  test("whose session's own signal aborts gets 503 for the session, as on the server's thread", async () => {
+    const w = world();
+    const here = await JOBS.gives({ api: w.inline, signal: NEVER });
+    expect(here).toEqual({ ok: false, status: 503, error: "the search gave up" });
+    expect(await w.api.offload?.(job("gives"), NEVER)).toEqual({ ok: true, value: here });
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+  });
+
+  test("lost with its thread answers 503, and its session's turn in the queue ends", async () => {
+    const w = world();
+    const pending = w.api.offload?.(job("waits"), NEVER);
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => setImmediate(r));
+    }
+    w.loops[0]?.die(1);
+    expect(await pending).toEqual({
+      ok: false,
+      status: 503,
+      error: "the request thread stopped (exit code 1); try again"
+    });
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    expect(w.loops).toHaveLength(2);
+  });
+
+  test("whose session cannot be described is refused with the reason, and the job goes on", async () => {
+    const w = world();
+    let asked = 0;
+    // A plan at admission, none once a session is to be described.
+    const fickle = planned(
+      (...q: Parameters<RouteServiceDeps["waterLevel"]>) => w.deps.waterLevel(...q),
+      () => (asked++ === 0 ? { fixed: { h: 0, sigma: 0.3, source: "chart-datum" } } : undefined)
+    );
+    const api = planningApi(
+      () => ({ ...w.deps, waterLevel: fickle, highWater: undefined }),
+      "test"
+    );
+    const r = await api.offload?.(job("verdicts", { params: PARAMS, boxes: [], legs: [] }), NEVER);
+    expect(r).toEqual({
+      ok: true,
+      value: { ok: false, status: 500, error: expect.stringMatching(/water-level source/) }
+    });
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+  });
+});
