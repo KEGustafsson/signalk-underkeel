@@ -2538,9 +2538,10 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - **Nothing asked after the job.** The server's thread forgets a hosted job at its `done` and
   drops what the thread posts for it after. A continuation the job left behind that asked a
   session or route check of its API would wait for ever, its resolver kept. The thread
-  refuses both with 503 ("the job ended") once the `done` is posted, and posts nothing. What
-  was asked before the `done` is answered as before: the job's end aborts it on the server's
-  thread, which still replies.
+  refuses both with 503 ("the job ended") from the job's end on, and posts nothing. The job
+  counts as over before its `done` is posted and its signal aborted, so what a listener of
+  that signal asks is refused too. What was asked before is answered as before: the job's
+  end aborts it on the server's thread, which still replies.
 - **The memory figures are stated twice.** The README gives the thread's memory cost to who
   runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
   README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).

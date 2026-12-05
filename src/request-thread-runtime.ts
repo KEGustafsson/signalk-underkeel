@@ -181,10 +181,12 @@ class Runtime {
 
   private finish(id: number, work: Promise<unknown>): void {
     const done = (m: FromThread): void => {
+      // Over before its signal aborts: what a listener of the signal asks is refused (`unasked`).
+      const abort = this.stops.get(id);
+      this.stops.delete(id);
       this.port.postMessage(m);
       // A session the job left running ends at its next pause.
-      this.stops.get(id)?.();
-      this.stops.delete(id);
+      abort?.();
     };
     work.then(
       (value) => done({ t: "done", id, ok: true, value }),

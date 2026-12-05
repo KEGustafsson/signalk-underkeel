@@ -216,16 +216,21 @@ const JOBS = {
     const after = (await host.api.routeCheck(body, host.signal)).status;
     return { check, session, listening, after };
   },
-  /** Ends, leaving what asks a route check and a session of its API to be called after. */
+  /**
+   * Ends, leaving what asks a route check and a session of its API: when its signal aborts at
+   * its end, and when called after.
+   */
   lingers(host: Host, body: unknown): string {
-    afterwards.ask = () =>
+    const ask = (signal: AbortSignal): Promise<unknown> =>
       Promise.all([
-        host.api.routeCheck(body, host.signal),
-        host.api.session(PARAMS, host.signal, () => Promise.resolve("ran")),
-        // Signals the job's end did not abort.
-        host.api.routeCheck(body, NEVER),
-        host.api.session(PARAMS, NEVER, () => Promise.resolve("ran"))
+        host.api.routeCheck(body, signal),
+        host.api.session(PARAMS, signal, () => Promise.resolve("ran"))
       ]);
+    host.signal.addEventListener("abort", () => {
+      afterwards.atItsEnd = ask(host.signal);
+    });
+    // The second pair under a signal the job's end did not abort.
+    afterwards.ask = () => Promise.all([ask(host.signal), ask(NEVER)]);
     return "left";
   },
   /** One session that asks nothing of the index. */
@@ -240,7 +245,7 @@ const JOBS = {
 };
 
 /** `lingers` leaves here what asks of its API: a test calls it once the job has ended. */
-const afterwards: { ask?: () => Promise<unknown> } = {};
+const afterwards: { ask?: () => Promise<unknown>; atItsEnd?: Promise<unknown> } = {};
 
 /** `departs` waits on `sent`: a test resolves it when it has caught the admission. */
 const onItsWay: { sent: Promise<void>; caught: () => void } = {
@@ -636,10 +641,15 @@ describe("a hosted job", () => {
     });
     const sent = w.loops[0]?.sent.length;
     // The server's thread answers nothing asked for a job that is over: the thread must.
-    const answers = await Promise.race([afterwards.ask?.(), turns(20).then(() => "unanswered")]);
-    const check = { status: 503, body: { errors: ["the job ended"] } };
-    const session = { ok: false, status: 503, error: "the job ended" };
-    expect(answers).toEqual([check, session, check, session]);
+    const answered = (asked: Promise<unknown> | undefined): Promise<unknown> =>
+      Promise.race([asked, turns(20).then(() => "unanswered")]);
+    const ended = [
+      { status: 503, body: { errors: ["the job ended"] } },
+      { ok: false, status: 503, error: "the job ended" }
+    ];
+    // Asked by a listener of the job's signal, which aborts as the job ends.
+    expect(await answered(afterwards.atItsEnd)).toEqual(ended);
+    expect(await answered(afterwards.ask?.())).toEqual([ended, ended]);
     await turns();
     expect(w.loops[0]?.sent.length).toBe(sent);
     expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
