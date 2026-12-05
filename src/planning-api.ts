@@ -156,7 +156,10 @@ export interface PlanningApiV1 {
     planningBuffer: number;
     draft?: number;
   };
-  /** Runs `job` with the index, in the request queue route checks run in. */
+  /**
+   * Runs `job` with the index, in the request queue route checks run in. `job` holds the
+   * queue's turn until it settles: a session or route check it awaits waits for that turn.
+   */
   session<T>(
     params: SessionParams,
     signal: AbortSignal,
@@ -203,8 +206,10 @@ export interface PlanningApiV1 {
    * resolves to is the value, copied back. `api` is this API as the thread serves it: `session`
    * is admitted and queued on the server's thread as ever and its job runs in the thread, on the
    * index, the water levels and the living chart's soundings as they stood when its turn came;
-   * `routeCheck` is this service; `prepare` and `survey` are not there. Arguments and value are
-   * structured-cloned, so neither holds a function.
+   * `routeCheck` is this service; `prepare` and `survey` are not there. A session or route check
+   * asked from within a session's job there is refused with 409, where on the server's thread
+   * it waits for the turn the session holds. Arguments and value are structured-cloned, so
+   * neither holds a function.
    *
    * 501 when the job cannot run there and nothing ran (no thread on this install, a water-level
    * source that cannot be handed over): the caller runs it itself. 503 when the request was

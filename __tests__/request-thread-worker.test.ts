@@ -1,3 +1,4 @@
+import { spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -49,6 +50,7 @@ exports.default = async (host, a) => {
   const check = await host.api.routeCheck(a.body, host.signal);
   return { session, check, threadId, isMainThread };
 };
+exports.idles = async () => "idle";
 exports.spins = async (host) => {
   const r = await host.api.session({ departure: 0, until: 1, speed: 3 }, host.signal, async (s) => {
     for (;;) await s.pause();
@@ -197,6 +199,32 @@ describe("the request thread as a worker (compiled lib/)", () => {
     expect(logged[0]).toMatch(/^underkeel request thread: exit code/);
     expect((await routeCheck(body(2.1), deps)).status).toBe(200);
     expect(workers).toHaveLength(2);
+  });
+
+  test("a thread left idle does not keep the server's process alive", () => {
+    const file = path.join(dir, "job.js");
+    fs.writeFileSync(file, JOB);
+    // A process of its own: a timer holds it until the job's answer, then only the thread is left.
+    const script = path.join(dir, "alone.js");
+    fs.writeFileSync(
+      script,
+      `const { RequestThread } = require(${JSON.stringify(path.join(path.dirname(LIB_WORKER), "request-thread.js"))});
+const thread = new RequestThread();
+const none = () => Promise.reject(new Error("not asked"));
+const api = { provider: "test", features: [], defaults: {} };
+const answered = setInterval(() => undefined, 1000);
+thread
+  .host({ module: ${JSON.stringify(file)}, name: "idles", args: null }, { snapshot: () => api, session: none, routeCheck: none }, new AbortController().signal)
+  .then((r) => {
+    console.log(JSON.stringify([r, thread.state()]));
+    clearInterval(answered);
+  });
+`
+    );
+    const ran = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 20_000 });
+    expect(ran.stdout.trim()).toBe('[{"ok":true,"value":"idle"},"running"]');
+    // It ended by itself, the worker still running: no timeout's signal, no error.
+    expect([ran.status, ran.signal]).toEqual([0, null]);
   });
 
   test("stopping terminates the worker", async () => {

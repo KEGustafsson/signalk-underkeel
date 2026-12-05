@@ -43,6 +43,8 @@ export interface ThreadHandle extends Port<ToThread, FromThread> {
   on(event: "error", listener: (err: Error) => void): unknown;
   on(event: "exit", listener: (code: number) => void): unknown;
   terminate(): unknown;
+  /** Lets the process end while the thread idles; a channel in the same thread has none. */
+  unref?(): unknown;
 }
 
 /** What a hosted job's planning API asks of the server's thread. */
@@ -92,10 +94,7 @@ export function spawnRequestThread(): ThreadHandle | undefined {
   if (!fs.existsSync(file)) {
     return undefined;
   }
-  const worker = new Worker(file);
-  // The thread never keeps the server's process alive.
-  worker.unref();
-  return worker;
+  return new Worker(file);
 }
 
 export class RequestThread {
@@ -228,6 +227,9 @@ export class RequestThread {
     worker.on("message", (m) => this.receive(worker, m));
     worker.on("error", (err) => this.lost(worker, message(err)));
     worker.on("exit", (code) => this.lost(worker, `exit code ${code}`));
+    // The thread never keeps the server's process alive. After the listeners: the first
+    // "message" listener refs a worker's port again.
+    worker.unref?.();
     this.handle = worker;
     return worker;
   }
@@ -349,8 +351,16 @@ export class RequestThread {
   }
 
   private receive(h: ThreadHandle, m: FromThread): void {
+    if (this.handle !== h) {
+      return;
+    }
+    if (m.t === "close" && m.unmounted !== undefined) {
+      // Not held after all: the next job over it sends the index again. Also when the job is
+      // over, as when it ended while its session's admission was on the way.
+      this.held.delete(m.unmounted);
+    }
     const job = this.jobs.get(m.id);
-    if (!job || this.handle !== h) {
+    if (!job) {
       return;
     }
     switch (m.t) {
@@ -361,10 +371,6 @@ export class RequestThread {
         this.open(h, job, m);
         break;
       case "close":
-        if (m.unmounted !== undefined) {
-          // Not held after all: the next job over it sends the index again.
-          this.held.delete(m.unmounted);
-        }
         job.sessions.get(m.sid)?.();
         break;
       case "call":

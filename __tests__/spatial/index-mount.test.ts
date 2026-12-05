@@ -8,7 +8,7 @@ import type { LonLat } from "../../src/foundation/geo";
 import { cacheOf } from "../../src/spatial/block-cache";
 import type { ChartIndex } from "../../src/spatial/chart-index";
 import { loadChartIndex, saveChartIndex } from "../../src/spatial/chart-index";
-import { mountedIndex, mountOf } from "../../src/spatial/index-mount";
+import { mountedIndex, mountLost, mountOf } from "../../src/spatial/index-mount";
 import { adoptIndex, indexParts } from "../../src/spatial/index-parts";
 import { pyramidColumns, wholePyramid } from "../../src/spatial/store";
 import { fixtureIndex } from "../helpers/fixture-index";
@@ -119,6 +119,8 @@ describe("a mounted index", () => {
     fs.writeFileSync(file, Buffer.concat([bytes, Buffer.alloc(8)]));
     expect(() => mountedIndex(mount)).toThrow(/replaced/);
     expect(check(fixtureIndex(), ROUTES[0] as LonLat[]).legs[0]?.status).toBe("ok");
+    // Not lost until a block of it was asked for and refused.
+    expect(mountLost(early)).toBe(false);
     const worse: unknown[] = [];
     for (const route of ROUTES) {
       const now = check(early, route).legs;
@@ -132,5 +134,8 @@ describe("a mounted index", () => {
       expect(now.every((leg) => leg.status !== "ok")).toBe(true);
     }
     expect(worse).toEqual([]);
+    expect(mountLost(early)).toBe(true);
+    // An index held in memory has no file to lose.
+    expect(mountLost(fixtureIndex())).toBe(false);
   });
 });

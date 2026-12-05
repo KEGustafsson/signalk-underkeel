@@ -3,6 +3,7 @@ import type { RuleFeature } from "../ingest/rule-features";
 import type { CacheOptions } from "./block-cache";
 import { cacheOf } from "./block-cache";
 import type { FileSource } from "./block-reader";
+import { sourceHolds } from "./block-reader";
 import type { ChartIndex } from "./chart-index";
 import { countedCells } from "./chart-index";
 import { HazardIndex } from "./hazards";
@@ -59,4 +60,14 @@ export function mountedIndex(m: IndexMount, cache?: CacheOptions): ChartIndex {
     hazards: new HazardIndex(m.hazards),
     rules: new RuleIndex(m.rules)
   });
+}
+
+/**
+ * Whether blocks of a mounted index read as their stand-ins because its file is gone or was
+ * replaced: a block was refused for good, and the file at the path is not the one mounted.
+ */
+export function mountLost(index: ChartIndex): boolean {
+  const store = index.pyramid;
+  const source = pyramidFile(store);
+  return source !== undefined && (cacheOf(store)?.failed.size ?? 0) > 0 && !sourceHolds(source);
 }

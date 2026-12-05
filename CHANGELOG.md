@@ -9,15 +9,20 @@ All notable changes to signalk-underkeel are documented here.
 - Route checks, route repairs and departure windows run in a worker thread of the plugin's own
   (the request thread), not on the Signal K server's thread: the server keeps handling deltas
   and requests while one runs. The thread is started at the first request and kept until the
-  plugin stops. It opens the same index file with a 32 MB block cache of its own and is given
-  the water level and the living chart's soundings as they stood when the request's turn came;
-  the answers are those of the same check on the server's thread. `GET /status` reports
-  `requestThread`: `running`, `idle` or `off`.
+  plugin stops. It opens the same index file with a block cache of its own (32 MB at most for
+  each index, three indexes at most) and is given the water level and the living chart's
+  soundings as they stood when the request's turn came. The answers are those of the same
+  check on the server's thread, with one exception: where a route reaches a depth block
+  compressed to over 256 kB that is not loaded, the server's thread answers `unverified` until
+  the block has loaded, and the request thread reads the block and answers from it.
+  `GET /status` reports `requestThread`: `running`, `idle` or `off`.
 - Planning API feature `offload`: `offload(job, signal)` runs a planner's function in the
   request thread with a planning API whose sessions run there. Admission, the request queue
   and planning boxes stay on the server's thread; a route check the job asks is admitted there
   and runs in the request thread as any other. It answers 501 when the job cannot run there,
-  and the planner then runs it itself.
+  and the planner then runs it itself. A session or route check the job asks from within one
+  of its sessions is refused with 409: the session holds the queue's turn until its job ends,
+  so the job would wait for itself.
 - **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
   under Route check. Off, the work runs on the server's thread as in 0.13.0.
 
@@ -28,9 +33,10 @@ All notable changes to signalk-underkeel are documented here.
   goes stale after 30 minutes as the source's data does.
 - A request the thread cannot take runs on the server's thread: no compiled worker beside the
   plugin, a water-level function it cannot be given, an index file replaced since it was
-  loaded. When the thread dies the request in it answers 503 with `Retry-After` and the next
-  request starts a new one; after three deaths in a row requests run on the server's thread
-  until the plugin restarts, and the reason is logged.
+  loaded or while the request ran in the thread. When the thread dies the request in it
+  answers 503 with `Retry-After` and the next request starts a new one; after three deaths in
+  a row requests run on the server's thread until the plugin restarts, and the reason is
+  logged.
 
 ### Fixed
 

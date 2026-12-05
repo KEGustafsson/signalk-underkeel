@@ -2473,13 +2473,19 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - **A replaced index file.** The thread reads a file only while it is the one the index was
   loaded from. A mount of a replaced file is refused and the request runs on the server's
   thread; a block of an index already mounted reads as its stand-ins (`index-mount.test.ts`).
-  A hosted job's session over an index the thread cannot open answers 503, and the index is
-  sent again with the next job over it.
-- **Failure.** The thread dying fails the request in it with 503 and `Retry-After`; nothing is
-  run twice. The next request starts a new one; after three deaths in a row requests run on
+  A route check, repair or departure window whose index lost a block that way is done again on
+  the server's thread, which may hold the block, and its answer from the thread is dropped
+  (`mountLost`). A hosted job's session ends on the stand-ins, as one on the server's thread
+  does. Either way the thread lets the index go. A hosted job's session over an index the
+  thread cannot open answers 503. An index the thread let go or could not open is sent again
+  with the next job over it, also when the thread says so after the session's job has ended.
+- **Failure.** The thread dying fails the request in it with 503 and `Retry-After`; it is not
+  run again. The next request starts a new one; after three deaths in a row requests run on
   the server's thread until the plugin restarts. A request the thread cannot take (no compiled
   worker, as when run from `src/`; a water-level function with no plan; a message that cannot
   be copied) runs on the server's thread. `routeCheck.ownThread: false` turns the thread off.
+  The worker is unreferenced once its listeners are on (a "message" listener refs its port
+  again), so an idle thread never keeps the server's process from ending.
 - **Abort.** Each job has a shared flag the server's thread sets when the request is aborted
   or the plugin stops; the thread reads it at every pause, as the inline work read its signal.
   A message follows the flag, for a hosted job that waits on its signal without a pause. A
@@ -2498,8 +2504,18 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   `routeCheck` is this service, and which has no `prepare` or `survey`. The planner hands its
   whole plan over, so the search and the squares, rasters and legs it asks cross no thread
   boundary. Every offered leg is still proved by the route check (its invariant 1).
-- **Cost.** A second V8 isolate, the hazards and rules of each mounted index a second time, up
-  to 32 MB of blocks, and a pyramid held in memory a second time (a planning box held whole).
+- **Nothing asked from within a session.** A session holds the queue's turn until its job ends,
+  so a job that awaits a session or route check asked from within it waits for itself. In the
+  thread such a request is refused with 409 and never reaches the queue; the thread knows the
+  asking code by its async context (`AsyncLocalStorage`). One whose signal is aborted already
+  is asked all the same, and answers 503 without a turn. On the server's thread the request
+  waits for the turn, as before the thread: the async context that tells it costs every await
+  of the thread it is used in (Node 22.23: 200 000 awaits took 13.5 ms before a thread's first
+  `AsyncLocalStorage.run` and 42.9 ms after), and that thread would be the Signal K server's.
+  The planner asks none.
+- **Cost.** A second V8 isolate, and for each of at most three mounted indexes its hazards and
+  rules a second time with either up to 32 MB of blocks (a pyramid read from its file) or the
+  whole pyramid a second time (one held in memory, as a planning box held whole).
 - **Measured** on an x86 container, not a Pi 4, with both plugins' compiled code and a
   synthetic archipelago index: a 9.2 km plan of 360 084 work units took 379–382 ms on the
   server's thread and 409–453 ms in the request thread, with the same reply. A 2 ms timer on

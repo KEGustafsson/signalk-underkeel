@@ -538,10 +538,11 @@ Route checks, repairs and departure windows run in a worker thread of the plugin
 Signal K server keeps handling deltas and requests while one runs. The thread starts at the
 first such request and stops with the plugin; `GET /status` reports it as `requestThread`
 (`running`, `idle` or `off`). A request in it reads the water level and the living chart's
-soundings as they stood when its turn came. The thread holds part of the chart index a second
-time: the hazards, and up to 32 MB of depth blocks. Clearing **Run route work in a thread of
-its own** under Route check (`routeCheck.ownThread: false`) turns it off, and the work then runs
-on the server's thread.
+soundings as they stood when its turn came. The thread holds a second copy of part of each
+chart index it works on, three at most: the hazards and rules, and for an index read from its
+file up to 32 MB of depth blocks. A planning box held in memory is held whole a second time.
+Clearing **Run route work in a thread of its own** under Route check
+(`routeCheck.ownThread: false`) turns it off, and the work then runs on the server's thread.
 
 ### Planning API for signalk-route-planner
 
@@ -556,7 +557,10 @@ With `offload(job, signal)` (feature `offload`) a planner runs a function of its
 plugin's request thread: `job.module` is required there and its export called with a planning
 API whose sessions run in the thread. The planner's search then leaves the server's thread. Each
 session is still admitted and queued on the server's thread, and the route check is the same
-service. `offload` answers 501 when the job cannot run there, and the planner runs it itself.
+service. `offload` answers 501 when the job cannot run there, and the planner runs it itself. A
+session holds the queue's turn until its job ends, so a session or route check asked from
+within a session's job is refused with 409 in the thread; asked there on the server's thread it
+waits for that turn.
 
 A prepared region is held to the water level of the region itself, not the vessel's (see
 [Water level](#water-level)): with FMI its sessions and its route check read the forecast

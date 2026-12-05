@@ -7,6 +7,7 @@ import type { LonLat } from "../src/foundation/geo";
 import { tileAt, tileKey, toMercator } from "../src/foundation/geo";
 import { planned } from "../src/model/level-plan";
 import type { Host, PlanningApiV1, SessionParams } from "../src/planning-api";
+import type { ToThread } from "../src/request-thread-protocol";
 import { planningApi } from "../src/planning-api";
 import { RequestThread } from "../src/request-thread";
 import type { RouteServiceDeps } from "../src/route-service";
@@ -127,27 +128,35 @@ const JOBS = {
     const before = new AbortController();
     before.abort(new Error("given up before"));
     const own = new AbortController();
-    const queued: Promise<unknown>[] = [];
     const held: unknown[] = [];
-    const first = await host.api.session(PARAMS, host.signal, async (s) => {
+    let entered = (): void => undefined;
+    const running = new Promise<void>((resolve) => (entered = resolve));
+    let leave = (): void => undefined;
+    const left = new Promise<void>((resolve) => (leave = resolve));
+    const first = host.api.session(PARAMS, host.signal, async (s) => {
       // Awaited by the session that holds the turn: they answer without one.
       held.push(
         await host.api.session(PARAMS, before.signal, () => Promise.resolve("ran")),
         await host.api.routeCheck(body, before.signal)
       );
-      queued.push(
-        host.api.session(PARAMS, own.signal, () => Promise.resolve("ran")),
-        host.api.routeCheck(body, own.signal)
-      );
-      await turns();
-      own.abort(new Error("no longer wanted"));
-      await s.pause();
+      entered();
+      await left;
       return s.halfWidth;
     });
+    await running;
+    // Asked beside the session that holds the turn: they wait for theirs.
+    const queued = [
+      host.api.session(PARAMS, own.signal, () => Promise.resolve("ran")),
+      host.api.routeCheck(body, own.signal)
+    ];
+    await turns();
+    own.abort(new Error("no longer wanted"));
+    const waited = await Promise.all(queued);
+    leave();
     return {
-      first,
+      first: await first,
       held,
-      queued: await Promise.all(queued),
+      queued: waited,
       before: [
         await host.api.session(PARAMS, before.signal, () => Promise.resolve("ran")),
         await host.api.routeCheck(body, before.signal)
@@ -168,10 +177,35 @@ const JOBS = {
       )
     };
   },
+  /** A session whose job asks a route check and a session of the queue whose turn it holds. */
+  async nests(host: Host, body: unknown) {
+    const within = await host.api.session(PARAMS, host.signal, async () => [
+      await host.api.routeCheck(body, host.signal),
+      await host.api.session(PARAMS, host.signal, () => Promise.resolve("ran"))
+    ]);
+    return { within, after: (await host.api.routeCheck(body, host.signal)).status };
+  },
+  /** Returns once its session's admission has left the server's thread, and before it arrives. */
+  async departs(host: Host) {
+    void host.api.session(PARAMS, host.signal, () => Promise.resolve("never run"));
+    await onItsWay.sent;
+    return "left";
+  },
+  /** One session that asks nothing of the index. */
+  async mounts(host: Host) {
+    return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
+  },
+  idles: (): string => "idle",
   fails(): never {
     throw new Error("the plan broke");
   },
   notAFunction: 3
+};
+
+/** `departs` waits on `sent`: a test resolves it when it has caught the admission. */
+const onItsWay: { sent: Promise<void>; caught: () => void } = {
+  sent: Promise.resolve(),
+  caught: () => undefined
 };
 
 /** A few turns of the event loop: messages posted before them have arrived. */
@@ -261,6 +295,8 @@ const ROUTE = {
   departure: new Date(NOW).toISOString(),
   speed: 3
 };
+
+const RANK = { ok: 0, marginal: 1, unverified: 2, fail: 3 } as const;
 
 const point = fc.tuple(
   fc.double({ min: 22.0, max: 22.04, noNaN: true }),
@@ -516,6 +552,36 @@ describe("a hosted job", () => {
     expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
   });
 
+  test("whose session's job asks the queue for more is refused at once, and the queue is free again", async () => {
+    const w = world();
+    let turnsTaken = 0;
+    const run = w.deps.queue.run.bind(w.deps.queue);
+    w.deps.queue.run = (signal, work) =>
+      run(signal, (s) => {
+        turnsTaken++;
+        return work(s);
+      });
+    const nested = expect.stringMatching(/^asked from within a session's job: it would wait/);
+    // Awaited by the job that holds the turn, either would wait for itself: here they would
+    // not end, which is why this job is not run against the API on this thread.
+    expect(await w.api.offload?.(job("nests", ROUTE), NEVER)).toEqual({
+      ok: true,
+      value: {
+        within: {
+          ok: true,
+          value: [
+            { status: 409, body: { errors: [nested] } },
+            { ok: false, status: 409, error: nested }
+          ]
+        },
+        after: 200
+      }
+    });
+    // The session and the check after it: the two asked within it never reached the queue.
+    expect(turnsTaken).toBe(2);
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+  });
+
   test("whose session is cancelled on its admission's way still takes the index and soundings sent with it", async () => {
     const w = world();
     const leg: [LonLat, LonLat] = [
@@ -594,6 +660,84 @@ describe("a hosted job", () => {
       );
       expect(offers).toEqual([true, true]);
       expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("that ends on its session's admission's way: an index the thread then cannot open is sent again", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));
+    try {
+      saveChartIndex(dir, fixtureIndex());
+      const w = world({ index: loadChartIndex(dir) });
+      const file = path.join(dir, "pyramid.bin");
+      fs.writeFileSync(file, Buffer.concat([fs.readFileSync(file), Buffer.alloc(8)]));
+      expect(await w.api.offload?.(job("idles"), NEVER)).toEqual({ ok: true, value: "idle" });
+      // The admission is kept back until the job has ended on the server's thread.
+      const loop = w.loops[0] as Loopback;
+      const post = loop.postMessage.bind(loop);
+      let late: ToThread | undefined;
+      onItsWay.sent = new Promise((resolve) => (onItsWay.caught = resolve));
+      loop.postMessage = (m) => {
+        if (m.t === "session" && m.admitted.ok && !late) {
+          late = m;
+          onItsWay.caught();
+        } else {
+          post(m);
+        }
+      };
+      expect(await w.api.offload?.(job("departs"), NEVER)).toEqual({ ok: true, value: "left" });
+      post(late as ToThread);
+      // The thread could not open it and said so after its job was over: it is offered again,
+      // not asked for as held.
+      expect(await w.api.offload?.(job("mounts"), NEVER)).toEqual({
+        ok: true,
+        value: { ok: false, status: 503, error: expect.stringMatching(/replaced/) }
+      });
+      const offers = loop.sent.flatMap((m) =>
+        m.t === "session" && m.admitted.ok ? [m.admitted.index.mount !== undefined] : []
+      );
+      expect(offers).toEqual([true, true]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("whose session's index file is replaced under it reads nothing safer, and the index is sent again", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));
+    try {
+      saveChartIndex(dir, fixtureIndex());
+      const w = world({ index: loadChartIndex(dir) });
+      // Mounted in the thread, none of its blocks read yet.
+      expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
+      const file = path.join(dir, "pyramid.bin");
+      fs.writeFileSync(file, Buffer.concat([fs.readFileSync(file), Buffer.alloc(8)]));
+      const asked: Asked = {
+        params: PARAMS,
+        boxes: fc.sample(small, { numRuns: 40, seed: 5 }),
+        legs: []
+      };
+      const under = await w.api.offload?.<Awaited<ReturnType<typeof JOBS.verdicts>>>(
+        job("verdicts", asked),
+        NEVER
+      );
+      const boxes = under?.ok && under.value.ok ? under.value.value.boxes : [];
+      expect(boxes).toHaveLength(40);
+      // Its blocks are not to be had: every box reads their stand-ins, none safer than charted.
+      const whole = await JOBS.verdicts({ api: world().inline, signal: NEVER }, asked);
+      const charted = whole.ok ? whole.value.boxes : [];
+      const ranks = boxes.map((b, i) => [RANK[b.status], RANK[(charted[i] as typeof b).status]]);
+      expect(ranks.filter(([now, was]) => (now as number) < (was as number))).toEqual([]);
+      expect(ranks.some(([now, was]) => (now as number) > (was as number))).toBe(true);
+      // The thread let the index go: the next session offers it, and is refused the mount.
+      expect(await w.api.offload?.(job("mounts"), NEVER)).toEqual({
+        ok: true,
+        value: { ok: false, status: 503, error: expect.stringMatching(/replaced/) }
+      });
+      const offers = w.loops[0]?.sent.flatMap((m) =>
+        m.t === "session" && m.admitted.ok ? [m.admitted.index.mount !== undefined] : []
+      );
+      expect(offers).toEqual([true, false, true]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

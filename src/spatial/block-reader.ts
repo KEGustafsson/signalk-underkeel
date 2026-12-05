@@ -46,6 +46,16 @@ function check(was: Identity, now: Identity): void {
   }
 }
 
+/** Whether the file at `source`'s path is still the one it names. */
+export function sourceHolds(source: FileSource): boolean {
+  try {
+    check(source.identity, fs.statSync(source.file));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function readFully(fd: number, offset: number, bytes: number): Buffer {
   const buf = Buffer.alloc(bytes);
   for (let at = 0; at < bytes;) {

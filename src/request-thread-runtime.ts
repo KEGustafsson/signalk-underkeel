@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import type { ApiReply } from "./api/routes";
 import { departureWindow } from "./engine/departure-window";
 import type { RouteCheckInput } from "./engine/route-check";
@@ -13,13 +14,14 @@ import type {
   FromThread,
   MountRef,
   Port,
+  SessionDescribed,
   ToThread
 } from "./request-thread-protocol";
 import { monotonic } from "./request-thread-protocol";
 import type { CacheOptions } from "./spatial/block-cache";
 import { DEFAULT_CACHE } from "./spatial/block-cache";
 import type { ChartIndex } from "./spatial/chart-index";
-import { mountedIndex } from "./spatial/index-mount";
+import { mountedIndex, mountLost } from "./spatial/index-mount";
 
 /**
  * The request thread's side (plan §6): route checks, repairs, departure windows and hosted
@@ -54,6 +56,14 @@ type Reply = Extract<ToThread, { t: "reply" }>;
 class Unmounted extends Error {}
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** A session's job under way; `live` until it ends. */
+interface Turn {
+  live: boolean;
+}
+
+const NESTED =
+  "asked from within a session's job: it would wait for the turn in the request queue the session holds";
 
 /** The features a hosted job's API serves: the main thread's less what only it can do. */
 const MAIN_ONLY = new Set(["prepare", "corridor", "survey", "held", "offload"]);
@@ -111,12 +121,20 @@ function inputOf(d: Described): { input: RouteCheckInput; src: SessionSources; n
   };
 }
 
+/** The session of a description over `index`, as `sessionFor` makes it on the server's thread. */
+function sessionOver(index: ChartIndex, desc: SessionDescribed, pause: () => Promise<void>) {
+  const { input, src } = inputOf(desc);
+  return sessionFor({ ...src, ownTracks: () => desc.tracks }, index, input, desc.params, pause);
+}
+
 class Runtime {
   private readonly mounts = new Map<number, ChartIndex>();
   private readonly sessions = new Map<number, (m: Admitted) => void>();
   private readonly calls = new Map<number, (m: Reply) => void>();
   /** The jobs under way, each with what aborts it. */
   private readonly stops = new Map<number, () => void>();
+  /** The session whose job the running code descends from, if any. */
+  private readonly turn = new AsyncLocalStorage<Turn>();
   private nextId = 1;
 
   constructor(
@@ -206,10 +224,39 @@ class Runtime {
     return index;
   }
 
-  private run(m: RunJob): Promise<unknown> {
+  /**
+   * Whether the file of mounted index `id` was replaced and blocks of it read as stand-ins
+   * (`mountLost`). The index is let go then: the next job over it mounts it again, or is
+   * refused the mount.
+   */
+  private lost(id: number, index: ChartIndex): boolean {
+    if (!mountLost(index)) {
+      return false;
+    }
+    if (this.mounts.get(id) === index) {
+      this.mounts.delete(id);
+    }
+    return true;
+  }
+
+  private async run(m: RunJob): Promise<unknown> {
     const index = this.indexOf(m.index);
     const { input } = inputOf(m.desc);
     const { pause } = this.stopFor(m);
+    const value = await this.work(m, index, input, pause);
+    if (this.lost(m.index.id, index)) {
+      // The server's thread may hold the blocks this one could not read: it does the work.
+      throw new Unmounted("the chart index file was replaced while the request ran");
+    }
+    return value;
+  }
+
+  private work(
+    m: RunJob,
+    index: ChartIndex,
+    input: RouteCheckInput,
+    pause: () => Promise<void>
+  ): Promise<unknown> {
     switch (m.work.kind) {
       case "check":
         // Checked at the instant its inputs were taken, as on the server's thread.
@@ -275,6 +322,15 @@ class Runtime {
     return () => signal.removeEventListener("abort", cancel);
   }
 
+  /**
+   * Whether a request is asked from within a session's job. The session holds the queue's turn
+   * until its job ends, so a job that awaited the request would wait for itself. One whose
+   * signal is aborted already is asked all the same: it answers without a turn.
+   */
+  private nested(signal: AbortSignal | undefined): boolean {
+    return this.turn.getStore()?.live === true && signal?.aborted !== true;
+  }
+
   /** A hosted job's route check: the service on the server's thread answers it. */
   private async call(
     id: number,
@@ -282,6 +338,9 @@ class Runtime {
     body: unknown,
     signal: AbortSignal | undefined
   ): Promise<ApiReply> {
+    if (this.nested(signal)) {
+      return { status: 409, body: { errors: [NESTED] } };
+    }
     const cid = this.nextId++;
     const unwatch = this.watch(id, cid, signal);
     const got = await new Promise<Reply>((resolve) => {
@@ -303,6 +362,9 @@ class Runtime {
     taken: (api: ApiSnapshot) => void,
     [params, signal, job]: SessionArgs
   ): Promise<SessionResult<T>> {
+    if (this.nested(signal)) {
+      return { ok: false, status: 409, error: NESTED };
+    }
     const sid = this.nextId++;
     const unwatch = this.watch(id, sid, signal);
     const got = await new Promise<Admitted>((resolve) => {
@@ -319,30 +381,32 @@ class Runtime {
       signal.throwIfAborted();
     };
     const { index: ref, desc } = got.admitted;
-    let unmounted: number | undefined;
+    const held: Turn = { live: true };
+    let index: ChartIndex | undefined;
+    let unmounted = false;
     try {
       // Before anything can refuse the session: the server's thread counts the index and the
       // soundings sent with this admission as held here.
-      const index = this.indexOf(ref);
+      index = this.indexOf(ref);
       // Aborted, or its job ended, while the admission was on its way: the job is not started.
       stop.signal.throwIfAborted();
       signal.throwIfAborted();
-      const { input, src } = inputOf(desc);
-      const sources = { ...src, ownTracks: () => desc.tracks };
-      const s = sessionFor(sources, index, input, desc.params, pause);
-      return { ok: true, value: (await job(s)) as T };
+      const s = sessionOver(index, desc, pause);
+      return { ok: true, value: (await this.turn.run(held, () => job(s))) as T };
     } catch (err) {
       const gone = signal.aborted ? signal : stop.signal.aborted ? stop.signal : undefined;
-      if (err instanceof Unmounted) {
-        unmounted = ref.id;
-      }
-      if (gone || err instanceof Unmounted) {
+      unmounted = err instanceof Unmounted;
+      if (gone || unmounted) {
         return { ok: false, status: 503, error: message(gone ? gone.reason : err) };
       }
       throw err;
     } finally {
+      held.live = false;
       unwatch();
-      this.port.postMessage({ t: "close", id, sid, ...(unmounted !== undefined && { unmounted }) });
+      // A file replaced under the session: its blocks not yet read were stand-ins, as on the
+      // server's thread, and the index is not held for the next job.
+      unmounted ||= index !== undefined && this.lost(ref.id, index);
+      this.port.postMessage({ t: "close", id, sid, ...(unmounted && { unmounted: ref.id }) });
     }
   }
 }

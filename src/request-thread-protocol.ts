@@ -117,11 +117,17 @@ export type ToThread =
 
 export type FromThread =
   | { t: "done"; id: number; ok: true; value: unknown }
-  /** `unmounted`: the thread could not open the index; nothing of the job ran. */
+  /**
+   * `unmounted`: the thread could not open the index, or the index's file was replaced under
+   * the work and blocks of it read as stand-ins. The server's thread does the work.
+   */
   | { t: "done"; id: number; ok: false; error: string; unmounted?: boolean }
   /** `aborted`: the session's own signal was aborted before it was asked, with this reason. */
   | { t: "open"; id: number; sid: number; params: SessionParams; aborted?: string }
-  /** `unmounted`: the index of this number could not be opened; it is to be sent again. */
+  /**
+   * `unmounted`: the index of this number could not be opened, or its file was replaced under
+   * the session; it is to be sent again.
+   */
   | { t: "close"; id: number; sid: number; unmounted?: number }
   | { t: "call"; id: number; cid: number; body: unknown; aborted?: string }
   /** The signal of session or route check `op` of job `id` was aborted; the job goes on. */

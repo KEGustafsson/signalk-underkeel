@@ -4,6 +4,7 @@ import path from "path";
 import { parseConfig } from "../src/config";
 import type { LonLat } from "../src/foundation/geo";
 import { planned } from "../src/model/level-plan";
+import type { ThreadHandle } from "../src/request-thread";
 import { RequestThread } from "../src/request-thread";
 import type { RouteServiceDeps } from "../src/route-service";
 import { departureWindowReply, RequestQueue, routeCheck, routeRepair } from "../src/route-service";
@@ -83,6 +84,11 @@ const DOGLEG: LonLat[] = [
   [22.004, 60.0105],
   [22.012, 59.9895],
   [22.03, 59.995]
+];
+/** Outside the fixture's charts: a check of it reads no block. */
+const OFF_CHART: LonLat[] = [
+  [21.9, 60.2],
+  [22.0, 60.1]
 ];
 const LONG: LonLat[] = Array.from({ length: 40 }, (_, i): LonLat => [22.004 + i * 0.0006, 60.0102]);
 
@@ -206,6 +212,62 @@ describe("work in the request thread", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("an index whose file is replaced under the thread's work is checked here, and let go there", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-thread-"));
+    try {
+      saveChartIndex(dir, fixtureIndex());
+      const index = loadChartIndex(dir);
+      const w = fresh(index);
+      // This thread has read the fairway's blocks; the request thread mounts the index on a
+      // route that reaches none of them.
+      const want = await routeCheck(route(FAIRWAY), w.inline);
+      expect((want.body as { legs: { status: string }[] }).legs[0]?.status).toBe("ok");
+      expect((await routeCheck(route(OFF_CHART), w.deps)).status).toBe(200);
+      const file = path.join(dir, "pyramid.bin");
+      fs.writeFileSync(file, Buffer.concat([fs.readFileSync(file), Buffer.alloc(8)]));
+      // There the fairway's blocks read as stand-ins; the answer is the one from here.
+      expect(await routeCheck(route(FAIRWAY), w.deps)).toEqual(want);
+      await routeCheck(route(FAIRWAY), w.deps);
+      const offers = (w.loops[0]?.sent ?? []).map(
+        (m) => m.t === "run" && m.index.mount !== undefined
+      );
+      // Mounted, used while replaced, then offered again and refused the mount.
+      expect(offers).toEqual([true, false, true]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the worker is unreferenced after its listeners are on, so it never holds the process", () => {
+    const calls: string[] = [];
+    const handle: ThreadHandle = {
+      postMessage: () => undefined,
+      on: (event: string) => calls.push(`on ${event}`),
+      terminate: () => calls.push("terminate"),
+      unref: () => calls.push("unref")
+    };
+    const thread = new RequestThread(() => handle);
+    void thread.host(
+      { module: "/none.js", args: null },
+      {
+        snapshot: () => ({
+          provider: "test",
+          features: [],
+          unavailable: undefined,
+          coverage: undefined,
+          defaults: { speed: 3, xteLimit: 30, probability: 0.01, planningBuffer: 2 }
+        }),
+        session: () => Promise.reject(new Error("not asked")),
+        routeCheck: () => Promise.reject(new Error("not asked"))
+      },
+      new AbortController().signal
+    );
+    // A "message" listener refs a worker's port: an unref before it would be undone.
+    expect(calls).toEqual(["on message", "on error", "on exit", "unref"]);
+    thread.stop();
+    expect(calls.at(-1)).toBe("terminate");
   });
 
   test("the wait for the thread to take a job counts toward a water level's age", async () => {
