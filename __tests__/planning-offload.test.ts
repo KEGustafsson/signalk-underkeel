@@ -542,14 +542,25 @@ describe("a hosted job", () => {
       throw new Error("the world has no index");
     }
     const { x, y } = tileAt(store.adjustZoom, ...toMercator(22.008, 60.0102));
-    store.adjustments.set(tileKey(store.adjustZoom, x, y), {
-      dMin: 1,
-      sigmaD: 0.2,
-      sigmaP: 5,
-      flags: 0,
-      cellRef: 0
-    } as never);
-    expect(await overtaken()).not.toEqual(charted);
+    const key = tileKey(store.adjustZoom, x, y);
+    const before = store.adjustments.get(key);
+    try {
+      store.adjustments.set(key, {
+        dMin: 1,
+        sigmaD: 0.2,
+        sigmaP: 5,
+        flags: 0,
+        cellRef: 0
+      } as never);
+      expect(await overtaken()).not.toEqual(charted);
+    } finally {
+      // The index is the file's one fixture: the sounding leaves it as it was found.
+      if (before) {
+        store.adjustments.set(key, before);
+      } else {
+        store.adjustments.delete(key);
+      }
+    }
     const sent = w.loops[0]?.sent.flatMap((m) =>
       m.t === "session" && m.admitted.ok
         ? [[m.admitted.index.mount !== undefined, m.admitted.index.adjust?.length]]
@@ -561,6 +572,7 @@ describe("a hosted job", () => {
       [false, 1],
       [false, undefined]
     ]);
+    expect(store.adjustments.size).toBe(0);
   });
 
   test("whose session's index cannot be opened answers 503, and the index is sent again", async () => {
