@@ -210,7 +210,9 @@ export interface PlanningApiV1 {
    * `routeCheck` is this service; `prepare` and `survey` are not there. A session or route check
    * asked from within a session's job there is refused with 409, where on the server's thread
    * it waits for the turn the session holds. Arguments and value are structured-cloned, so
-   * neither holds a function.
+   * neither holds a function; a session's parameters or a route check's body that cannot be
+   * cloned is refused there with 400, where on the server's thread what cannot be cloned in
+   * it is not looked at.
    *
    * 501 when the job cannot run there and nothing ran (no thread on this install, a water-level
    * source that cannot be handed over): the caller runs it itself. 503 when the request was
@@ -332,12 +334,16 @@ const boxHolds = (box: Bbox, region: Bbox): boolean => {
 /** The box the index in use was built in: the box service's, else the one saved with it. */
 const boxOf = (d: RouteServiceDeps): Bbox | undefined => d.chartBox?.() ?? d.indexBox?.();
 
-/** The route services over the index in use, while its box still covers `region`. */
+/**
+ * The route services over the index in use, while it still covers `region`: `box` is the box
+ * it was built in when the region was prepared, none for a whole index. A box now in use must
+ * hold the region, also when a whole index was prepared and a box replaced it since.
+ */
 function onIndexInUse(deps: () => RouteServiceDeps, region: Bbox, box: Bbox | undefined) {
   return (): RouteServiceDeps => {
     const d = deps();
     const now = boxOf(d);
-    if (box !== undefined && !(now !== undefined && boxHolds(now, region))) {
+    if (now === undefined ? box !== undefined : !boxHolds(now, region)) {
       return {
         ...d,
         index: undefined,

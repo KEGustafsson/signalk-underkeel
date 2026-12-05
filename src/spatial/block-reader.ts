@@ -36,15 +36,22 @@ const sources = new WeakMap<BlockReader, FileSource>();
 /** The file behind a reader made by `fileReader`, `fileReaderAsync` or `fileReaderAs`. */
 export const sourceOf = (reader: BlockReader): FileSource | undefined => sources.get(reader);
 
+/** A read refused because the file at the path is not the one the reader was made of. */
+class Replaced extends Error {}
+
 /**
  * A rebuild renames a new file into the same path, and its blocks lie
  * elsewhere: a read from a file other than the one opened is refused.
  */
 function check(was: Identity, now: Identity): void {
   if (now.ino !== was.ino || now.size !== was.size || now.mtimeMs !== was.mtimeMs) {
-    throw new Error("pyramid file was replaced since it was opened");
+    throw new Replaced("pyramid file was replaced since it was opened");
   }
 }
+
+/** Whether a read failed because its file was gone, or another file, when it was asked. */
+export const fileLost = (err: unknown): boolean =>
+  err instanceof Replaced || (err as NodeJS.ErrnoException).code === "ENOENT";
 
 /** Whether the file at `source`'s path is still the one it names. */
 export function sourceHolds(source: FileSource): boolean {

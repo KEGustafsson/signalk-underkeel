@@ -25,12 +25,17 @@ All notable changes to signalk-underkeel are documented here.
   turn in the queue comes, so a session that waited while a new index replaced the old one
   runs on the new one. A session or route check the job asks from within one of its sessions
   is refused with 409: the session holds the queue's turn until its job ends, so the job
-  would wait for itself.
+  would wait for itself. Session parameters or a route check body that cannot be copied
+  between the threads, as with a function among the values, are refused with 400.
 - **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
   under Route check. Off, the work runs on the server's thread as in 0.13.0.
 
 ### Changed
 
+- A region prepared on a whole chart index is no longer served once a chart box that does not
+  hold the region is in use: its sessions and route check answer 503 and the planner prepares
+  it again, as when a chart box moves off a region prepared in it. Before, they ran on the
+  box and read no coverage across the region.
 - A request in the thread reads the water level as it stood when its turn in the queue came. A
   forecast fetched while it runs reaches the next request, not the rest of this one. The copy
   keeps the time of its source's newest data and goes stale 30 minutes after that, as on the

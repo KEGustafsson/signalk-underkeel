@@ -64,10 +64,17 @@ export function mountedIndex(m: IndexMount, cache?: CacheOptions): ChartIndex {
 
 /**
  * Whether blocks of a mounted index read as their stand-ins because its file is gone or was
- * replaced: a block was refused for good, and the file at the path is not the one mounted.
+ * replaced: a block was refused for that reason, or one was refused for good and the file at
+ * the path is not the one mounted now. The first holds when the file is back, as after a
+ * commit that failed between its renames and was undone (`commitChartIndex`): the block read
+ * in between stays refused, so the mount is of no more use than one of a replaced file.
  */
 export function mountLost(index: ChartIndex): boolean {
   const store = index.pyramid;
   const source = pyramidFile(store);
-  return source !== undefined && (cacheOf(store)?.failed.size ?? 0) > 0 && !sourceHolds(source);
+  const cache = cacheOf(store);
+  if (source === undefined || cache === undefined) {
+    return false;
+  }
+  return cache.fileLost || (cache.failed.size > 0 && !sourceHolds(source));
 }

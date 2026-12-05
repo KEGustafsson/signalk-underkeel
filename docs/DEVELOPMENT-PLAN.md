@@ -2482,6 +2482,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   does. Either way the thread lets the index go. A hosted job's session over an index the
   thread cannot open answers 503. An index the thread let go or could not open is sent again
   with the next job over it, also when the thread says so after the session's job has ended.
+  A block refused because the file was away at that moment counts as lost when the file is
+  back too, as after a commit undone between its renames: the block stays refused, so the
+  thread lets the index go and mounts it afresh.
 - **Failure.** The thread dying fails the request in it with 503 and `Retry-After`; it is not
   run again. The next request starts a new one; after three deaths in a row requests run on
   the server's thread until the plugin restarts. A request the thread cannot take (no compiled
@@ -2509,14 +2512,20 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   boundary. Every offered leg is still proved by the route check (its invariant 1). A request
   aborted before it is asked answers 503 before any other check and is never posted: the
   thread would call the function before it heard of the abort, and 501 would have the planner
-  run it itself.
+  run it itself. Session parameters or a route check body the thread cannot post (a function
+  among the values) are refused there with 400, and nothing is left waiting for an answer;
+  on the server's thread what cannot be cloned in them is never looked at.
 - **A hosted session's index is the one in use at its turn.** A session on the server's thread
   and a route check run on the index of their admission, whatever replaced it while they
   waited in the queue: the object is still whole in memory there. The thread opens an index by
   its file, and a file replaced during the wait is not to be opened, so a hosted job's session
   reads what `deps` gives when its turn comes, index and input checked again: 503 when none is
   in use then, with the reason. A route check of the admission's index whose file was replaced
-  runs on the server's thread, as above.
+  runs on the server's thread, as above. A prepared region's levels need no second look: a
+  region on the index in use relates its forecast to that index's datums each time it is
+  asked (`WaterLevelService.area`, `setIndex`), and a planning box's index never changes.
+  The coverage is looked at again: a box now in use must hold the region, also where a whole
+  index was prepared (`onIndexInUse`), on both threads.
 - **Nothing asked from within a session.** A session holds the queue's turn until its job ends,
   so a job that awaits a session or route check asked from within it waits for itself. In the
   thread such a request is refused with 409 and never reaches the queue; the thread knows the

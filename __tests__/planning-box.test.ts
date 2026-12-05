@@ -287,6 +287,26 @@ describe("prepare", () => {
     expect(moved).toMatchObject({ ok: false, status: 503 });
   });
 
+  test("a whole index prepared for a region serves it until a chart box off the region is in use", async () => {
+    let box: Bbox | undefined;
+    const api = planningApi(() => routeDeps({ chartBox: () => box }), "test");
+    const r = await api.prepare(REGION, NEVER);
+    if (!r.ok) {
+      throw new Error(r.error);
+    }
+    expect(r.value.coverage).toBeUndefined();
+    const params = { departure: NOW, until: NOW + 1000, speed: 3 };
+    // A box that holds the region replaced the whole index: it still serves.
+    box = [21.9, 59.9, 22.2, 60.1];
+    expect(await r.value.session(params, NEVER, async () => 1)).toEqual({ ok: true, value: 1 });
+    box = FAR;
+    expect(await r.value.session(params, NEVER, async () => 1)).toEqual({
+      ok: false,
+      status: 503,
+      error: "the chart box around the vessel no longer covers the region; prepare it again"
+    });
+  });
+
   test("a region past the chart box with no planning boxes is 503; a bad one 400", async () => {
     const api = planningApi(() => routeDeps({ chartBox: () => FAR }), "test");
     expect(await api.prepare(REGION, NEVER)).toMatchObject({ ok: false, status: 503 });

@@ -1,6 +1,7 @@
 import type { Rect } from "../foundation/geo";
 import { tileKey, tileRange } from "../foundation/geo";
 import type { BlockReader } from "./block-reader";
+import { fileLost } from "./block-reader";
 import type { BlockSource, NodeColumns, NodeValues, StandIn } from "./node-store";
 import { NO_DATA, NodeStore } from "./node-store";
 import type { BlockEntry, Summary } from "./pyramid-blocks";
@@ -107,6 +108,11 @@ export class BlockCache implements BlockSource {
   private readonly pending = new Map<number, Promise<void>>();
   /** Blocks that failed to read, with why; they read as stand-ins from then on. */
   readonly failed = new Map<number, string>();
+  /**
+   * Whether a block was refused because the file was gone or another file at that moment. It
+   * stays so when the file is put back: the block is refused for good all the same.
+   */
+  fileLost = false;
   /** Blocks the system could not read just now, with when to try again (ms since epoch). */
   private readonly retryAt = new Map<number, number>();
   private kept = new Set<number>();
@@ -325,6 +331,7 @@ export class BlockCache implements BlockSource {
       this.retryAt.set(key, Date.now() + RETRY_MS);
     } else {
       this.failed.set(key, (err as Error).message);
+      this.fileLost ||= fileLost(err);
     }
   }
 

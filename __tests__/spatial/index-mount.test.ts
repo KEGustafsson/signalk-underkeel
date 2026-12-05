@@ -138,4 +138,30 @@ describe("a mounted index", () => {
     // An index held in memory has no file to lose.
     expect(mountLost(fixtureIndex())).toBe(false);
   });
+
+  test("a block refused while the file was away stays lost when the file is put back", () => {
+    const at = path.join(dir, "c");
+    saveChartIndex(at, fixtureIndex());
+    const index = loadChartIndex(at);
+    const cache = { budgetBytes: 32 * 2 ** 20, syncBytes: Infinity };
+    const mounted = mountedIndex(posted(index), cache);
+    const file = path.join(at, "pyramid.bin");
+    // A commit between its two renames, read by the other thread, then undone.
+    fs.renameSync(file, `${file}.away`);
+    expect(check(mounted, ROUTES[0] as LonLat[]).legs.every((leg) => leg.status !== "ok")).toBe(
+      true
+    );
+    fs.renameSync(`${file}.away`, file);
+    // The file at the path is the one mounted again, and the block stays refused all the same.
+    expect(check(mounted, ROUTES[0] as LonLat[]).legs.every((leg) => leg.status !== "ok")).toBe(
+      true
+    );
+    expect(mountLost(mounted)).toBe(true);
+    // Mounted again, it reads the file.
+    const again = mountedIndex(posted(index), cache);
+    expect(check(again, ROUTES[0] as LonLat[])).toEqual(
+      check(fixtureIndex(), ROUTES[0] as LonLat[])
+    );
+    expect(mountLost(again)).toBe(false);
+  });
 });

@@ -105,6 +105,13 @@ type RunJob = Extract<ToThread, { t: "run" }>;
 type HostJob = Extract<ToThread, { t: "host" }>;
 type SessionArgs = Parameters<PlanningApiV1["session"]>;
 
+/**
+ * Why a request was not asked: posting it threw, as for a function among its values. Nothing
+ * was posted, so nothing waits for an answer.
+ */
+const notCopied = (what: string, err: unknown): string =>
+  `the ${what} cannot be copied to the server's thread: ${message(err)}`;
+
 /** `signal`'s reason as a message field, when it is aborted already. */
 const abortedOf = (signal: AbortSignal | undefined): { aborted?: string } =>
   signal?.aborted ? { aborted: message(signal.reason) } : {};
@@ -343,16 +350,45 @@ class Runtime {
     }
     const cid = this.nextId++;
     const unwatch = this.watch(id, cid, signal);
-    const got = await new Promise<Reply>((resolve) => {
-      this.calls.set(cid, resolve);
-      this.port.postMessage({ t: "call", id, cid, body, ...abortedOf(signal) });
-    });
-    unwatch();
+    let got: Reply;
+    try {
+      got = await new Promise<Reply>((resolve) => {
+        this.calls.set(cid, resolve);
+        this.port.postMessage({ t: "call", id, cid, body, ...abortedOf(signal) });
+      });
+    } catch (err) {
+      this.calls.delete(cid);
+      return { status: 400, body: { errors: [notCopied("route check body", err)] } };
+    } finally {
+      unwatch();
+    }
     taken(got.api);
     if ("thrown" in got.reply) {
       throw new Error(got.reply.thrown);
     }
     return got.reply;
+  }
+
+  /** What the server's thread answers a session asked of it: admitted at its turn, or refused. */
+  private async admission(
+    id: number,
+    sid: number,
+    taken: (api: ApiSnapshot) => void,
+    params: SessionArgs[0],
+    signal: AbortSignal | undefined
+  ): Promise<Admitted["admitted"]> {
+    let got: Admitted;
+    try {
+      got = await new Promise<Admitted>((resolve) => {
+        this.sessions.set(sid, resolve);
+        this.port.postMessage({ t: "open", id, sid, params, ...abortedOf(signal) });
+      });
+    } catch (err) {
+      this.sessions.delete(sid);
+      return { ok: false, status: 400, error: notCopied("session parameters", err) };
+    }
+    taken(got.api);
+    return got.admitted;
   }
 
   /** A session: admitted and queued by the server's thread, its job run here at its turn. */
@@ -367,20 +403,16 @@ class Runtime {
     }
     const sid = this.nextId++;
     const unwatch = this.watch(id, sid, signal);
-    const got = await new Promise<Admitted>((resolve) => {
-      this.sessions.set(sid, resolve);
-      this.port.postMessage({ t: "open", id, sid, params, ...abortedOf(signal) });
-    });
-    taken(got.api);
-    if (!got.admitted.ok) {
+    const admitted = await this.admission(id, sid, taken, params, signal);
+    if (!admitted.ok) {
       unwatch();
-      return got.admitted;
+      return admitted;
     }
     const pause = async (): Promise<void> => {
       await stop.pause();
       signal.throwIfAborted();
     };
-    const { index: ref, desc } = got.admitted;
+    const { index: ref, desc } = admitted;
     const held: Turn = { live: true };
     let index: ChartIndex | undefined;
     let unmounted = false;

@@ -191,6 +191,31 @@ const JOBS = {
     await onItsWay.sent;
     return "left";
   },
+  /**
+   * A route check and a session asked with a function among their values, under a signal whose
+   * listeners are counted, then a route check without one.
+   */
+  async uncopied(host: Host, body: object) {
+    const stray = (): number => 1;
+    const { signal } = new AbortController();
+    let listening = 0;
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = ((...a: Parameters<typeof add>) => {
+      listening++;
+      add(...a);
+    }) as typeof add;
+    signal.removeEventListener = ((...a: Parameters<typeof remove>) => {
+      listening--;
+      remove(...a);
+    }) as typeof remove;
+    const check = await host.api.routeCheck({ ...body, stray }, signal);
+    const session = await host.api.session({ ...PARAMS, stray } as SessionParams, signal, () =>
+      Promise.resolve("ran")
+    );
+    const after = (await host.api.routeCheck(body, host.signal)).status;
+    return { check, session, listening, after };
+  },
   /** One session that asks nothing of the index. */
   async mounts(host: Host) {
     return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
@@ -215,9 +240,28 @@ async function turns(n = 5): Promise<void> {
   }
 }
 
-/** Resolves once the first thread of `w` was sent a session admitted: its turn is held. */
-async function sessionHeld(w: World): Promise<void> {
+/** How long `sessionHeld` waits: far over what an admission takes, well under Jest's timeout. */
+const ADMISSION_WAIT_MS = 3000;
+
+/**
+ * Resolves once the first thread of `w` was sent a session admitted: its turn is held. Throws
+ * when `job` settles first or the wait runs out, so a session never admitted fails the test
+ * and leaves no loop behind.
+ */
+async function sessionHeld(w: World, job: Promise<unknown> | undefined): Promise<void> {
+  let settled = false;
+  const mark = (): void => {
+    settled = true;
+  };
+  void job?.then(mark, mark);
+  const deadline = Date.now() + ADMISSION_WAIT_MS;
   while (!w.loops[0]?.sent.some((m) => m.t === "session" && m.admitted.ok)) {
+    if (settled) {
+      throw new Error("the job ended before a session of it was admitted");
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`no session was admitted within ${ADMISSION_WAIT_MS} ms`);
+    }
     await turns(1);
   }
 }
@@ -389,6 +433,22 @@ describe("a hosted job's session", () => {
   });
 });
 
+describe("the wait for a session's admission", () => {
+  test("ends with an error when the job ends without one, and when none comes in time", async () => {
+    const w = world();
+    const idle = w.api.offload?.(job("idles"), NEVER);
+    await expect(sessionHeld(w, idle)).rejects.toThrow(/ended before a session/);
+    const now = jest.spyOn(Date, "now");
+    try {
+      let at = NOW;
+      now.mockImplementation(() => (at += 1000));
+      await expect(sessionHeld(world(), undefined)).rejects.toThrow(/within 3000 ms/);
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
 describe("a hosted job", () => {
   test("has the API's answers, the route check service's reply, and no prepare", async () => {
     const box: [number, number, number, number] = [21.9, 59.9, 22.2, 60.1];
@@ -474,7 +534,7 @@ describe("a hosted job", () => {
     const w = world();
     const client = new AbortController();
     const pending = w.api.offload?.(job("waits"), client.signal);
-    await sessionHeld(w);
+    await sessionHeld(w, pending);
     client.abort(new Error("client went away"));
     expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
     expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
@@ -509,7 +569,7 @@ describe("a hosted job", () => {
     const w = world();
     const client = new AbortController();
     const pending = w.api.offload?.(job("apart"), client.signal);
-    await turns();
+    await sessionHeld(w, pending);
     client.abort(new Error("client went away"));
     expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
     // The session ended and gave up its turn: the next request is answered.
@@ -780,6 +840,7 @@ describe("a hosted job", () => {
         boxes: fc.sample(small, { numRuns: 20, seed: 3 }),
         legs: fc.sample(small, { numRuns: 20, seed: 4 })
       };
+      let offload = api.offload;
       /** Asks the job while another request holds the turn, and changes the index meanwhile. */
       const across = async (change: () => void) => {
         const queue = w.deps.queue;
@@ -797,7 +858,7 @@ describe("a hosted job", () => {
             return run(signal, work);
           };
         });
-        const pending = api.offload?.<Verdicts>(job("verdicts", asked), NEVER);
+        const pending = offload?.<Verdicts>(job("verdicts", asked), NEVER);
         await waiting;
         change();
         leave();
@@ -825,12 +886,53 @@ describe("a hosted job", () => {
         ok: true,
         value: { ok: false, status: 503, error: "the chart box is being rebuilt" }
       });
+      // A whole index prepared for a region, and a chart box off the region in use at the turn.
+      index = w.deps.index;
+      indexReason = undefined;
+      let chartBox: [number, number, number, number] | undefined;
+      const boxed = planningApi(() => ({ ...w.deps, chartBox: () => chartBox }), "test");
+      const prepared = await boxed.prepare([22.0, 59.98, 22.04, 60.02], NEVER);
+      if (!prepared.ok) {
+        throw new Error(prepared.error);
+      }
+      offload = prepared.value.offload;
+      const moved = await across(() => {
+        chartBox = [10, 50, 10.2, 50.1];
+      });
+      expect(moved).toEqual({
+        ok: true,
+        value: { ok: false, status: 503, error: expect.stringMatching(/no longer covers/) }
+      });
       const sessions = w.loops[0]?.sent.filter((m) => m.t === "session" && m.admitted.ok);
       expect(sessions).toHaveLength(1);
       expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("whose route check or session cannot be copied to the server's thread gets 400, and goes on", async () => {
+    const w = world();
+    const r = await w.api.offload?.(job("uncopied", ROUTE), NEVER);
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        check: {
+          status: 400,
+          body: { errors: [expect.stringMatching(/^the route check body cannot be copied/)] }
+        },
+        session: {
+          ok: false,
+          status: 400,
+          error: expect.stringMatching(/^the session parameters cannot be copied/)
+        },
+        // Nothing is left listening on the signal they were asked under.
+        listening: 0,
+        after: 200
+      }
+    });
+    // Neither was posted: the server's thread answered one request of the job, the last.
+    expect(w.loops[0]?.sent.filter((m) => m.t === "reply" || m.t === "session")).toHaveLength(1);
   });
 
   test("whose session's admission cannot be posted is refused, and the index stays held", async () => {
@@ -862,7 +964,7 @@ describe("a hosted job", () => {
     const w = world();
     const pending = w.api.offload?.(job("waits"), NEVER);
     // Not before its session holds the turn: a job lost earlier would answer the same.
-    await sessionHeld(w);
+    await sessionHeld(w, pending);
     w.loops[0]?.die(1);
     expect(await pending).toEqual({
       ok: false,
