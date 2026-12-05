@@ -540,7 +540,9 @@ first such request and stops with the plugin; `GET /status` reports it as `reque
 (`running`, `idle` or `off`). A request in it reads the water level and the living chart's
 soundings as they stood when its turn came. The thread holds a second copy of part of each
 chart index it works on, three at most: the hazards and rules, and for an index read from its
-file up to 32 MB of depth blocks. A planning box held in memory is held whole a second time.
+file a cache of depth blocks trimmed to 32 MB. The cache passes that while one step of a
+request reads more, and is trimmed when the step ends. A planning box held in memory is held
+whole a second time.
 Clearing **Run route work in a thread of its own** under Route check
 (`routeCheck.ownThread: false`) turns it off, and the work then runs on the server's thread.
 
@@ -563,7 +565,8 @@ session holds the queue's turn until its job ends, so a session or route check a
 within a session's job is refused with 409 in the thread, unless its signal is aborted already:
 it answers 503 then, as anywhere. Asked there on the server's thread it waits for that turn. One
 asked of the job's API after the job has ended is refused with 503. Session parameters or a route check body that cannot be copied between the
-threads (a function among the values) are refused with 400.
+threads (a function among the values) are refused with 400, and a value of the job that cannot
+be copied back makes `offload` answer 500.
 
 A prepared region is held to the water level of the region itself, not the vessel's (see
 [Water level](#water-level)): with FMI its sessions and its route check read the forecast

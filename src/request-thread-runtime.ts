@@ -184,9 +184,15 @@ class Runtime {
       // Over before its signal aborts: what a listener of the signal asks is refused (`unasked`).
       const abort = this.stops.get(id);
       this.stops.delete(id);
-      this.port.postMessage(m);
-      // A session the job left running ends at its next pause.
-      abort?.();
+      try {
+        this.port.postMessage(m);
+      } catch (err) {
+        // A value that cannot be copied: the job still ends, with that for its error.
+        this.port.postMessage({ t: "done", id, ok: false, error: notCopied("job's value", err) });
+      } finally {
+        // A session the job left running ends at its next pause.
+        abort?.();
+      }
     };
     work.then(
       (value) => done({ t: "done", id, ok: true, value }),

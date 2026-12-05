@@ -42,5 +42,6 @@ test("the README's memory figures for the request thread match the code", () => 
     .replace(/\s+/g, " ");
   const words = ["none", "one", "two", "three", "four", "five"];
   expect(readme).toContain(`chart index it works on, ${words[MAX_MOUNTS]} at most`);
-  expect(readme).toContain(`up to ${THREAD_CACHE.budgetBytes / 2 ** 20} MB of depth blocks`);
+  const budget = THREAD_CACHE.budgetBytes / 2 ** 20;
+  expect(readme).toContain(`a cache of depth blocks trimmed to ${budget} MB`);
 });

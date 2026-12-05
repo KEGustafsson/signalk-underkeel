@@ -213,7 +213,7 @@ export interface PlanningApiV1 {
    * session holds; one asked after the job has ended is refused with 503. Arguments and value are structured-cloned, so
    * neither holds a function; a session's parameters or a route check's body that cannot be
    * cloned is refused there with 400, where on the server's thread what cannot be cloned in
-   * it is not looked at.
+   * it is not looked at. A value that cannot be cloned answers 500.
    *
    * 501 when the job cannot run there and nothing ran (no thread on this install, a water-level
    * source that cannot be handed over): the caller runs it itself. 503 when the request was

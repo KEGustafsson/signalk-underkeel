@@ -238,6 +238,8 @@ const JOBS = {
     return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
   },
   idles: (): string => "idle",
+  /** A value that cannot be copied between threads. */
+  handsBack: (): (() => number) => () => 1,
   fails(): never {
     throw new Error("the plan broke");
   },
@@ -548,6 +550,17 @@ describe("a hosted job", () => {
       NEVER
     );
     expect(uncloned).toMatchObject({ ok: false, status: 501 });
+  });
+
+  test("whose value cannot be copied to the server's thread answers 500, and the thread goes on", async () => {
+    const w = world();
+    expect(await w.api.offload?.(job("handsBack"), NEVER)).toEqual({
+      ok: false,
+      status: 500,
+      error: expect.stringMatching(/^the job's value cannot be copied to the server's thread: /)
+    });
+    expect(await w.api.offload?.(job("idles"), NEVER)).toEqual({ ok: true, value: "idle" });
+    expect(w.loops).toHaveLength(1);
   });
 
   test("aborted in a session answers 503 with the reason, and the queue is free again", async () => {

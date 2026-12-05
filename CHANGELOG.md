@@ -29,7 +29,8 @@ All notable changes to signalk-underkeel are documented here.
   would wait for itself. One asked there under a signal aborted already answers 503, as
   anywhere, and one asked of the job's API after the job has ended is refused with 503.
   Session parameters or a route check body that cannot be copied
-  between the threads, as with a function among the values, are refused with 400.
+  between the threads, as with a function among the values, are refused with 400. A job
+  whose value cannot be copied back answers 500, and the thread runs on.
 - **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
   under Route check. Off, the work runs on the server's thread as in 0.13.0.
 

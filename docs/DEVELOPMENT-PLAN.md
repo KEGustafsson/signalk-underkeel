@@ -2514,7 +2514,10 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   thread would call the function before it heard of the abort, and 501 would have the planner
   run it itself. Session parameters or a route check body the thread cannot post (a function
   among the values) are refused there with 400, and nothing is left waiting for an answer;
-  on the server's thread what cannot be cloned in them is never looked at.
+  on the server's thread what cannot be cloned in them is never looked at. A job's value the
+  thread cannot post is posted as the job's error (500): the throw at the post would
+  otherwise be a rejection nothing handles, which ends a worker thread, and each of its jobs
+  with 503.
 - **A hosted session's index is the one in use at its turn.** A session on the server's thread
   and a route check run on the index of their admission, whatever replaced it while they
   waited in the queue: the object is still whole in memory there. The thread opens an index by
@@ -2546,8 +2549,11 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
   README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).
 - **Cost.** A second V8 isolate, and for each of at most three mounted indexes its hazards and
-  rules a second time with either up to 32 MB of blocks (a pyramid read from its file) or the
-  whole pyramid a second time (one held in memory, as a planning box held whole).
+  rules a second time with either a block cache trimmed to 32 MB (a pyramid read from its
+  file) or the whole pyramid a second time (one held in memory, as a planning box held
+  whole). The 32 MB is a budget, not a ceiling: the thread reads every block where a query
+  reaches it, and the cache is trimmed in the turn of the event loop a pause gives it, so it
+  holds more by what was read since the last pause.
 - **Measured** on an x86 container, not a Pi 4, with both plugins' compiled code and a
   synthetic archipelago index: a 9.2 km plan of 360 084 work units took 379–382 ms on the
   server's thread and 409–453 ms in the request thread, with the same reply. A 2 ms timer on
