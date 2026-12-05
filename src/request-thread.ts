@@ -33,7 +33,7 @@ import { mountOf } from "./spatial/index-mount";
  */
 
 /** Indexes the thread holds at most: the index in use, a planning box, and one being replaced. */
-const MAX_MOUNTS = 3;
+export const MAX_MOUNTS = 3;
 /** Deaths in a row after which the thread is not started again. */
 const MAX_FAILURES = 3;
 

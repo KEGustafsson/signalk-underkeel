@@ -9,12 +9,13 @@ All notable changes to signalk-underkeel are documented here.
 - Route checks, route repairs and departure windows run in a worker thread of the plugin's own
   (the request thread), not on the Signal K server's thread: the server keeps handling deltas
   and requests while one runs. The thread is started at the first request and kept until the
-  plugin stops. It opens the same index file with a block cache of its own (32 MB at most for
-  each index, three indexes at most) and is given the water level and the living chart's
-  soundings as they stood when the request's turn came. The answers are those of the same
-  check on the server's thread, with one exception: where a route reaches a depth block
-  compressed to over 256 kB that is not loaded, the server's thread answers `unverified` until
-  the block has loaded, and the request thread reads the block and answers from it.
+  plugin stops. It opens the same index file with a block cache of its own, bounded in size
+  and in the indexes it holds (the README gives the figures), and is given the water level
+  and the living chart's soundings as they stood when the request's turn came. The answers
+  are those of the same check on the server's thread, with one exception: where a route
+  reaches a depth block compressed to over 256 kB that is not loaded, the server's thread
+  answers `unverified` until the block has loaded, and the request thread reads the block and
+  answers from it.
   `GET /status` reports `requestThread`: `running`, `idle` or `off`.
 - Planning API feature `offload`: `offload(job, signal)` runs a planner's function in the
   request thread with a planning API whose sessions run there. Admission, the request queue
@@ -25,7 +26,9 @@ All notable changes to signalk-underkeel are documented here.
   turn in the queue comes, so a session that waited while a new index replaced the old one
   runs on the new one. A session or route check the job asks from within one of its sessions
   is refused with 409: the session holds the queue's turn until its job ends, so the job
-  would wait for itself. Session parameters or a route check body that cannot be copied
+  would wait for itself. One asked there under a signal aborted already answers 503, as
+  anywhere, and one asked of the job's API after the job has ended is refused with 503.
+  Session parameters or a route check body that cannot be copied
   between the threads, as with a function among the values, are refused with 400.
 - **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
   under Route check. Off, the work runs on the server's thread as in 0.13.0.

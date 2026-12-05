@@ -208,8 +208,9 @@ export interface PlanningApiV1 {
    * index, the water levels and the living chart's soundings as they stood when its turn came
    * (the index in use then, where a session on the server's thread keeps its admission's);
    * `routeCheck` is this service; `prepare` and `survey` are not there. A session or route check
-   * asked from within a session's job there is refused with 409, where on the server's thread
-   * it waits for the turn the session holds. Arguments and value are structured-cloned, so
+   * asked from within a session's job there is refused with 409 unless its signal is aborted
+   * already (503 then, as anywhere), where on the server's thread it waits for the turn the
+   * session holds; one asked after the job has ended is refused with 503. Arguments and value are structured-cloned, so
    * neither holds a function; a session's parameters or a route check's body that cannot be
    * cloned is refused there with 400, where on the server's thread what cannot be cloned in
    * it is not looked at.

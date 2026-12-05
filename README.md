@@ -560,8 +560,9 @@ session is still admitted and queued on the server's thread, and the route check
 service. A session of the job runs on the chart index in use when its turn in the queue comes.
 `offload` answers 501 when the job cannot run there, and the planner runs it itself. A
 session holds the queue's turn until its job ends, so a session or route check asked from
-within a session's job is refused with 409 in the thread; asked there on the server's thread it
-waits for that turn. Session parameters or a route check body that cannot be copied between the
+within a session's job is refused with 409 in the thread, unless its signal is aborted already:
+it answers 503 then, as anywhere. Asked there on the server's thread it waits for that turn. One
+asked of the job's API after the job has ended is refused with 503. Session parameters or a route check body that cannot be copied between the
 threads (a function among the values) are refused with 400.
 
 A prepared region is held to the water level of the region itself, not the vessel's (see

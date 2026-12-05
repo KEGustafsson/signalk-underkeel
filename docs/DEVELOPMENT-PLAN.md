@@ -2535,6 +2535,15 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   of the thread it is used in (Node 22.23: 200 000 awaits took 13.5 ms before a thread's first
   `AsyncLocalStorage.run` and 42.9 ms after), and that thread would be the Signal K server's.
   The planner asks none.
+- **Nothing asked after the job.** The server's thread forgets a hosted job at its `done` and
+  drops what the thread posts for it after. A continuation the job left behind that asked a
+  session or route check of its API would wait for ever, its resolver kept. The thread
+  refuses both with 503 ("the job ended") once the `done` is posted, and posts nothing. What
+  was asked before the `done` is answered as before: the job's end aborts it on the server's
+  thread, which still replies.
+- **The memory figures are stated twice.** The README gives the thread's memory cost to who
+  runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
+  README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).
 - **Cost.** A second V8 isolate, and for each of at most three mounted indexes its hazards and
   rules a second time with either up to 32 MB of blocks (a pyramid read from its file) or the
   whole pyramid a second time (one held in memory, as a planning box held whole).

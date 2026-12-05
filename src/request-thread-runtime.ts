@@ -64,6 +64,7 @@ interface Turn {
 
 const NESTED =
   "asked from within a session's job: it would wait for the turn in the request queue the session holds";
+const ENDED = "the job ended";
 
 /** The features a hosted job's API serves: the main thread's less what only it can do. */
 const MAIN_ONLY = new Set(["prepare", "corridor", "survey", "held", "offload"]);
@@ -330,12 +331,24 @@ class Runtime {
   }
 
   /**
-   * Whether a request is asked from within a session's job. The session holds the queue's turn
-   * until its job ends, so a job that awaited the request would wait for itself. One whose
-   * signal is aborted already is asked all the same: it answers without a turn.
+   * Why a session or route check of job `id` is not asked of the server's thread, if it is not.
+   * Once the job's `done` is posted the server's thread answers nothing asked for it, so what
+   * a continuation the job left behind asks would wait for ever: 503. Within a session's job
+   * the session holds the queue's turn until that job ends, so a job that awaited the request
+   * would wait for itself: 409. One whose signal is aborted already is asked all the same: it
+   * answers without a turn.
    */
-  private nested(signal: AbortSignal | undefined): boolean {
-    return this.turn.getStore()?.live === true && signal?.aborted !== true;
+  private unasked(
+    id: number,
+    signal: AbortSignal | undefined
+  ): { status: number; error: string } | undefined {
+    if (!this.stops.has(id)) {
+      return { status: 503, error: ENDED };
+    }
+    if (this.turn.getStore()?.live === true && signal?.aborted !== true) {
+      return { status: 409, error: NESTED };
+    }
+    return undefined;
   }
 
   /** A hosted job's route check: the service on the server's thread answers it. */
@@ -345,8 +358,9 @@ class Runtime {
     body: unknown,
     signal: AbortSignal | undefined
   ): Promise<ApiReply> {
-    if (this.nested(signal)) {
-      return { status: 409, body: { errors: [NESTED] } };
+    const no = this.unasked(id, signal);
+    if (no) {
+      return { status: no.status, body: { errors: [no.error] } };
     }
     const cid = this.nextId++;
     const unwatch = this.watch(id, cid, signal);
@@ -398,8 +412,9 @@ class Runtime {
     taken: (api: ApiSnapshot) => void,
     [params, signal, job]: SessionArgs
   ): Promise<SessionResult<T>> {
-    if (this.nested(signal)) {
-      return { ok: false, status: 409, error: NESTED };
+    const no = this.unasked(id, signal);
+    if (no) {
+      return { ok: false, ...no };
     }
     const sid = this.nextId++;
     const unwatch = this.watch(id, sid, signal);

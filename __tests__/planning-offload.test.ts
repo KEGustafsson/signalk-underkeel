@@ -216,6 +216,18 @@ const JOBS = {
     const after = (await host.api.routeCheck(body, host.signal)).status;
     return { check, session, listening, after };
   },
+  /** Ends, leaving what asks a route check and a session of its API to be called after. */
+  lingers(host: Host, body: unknown): string {
+    afterwards.ask = () =>
+      Promise.all([
+        host.api.routeCheck(body, host.signal),
+        host.api.session(PARAMS, host.signal, () => Promise.resolve("ran")),
+        // Signals the job's end did not abort.
+        host.api.routeCheck(body, NEVER),
+        host.api.session(PARAMS, NEVER, () => Promise.resolve("ran"))
+      ]);
+    return "left";
+  },
   /** One session that asks nothing of the index. */
   async mounts(host: Host) {
     return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
@@ -226,6 +238,9 @@ const JOBS = {
   },
   notAFunction: 3
 };
+
+/** `lingers` leaves here what asks of its API: a test calls it once the job has ended. */
+const afterwards: { ask?: () => Promise<unknown> } = {};
 
 /** `departs` waits on `sent`: a test resolves it when it has caught the admission. */
 const onItsWay: { sent: Promise<void>; caught: () => void } = {
@@ -611,6 +626,23 @@ describe("a hosted job", () => {
       m.t === "session" && !m.admitted.ok ? [m.admitted.error] : []
     );
     expect(refused).toEqual(["the job ended"]);
+  });
+
+  test("that has ended answers 503 to what is asked of its API after, and nothing waits", async () => {
+    const w = world();
+    expect(await w.api.offload?.(job("lingers", ROUTE), NEVER)).toEqual({
+      ok: true,
+      value: "left"
+    });
+    const sent = w.loops[0]?.sent.length;
+    // The server's thread answers nothing asked for a job that is over: the thread must.
+    const answers = await Promise.race([afterwards.ask?.(), turns(20).then(() => "unanswered")]);
+    const check = { status: 503, body: { errors: ["the job ended"] } };
+    const session = { ok: false, status: 503, error: "the job ended" };
+    expect(answers).toEqual([check, session, check, session]);
+    await turns();
+    expect(w.loops[0]?.sent.length).toBe(sent);
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
   });
 
   test("whose session or route check is cancelled by its own signal goes on, as on the server's thread", async () => {
