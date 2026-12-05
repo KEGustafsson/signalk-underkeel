@@ -12,10 +12,14 @@ import { parseConfig } from "./config";
 import type { EngineStatus } from "./foundation/state";
 import type { IndexLoad } from "./index-loader";
 import type { Clock, Monitor } from "./monitor";
+import type { CellInfo } from "./ingest/cells";
+import type { LevelPlan } from "./model/level-plan";
+import { planned } from "./model/level-plan";
 import { airHeightOf } from "./model/vessel";
 import { CHART_DATUM } from "./model/water-level";
 import { asNumber, selfValue } from "./nav-inputs";
 import type { QueryServiceDeps } from "./query-service";
+import type { RequestThread } from "./request-thread";
 import { query, ukcTileChangesReply, ukcTileReply } from "./query-service";
 import type { RouteServiceDeps } from "./route-service";
 import type { RequestQueue } from "./route-service";
@@ -44,6 +48,8 @@ export interface PluginState {
   stopped: EngineStatus;
   /** The heavy REST work, aborted when the plugin stops. */
   requests: RequestQueue;
+  /** The thread that work runs in, off the server's own (`request-thread.ts`). */
+  thread?: RequestThread;
   /** The saved configuration as started, migrated to the current version. */
   options?: Record<string, unknown>;
   /** The server's callback that saves a configuration and restarts the plugin with it. */
@@ -71,6 +77,9 @@ export function routeDepsFor(
   clock: Clock,
   s: PluginState
 ): RouteServiceDeps {
+  // Each level function with its plan, for the request thread (`model/level-plan.ts`).
+  const plan = (pick: "low" | "high", cells?: readonly CellInfo[]) => (): LevelPlan | undefined =>
+    s.monitor ? s.monitor.levels.plan(pick, cells) : { fixed: NO_LOW_WATER };
   return {
     index: s.load?.index,
     indexReason: s.load?.reason ?? "plugin not started",
@@ -82,20 +91,39 @@ export function routeDepsFor(
         config: (s.config ?? parseConfig({})).vessel,
         signalk: { airHeight: asNumber(selfValue(app, "design.airHeight")) }
       }),
-    waterLevel: (start, end, at, area) =>
-      s.monitor?.waterLevelOver(start, end, at, area) ?? NO_LOW_WATER,
-    waterLevelFor: (cells) => (start, end, at, area) =>
-      s.monitor?.levels.over(start, end, at, clock.now(), area, cells) ?? NO_LOW_WATER,
-    highWater: (start, end, at, area) =>
-      s.monitor?.levels.highest(start, end, at, clock.now(), area) ?? NO_HIGH_WATER,
-    highWaterFor: (cells) => (start, end, at, area) =>
-      s.monitor?.levels.highest(start, end, at, clock.now(), area, cells) ?? NO_HIGH_WATER,
+    waterLevel: planned(
+      (start, end, at, area) => s.monitor?.waterLevelOver(start, end, at, area) ?? NO_LOW_WATER,
+      plan("low")
+    ),
+    waterLevelFor: (cells) =>
+      planned(
+        (start, end, at, area) =>
+          s.monitor?.levels.over(start, end, at, clock.now(), area, cells) ?? NO_LOW_WATER,
+        plan("low", cells)
+      ),
+    highWater: planned(
+      (start, end, at, area) =>
+        s.monitor?.levels.highest(start, end, at, clock.now(), area) ?? NO_HIGH_WATER,
+      plan("high")
+    ),
+    highWaterFor: (cells) =>
+      planned(
+        (start, end, at, area) =>
+          s.monitor?.levels.highest(start, end, at, clock.now(), area, cells) ?? NO_HIGH_WATER,
+        plan("high", cells)
+      ),
     areaLevels: async (region, cells) => {
       const levels = await s.monitor?.levels.area(region, clock.now());
       return (
         levels && {
-          waterLevel: (start, end) => levels.over(start, end, clock.now(), cells),
-          highWater: (start, end) => levels.highest(start, end, clock.now(), cells)
+          waterLevel: planned(
+            (start, end) => levels.over(start, end, clock.now(), cells),
+            () => levels.plan("low", cells)
+          ),
+          highWater: planned(
+            (start, end) => levels.highest(start, end, clock.now(), cells),
+            () => levels.plan("high", cells)
+          )
         }
       );
     },
@@ -103,6 +131,7 @@ export function routeDepsFor(
     now: () => clock.now(),
     queue: s.requests,
     chartBox: () => s.wfs?.view().bbox,
+    thread: () => s.thread,
     indexBox: () => (s.load?.indexDir === undefined ? undefined : readBox(s.load.indexDir)?.bbox)
   };
 }
@@ -150,7 +179,8 @@ export function apiFor(
         now: clock.now(),
         zoneErrors: s.zoneErrors,
         livechart: s.livechart,
-        wfs: s.wfs
+        wfs: s.wfs,
+        thread: s.thread
       }),
     envelope: () =>
       s.monitor

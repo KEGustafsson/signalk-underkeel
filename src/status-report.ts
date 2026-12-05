@@ -2,6 +2,7 @@ import { publicReason } from "./foundation/public-text";
 import type { EngineStatus } from "./foundation/state";
 import type { IndexLoad } from "./index-loader";
 import type { Monitor } from "./monitor";
+import type { RequestThread } from "./request-thread";
 import type { LivechartService } from "./livechart-service";
 import type { WfsService } from "./wfs-service";
 
@@ -51,6 +52,8 @@ export function statusReport(s: {
   zoneErrors?: string[];
   livechart?: LivechartService;
   wfs?: WfsService;
+  /** The request thread (`request-thread.ts`); none when the setting turns it off. */
+  thread?: RequestThread;
   stopped: EngineStatus;
   now: number;
   /**
@@ -71,6 +74,9 @@ export function statusReport(s: {
       loaded: s.monitor?.zones.map((z) => z.name) ?? [],
       errors: s.zoneErrors ?? []
     },
+    // "running" once a request has used it, "idle" before, "off" when route work runs on the
+    // server's thread: turned off, no worker to start, or stopped after it died three times.
+    requestThread: s.thread?.state() ?? "off",
     checkedAt: new Date(s.now).toISOString()
   };
 }

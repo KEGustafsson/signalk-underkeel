@@ -8,12 +8,14 @@ import type { FetchLike } from "./model/fmi";
 import { FmiProvider } from "./model/fmi";
 import { areaPoints, pointKey, regionProvider } from "./model/fmi-area";
 import { IntervalLevels } from "./model/interval-levels";
+import type { LevelSource } from "./model/level-over";
+import { highestOver, lowestOver } from "./model/level-over";
+import type { LevelPlan } from "./model/level-plan";
 import type { AreaLevels } from "./model/level-regimes";
 import type { WaterLevel } from "./model/uncertainty";
 import type { ProviderHealth, WaterLevelProvider } from "./model/water-level";
 import {
   lowerLevel,
-  higherLevel,
   manualProvider,
   resolveWaterLevel,
   SignalKTideProvider,
@@ -50,6 +52,8 @@ export interface RegionLevels {
   over(start: number, end: number, at: number, cells?: readonly CellInfo[]): WaterLevel;
   /** The highest level over [start, end] anywhere in the region, each cell datum on its own. */
   highest(start: number, end: number, at: number, cells?: readonly CellInfo[]): WaterLevel;
+  /** `over` ("low") or `highest` ("high") as a plan (`WaterLevelService.plan`). */
+  plan(pick: "low" | "high", cells?: readonly CellInfo[]): LevelPlan | undefined;
 }
 
 export const TIDE_PATHS = [
@@ -173,13 +177,16 @@ export class WaterLevelService {
     const low = regionProvider(held, "low", why);
     const high = regionProvider(held, "high", why);
     const intervals = new IntervalLevels();
-    const uses = (cells?: readonly CellInfo[]): DatumUse[] =>
-      cells ? this.datumsOf(cells) : this.datums;
+    const uses = (cells?: readonly CellInfo[]): DatumUse[] => this.usesOf(cells);
     return {
       over: (start, end, at, cells) =>
         intervals.lowest(low, uses(cells), undefined, start, end, at),
       highest: (start, end, at, cells) =>
-        intervals.highest(high, uses(cells), undefined, start, end, at)
+        intervals.highest(high, uses(cells), undefined, start, end, at),
+      plan(pick, cells) {
+        const state = (pick === "low" ? low : high).state?.();
+        return state && { pick, provider: state, datums: uses(cells), positional: false };
+      }
     };
   }
 
@@ -228,37 +235,8 @@ export class WaterLevelService {
   }
 
   /**
-   * `at` less each position whose level is one an earlier one has (`IntervalLevels.sideOf`):
-   * folding a level in twice changes nothing, so a ring's corners ask once where they all lie
-   * within the source's reach.
-   */
-  private distinct(at: readonly LonLat[], now: number): readonly LonLat[] {
-    const out: LonLat[] = [];
-    // The sides are 0, 1 and 2 (`IntervalLevels.sideOf`): one bit each.
-    let seen = 0;
-    for (const p of at) {
-      const k = this.intervals.sideOf(this.provider, p, now);
-      if (k === undefined) {
-        out.push(p);
-      } else if ((seen & (1 << k)) === 0) {
-        seen |= 1 << k;
-        out.push(p);
-      }
-    }
-    return out;
-  }
-
-  /**
-   * The lowest level over [start, end] (epoch ms) at any of `at`, for
-   * route checks; a fallback at any position makes it degraded, at no more
-   * water than the lowest level found elsewhere. FMI answers only within
-   * its forecast distance of where the forecast was fetched, so a leg far
-   * from the vessel falls back rather than taking the vessel's level.
-   *
-   * With `area`, `at` is a convex ring and the level holds for every point
-   * inside it too: where the source's reach can meet the ring's box, the level
-   * within the reach counts as well, so a ring whose vertices all lie beyond the
-   * reach never gets more water than a point inside it that lies within it.
+   * The lowest level over [start, end] (epoch ms) at any of `at`, for route checks
+   * (`lowestOver`); with `area`, `at` is a convex ring and the level holds inside it too.
    */
   over(
     start: number,
@@ -268,24 +246,12 @@ export class WaterLevelService {
     area = false,
     cells?: readonly CellInfo[]
   ): WaterLevel {
-    const datums = cells ? this.datumsOf(cells) : this.datums;
-    let out: WaterLevel | undefined;
-    for (const p of this.distinct(at, now)) {
-      out = lowerLevel(out, this.intervals.lowest(this.provider, datums, p, start, end, now));
-    }
-    const reach = area ? this.provider?.reach?.() : undefined;
-    if (reach && mayMeet(at, reach.centre, reach.metres)) {
-      out = lowerLevel(
-        out,
-        this.intervals.lowest(this.provider, datums, reach.centre, start, end, now)
-      );
-    }
-    return out ?? this.intervals.lowest(this.provider, datums, undefined, start, end, now);
+    return lowestOver(this.source(), this.usesOf(cells), { start, end, at, now, area });
   }
 
   /**
    * The highest level over [start, end] at any of `at`, each cell datum on its own, for what
-   * passes overhead; with `area`, also within the source's reach where it can meet the ring.
+   * passes overhead (`highestOver`).
    */
   highest(
     start: number,
@@ -295,19 +261,33 @@ export class WaterLevelService {
     area = false,
     cells?: readonly CellInfo[]
   ): WaterLevel {
-    const datums = cells ? this.datumsOf(cells) : this.datums;
-    let out: WaterLevel | undefined;
-    for (const p of this.distinct(at, now)) {
-      out = higherLevel(out, this.intervals.highest(this.provider, datums, p, start, end, now));
+    return highestOver(this.source(), this.usesOf(cells), { start, end, at, now, area });
+  }
+
+  /**
+   * `over` ("low") or `highest` ("high") as a plan another thread answers from
+   * (`level-plan.ts`): the source's data as it is now. Undefined when the source cannot give
+   * its data.
+   */
+  plan(pick: "low" | "high", cells?: readonly CellInfo[]): LevelPlan | undefined {
+    const state = this.provider?.state?.();
+    if (this.provider && !state) {
+      return undefined;
     }
-    const reach = area ? this.provider?.reach?.() : undefined;
-    if (reach && mayMeet(at, reach.centre, reach.metres)) {
-      out = higherLevel(
-        out,
-        this.intervals.highest(this.provider, datums, reach.centre, start, end, now)
-      );
-    }
-    return out ?? this.intervals.highest(this.provider, datums, undefined, start, end, now);
+    return {
+      pick,
+      ...(state && { provider: state }),
+      datums: this.usesOf(cells),
+      positional: true
+    };
+  }
+
+  private source(): LevelSource {
+    return { provider: this.provider, intervals: this.intervals };
+  }
+
+  private usesOf(cells: readonly CellInfo[] | undefined): DatumUse[] {
+    return cells ? this.datumsOf(cells) : this.datums;
   }
 
   /** The datum uses of another index's cells (a planning box), mapped once per catalogue. */
@@ -346,25 +326,4 @@ export class WaterLevelService {
       datums: this.datums
     };
   }
-}
-
-/**
- * False only when no point of the box round `ring` lies within `metres` of
- * `centre`. The box's point nearest `centre` in degrees is at most the box's
- * diagonal from the true nearest point, so allowing that much never misses a
- * box the disk meets.
- */
-function mayMeet(ring: readonly LonLat[], centre: LonLat, metres: number): boolean {
-  if (ring.length === 0) {
-    return false;
-  }
-  const lons = ring.map((p) => p[0]);
-  const lats = ring.map((p) => p[1]);
-  const sw: LonLat = [Math.min(...lons), Math.min(...lats)];
-  const ne: LonLat = [Math.max(...lons), Math.max(...lats)];
-  const q: LonLat = [
-    Math.min(Math.max(centre[0], sw[0]), ne[0]),
-    Math.min(Math.max(centre[1], sw[1]), ne[1])
-  ];
-  return haversine(q, centre) <= metres + haversine(sw, ne);
 }

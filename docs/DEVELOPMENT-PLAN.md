@@ -1568,7 +1568,9 @@ the hull's half-beam (`planningBuffer`) and, while the vessel has one, the `draf
 without its own takes (the configured draft, else Signal K `design.draft.maximum`), so a planner
 can show the boat's crew what a plan assumes. `routeCheck(body, signal)`
 is the `/route-check` service itself, which the planner runs on its final route, so every status
-it offers comes from this check (its plan §3, invariant 1).
+it offers comes from this check (its plan §3, invariant 1). `offload(job, signal)` (feature
+`offload`) runs a function of the planner's in the request thread, off the server's own (§6, the
+request thread).
 
 **Rules besides depth** (the planner's R4). Decision: the route check, not the planner, holds a
 leg to what passes overhead and to the hard rules of the areas it crosses, so a planner's legs
@@ -2427,6 +2429,85 @@ state has every field from its making (`spatial/walk-for.ts`), so one object sha
 added during the walk a box took 28 µs. The index is still verified whole at every region swap
 (0.3–0.7 s), and the running server's time for one build still differs from one server process
 to the next (signalk-route-planner's plan §6).
+
+**The request thread** (decision, 2026-12-05; `src/request-thread.ts`). A route check, a repair,
+a departure window and a planner's search block the thread they run on between their pauses. On
+the server's thread that is every delta, every REST request and the look-ahead tick: the
+planner's GK Port to Stenskär plan took 34.8 s in the running server where a separate process
+took 13.9 s (its plan §6). The work now runs in one worker thread, started at the first request
+that can use it and kept until the plugin stops: glibc keeps a thread's memory arenas after the
+thread exits, so a thread per request would grow the server (§4.2, the build process).
+
+- **What stays on the server's thread:** parsing and admission, the request queue (one heavy
+  request at a time, four waiting), a planning box's reader count and its build, the FMI
+  fetches, and everything written. A request holds its turn in the queue until the thread
+  reports its work ended, so the order of requests is as before.
+- **What the thread is given**, each as it stood when the request's turn came:
+  - the chart index (`spatial/index-mount.ts`): the catalogue, the hazards' body and the rule
+    features copied; a pyramid read block by block named by its file and the file's identity
+    (inode, size, mtime), which the thread opens with a 32 MB block cache of its own; a
+    pyramid held in memory copied as its columns. At most three indexes, the least recently
+    used let go;
+  - the water levels as plans (`model/level-plan.ts`): the provider's data (the manual
+    height, the Signal K tide readings, the FMI forecast and observation, a region's
+    forecasts), the datum uses, and which of the lowest and the highest is asked. The thread
+    answers with the functions the water-level service uses (`model/level-over.ts`);
+  - the living chart's adjustments, sent again only when their revision changed.
+- **Same answers.** The thread runs `checkRouteYielding`, `repairRoute`, `departureWindow` and
+  `sessionFor`, the functions the server's thread runs. Tests compare every reply, verdict and
+  work count of the two (`request-thread.test.ts`, `planning-offload.test.ts`, and with a real
+  worker from `lib/`, `request-thread-worker.test.ts`). One count differs by design: a planning
+  raster kept for an index costs less work the second time (`planning-raster.ts`), and the
+  thread's index keeps its own.
+- **Frozen at admission** (touches invariants 3 and 5). A request in the thread reads the level
+  and the soundings of the instant its turn came; on the server's thread a forecast fetched or
+  a sounding taken mid-request reached the rest of it. The thread's clock runs on from that
+  instant, the wait for the thread to take the job counted, so its copy of the level goes stale
+  after 30 minutes as the source's data does and then degrades with its reason, never silently. Soundings were already taken once a job for a
+  planning box (`carryAdjustments`); the index in use is now the same.
+- **Blocks read on the spot.** On the server's thread a block compressed to over 256 kB loads
+  off the event loop and reads as its stand-ins meanwhile, which a leg cannot pass as `ok`. The
+  thread may wait for the disk, so it reads every block where a query reaches it. Its answer is
+  then the loaded one where the server's thread would once have said `unverified`; a stand-in
+  never reads safer than the block (invariant 4).
+- **A replaced index file.** The thread reads a file only while it is the one the index was
+  loaded from. A mount of a replaced file is refused and the request runs on the server's
+  thread; a block of an index already mounted reads as its stand-ins (`index-mount.test.ts`).
+  A hosted job's session over an index the thread cannot open answers 503, and the index is
+  sent again with the next job over it.
+- **Failure.** The thread dying fails the request in it with 503 and `Retry-After`; nothing is
+  run twice. The next request starts a new one; after three deaths in a row requests run on
+  the server's thread until the plugin restarts. A request the thread cannot take (no compiled
+  worker, as when run from `src/`; a water-level function with no plan; a message that cannot
+  be copied) runs on the server's thread. `routeCheck.ownThread: false` turns the thread off.
+- **Abort.** Each job has a shared flag the server's thread sets when the request is aborted
+  or the plugin stops; the thread reads it at every pause, as the inline work read its signal.
+  A message follows the flag, for a hosted job that waits on its signal without a pause. A
+  signal of its own given to a hosted job's session or route check cancels that one and no
+  other, on both threads; the request's abort and the job's end stop them all, whatever
+  signal each was given. One whose signal is aborted before it
+  is asked answers 503 without a turn in the queue, also when the session asking holds the
+  turn. When a hosted job ends, its sessions
+  still waiting in the queue leave it and those running stop at their next pause. `stop()`
+  terminates the worker. An index, and the soundings, sent with a session's admission are
+  taken by the thread also when the session was cancelled on the way, since the server's
+  thread counts them as held there.
+- **Planning API feature `offload`** (`planning-offload.ts`). `offload(job, signal)` requires
+  a module of the planner's in the thread and calls its function with a planning API whose
+  `session` is admitted and queued on the server's thread and run in the thread, whose
+  `routeCheck` is this service, and which has no `prepare` or `survey`. The planner hands its
+  whole plan over, so the search and the squares, rasters and legs it asks cross no thread
+  boundary. Every offered leg is still proved by the route check (its invariant 1).
+- **Cost.** A second V8 isolate, the hazards and rules of each mounted index a second time, up
+  to 32 MB of blocks, and a pyramid held in memory a second time (a planning box held whole).
+- **Measured** on an x86 container, not a Pi 4, with both plugins' compiled code and a
+  synthetic archipelago index: a 9.2 km plan of 360 084 work units took 379–382 ms on the
+  server's thread and 409–453 ms in the request thread, with the same reply. A 2 ms timer on
+  the server's thread ran 100–103 times during the first and 181–210 times during the second,
+  its worst lateness 29–31 ms against 1–5 ms. With other work holding the server's thread 6 ms
+  in every 10, the plan took 665–725 ms on it and 408–461 ms in the request thread.
+- **Not tested:** a Raspberry Pi 4; Windows, where a rename over the index directory waits
+  for reads off the event loop to settle (`readsSettled`) and does not know of the thread's.
 
 ---
 

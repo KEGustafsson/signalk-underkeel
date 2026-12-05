@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { DatumUse, LevelSeries } from "../ingest/datum";
+import type { ProviderState } from "./level-plan";
 import type { WaterLevel } from "./uncertainty";
 
 /**
@@ -62,6 +63,12 @@ export interface WaterLevelProvider {
    * (`interval-levels.ts`). Absent, nothing is kept.
    */
   revision?(): number;
+  /**
+   * The data levelAt and health answer from, as plain values the request thread makes an equal
+   * provider of (`level-plan.ts`, `providerOf`). Undefined, or absent, when it cannot say: its
+   * levels are then found on the thread that holds it.
+   */
+  state?(): ProviderState | undefined;
 }
 
 /** With no usable water level the engine works at chart datum with this σ. */
@@ -91,8 +98,18 @@ export function manualProvider(h: number, sigma: number): WaterLevelProvider {
     id: "manual",
     reference: "chart",
     levelAt: () => ({ h, sigma, source: "manual" }),
-    health: (now) => ({ ok: true, lastUpdate: now })
+    health: (now) => ({ ok: true, lastUpdate: now }),
+    state: () => ({ kind: "manual", h, sigma })
   };
+}
+
+/** What a `SignalKTideProvider` holds (`ProviderState`). */
+export interface TideState {
+  kind: "signalk-tide";
+  sigma: number;
+  now?: { h: number; at: number };
+  low?: number;
+  timeLow?: number;
 }
 
 /** heightNow stands for the level only this long after it was read. */
@@ -119,6 +136,25 @@ export class SignalKTideProvider implements WaterLevelProvider {
   private timeLow?: number;
 
   constructor(private readonly sigma: number) {}
+
+  /** A provider holding what `state` says, fed nothing more. */
+  static of(state: TideState): SignalKTideProvider {
+    const p = new SignalKTideProvider(state.sigma);
+    p.now = state.now && { ...state.now };
+    p.low = state.low;
+    p.timeLow = state.timeLow;
+    return p;
+  }
+
+  state(): TideState {
+    return {
+      kind: "signalk-tide",
+      sigma: this.sigma,
+      ...(this.now && { now: { ...this.now } }),
+      ...(this.low !== undefined && { low: this.low }),
+      ...(this.timeLow !== undefined && { timeLow: this.timeLow })
+    };
+  }
 
   /** Feeds one Signal K value; returns whether the path was a tide path. */
   record(path: string, value: unknown, at: number): boolean {

@@ -534,6 +534,15 @@ with at most four more waiting; beyond that a request gets 503 with `Retry-After
 whose client disconnects, or that is running when the plugin stops, is abandoned between two of
 its steps.
 
+Route checks, repairs and departure windows run in a worker thread of the plugin's own, so the
+Signal K server keeps handling deltas and requests while one runs. The thread starts at the
+first such request and stops with the plugin; `GET /status` reports it as `requestThread`
+(`running`, `idle` or `off`). A request in it reads the water level and the living chart's
+soundings as they stood when its turn came. The thread holds part of the chart index a second
+time: the hazards, and up to 32 MB of depth blocks. Clearing **Run route work in a thread of
+its own** under Route check (`routeCheck.ownThread: false`) turns it off, and the work then runs
+on the server's thread.
+
 ### Planning API for signalk-route-planner
 
 While it runs, the plugin also publishes an in-process planning API (version 1) under
@@ -542,6 +551,12 @@ While it runs, the plugin also publishes an in-process planning API (version 1) 
 K server. A planner session checks a box or a single leg against this index, water level and
 vessel with the route check's own scoring, inside the same request queue, and the API serves
 `/route-check` itself for the planner's final check. It is removed when the plugin stops.
+
+With `offload(job, signal)` (feature `offload`) a planner runs a function of its own in the
+plugin's request thread: `job.module` is required there and its export called with a planning
+API whose sessions run in the thread. The planner's search then leaves the server's thread. Each
+session is still admitted and queued on the server's thread, and the route check is the same
+service. `offload` answers 501 when the job cannot run there, and the planner runs it itself.
 
 A prepared region is held to the water level of the region itself, not the vessel's (see
 [Water level](#water-level)): with FMI its sessions and its route check read the forecast
