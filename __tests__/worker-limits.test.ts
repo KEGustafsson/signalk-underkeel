@@ -117,23 +117,31 @@ describe("build process limits", () => {
           JSON.stringify(reader) +
           ', [], { stdio: "ignore" });' +
           `fs.mkdirSync(${JSON.stringify(indexDir)} + ".tmp-" + process.pid + "-0-0badf00d");` +
-          `fs.writeFileSync(${JSON.stringify(pids)}, JSON.stringify([process.pid, r.pid]));` +
+          // Renamed into place: a file being written exists before its text does.
+          `fs.writeFileSync(${JSON.stringify(pids)} + ".part", JSON.stringify([process.pid, r.pid]));` +
+          `fs.renameSync(${JSON.stringify(pids)} + ".part", ${JSON.stringify(pids)});` +
           "setInterval(() => undefined, 1000);"
       );
       const ctl = new AbortController();
       const run = runBuildProcess(build, {}, ctl.signal, indexDir);
-      for (let i = 0; i < 500 && !fs.existsSync(pids); i++) {
-        await new Promise((r) => setTimeout(r, 10));
+      try {
+        for (let i = 0; i < 500 && !fs.existsSync(pids); i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        const [child, grandchild] = JSON.parse(fs.readFileSync(pids, "utf8")) as [number, number];
+        expect([isAlive(child), isAlive(grandchild)]).toEqual([true, true]);
+        ctl.abort();
+        await expect(run).rejects.toThrow("aborted");
+        for (let i = 0; i < 100 && isAlive(grandchild); i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        expect([isAlive(child), isAlive(grandchild)]).toEqual([false, false]);
+        expect(fs.readdirSync(dir).filter((f) => f.startsWith("index"))).toEqual([]);
+      } finally {
+        // A failure above must not leave the two processes running under Jest.
+        ctl.abort();
+        await run.catch(() => undefined);
       }
-      const [child, grandchild] = JSON.parse(fs.readFileSync(pids, "utf8")) as [number, number];
-      expect([isAlive(child), isAlive(grandchild)]).toEqual([true, true]);
-      ctl.abort();
-      await expect(run).rejects.toThrow("aborted");
-      for (let i = 0; i < 100 && isAlive(grandchild); i++) {
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      expect([isAlive(child), isAlive(grandchild)]).toEqual([false, false]);
-      expect(fs.readdirSync(dir).filter((f) => f.startsWith("index"))).toEqual([]);
     },
     30_000
   );
