@@ -34,6 +34,9 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Fixed
 
+- A route or planning request whose client is gone before it asks answers 503 at once. It
+  waited for a turn in the request queue before, and one asked by the session that held the
+  turn never got it.
 - A plan at a fallback water level costs the work of one at a known level. The planning raster
   scores its cells at the fallback (chart datum, or the source's last level when that is
   lower), marked `WATER_LEVEL_FALLBACK` and never `ok`, where it sent every box and leg to the

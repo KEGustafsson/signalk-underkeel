@@ -111,13 +111,22 @@ const JOBS = {
     await turns();
     return "left";
   },
-  /** A session and a route check under a signal of their own, aborted before and while queued. */
+  /**
+   * A session and a route check under a signal of their own: aborted before they are asked,
+   * with the queue held and with it free, and aborted while they wait in it.
+   */
   async cancels(host: Host, body: unknown) {
     const before = new AbortController();
     before.abort(new Error("given up before"));
     const own = new AbortController();
     const queued: Promise<unknown>[] = [];
+    const held: unknown[] = [];
     const first = await host.api.session(PARAMS, host.signal, async (s) => {
+      // Awaited by the session that holds the turn: they answer without one.
+      held.push(
+        await host.api.session(PARAMS, before.signal, () => Promise.resolve("ran")),
+        await host.api.routeCheck(body, before.signal)
+      );
       queued.push(
         host.api.session(PARAMS, own.signal, () => Promise.resolve("ran")),
         host.api.routeCheck(body, own.signal)
@@ -129,6 +138,7 @@ const JOBS = {
     });
     return {
       first,
+      held,
       queued: await Promise.all(queued),
       before: [
         await host.api.session(PARAMS, before.signal, () => Promise.resolve("ran")),
@@ -457,6 +467,10 @@ describe("a hosted job", () => {
     const here = await JOBS.cancels({ api: w.inline, signal: NEVER }, ROUTE);
     expect(here).toMatchObject({
       first: { ok: true },
+      held: [
+        { ok: false, status: 503, error: "given up before" },
+        { status: 503, body: { errors: ["given up before"] } }
+      ],
       queued: [
         { ok: false, status: 503, error: "no longer wanted" },
         { status: 503, body: { errors: ["no longer wanted"] } }

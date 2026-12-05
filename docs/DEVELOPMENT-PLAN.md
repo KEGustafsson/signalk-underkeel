@@ -2484,7 +2484,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   or the plugin stops; the thread reads it at every pause, as the inline work read its signal.
   A message follows the flag, for a hosted job that waits on its signal without a pause. A
   hosted job's session or route check given a signal of its own is cancelled by that signal
-  alone, on both threads, and the job's others go on. When a hosted job ends, its sessions
+  alone, on both threads, and the job's others go on. One whose signal is aborted before it
+  is asked answers 503 without a turn in the queue, also when the session asking holds the
+  turn. When a hosted job ends, its sessions
   still waiting in the queue leave it and those running stop at their next pause. `stop()`
   terminates the worker.
 - **Planning API feature `offload`** (`planning-offload.ts`). `offload(job, signal)` requires

@@ -230,6 +230,11 @@ export class RequestQueue {
     job: (signal: AbortSignal) => Promise<ApiReply>
   ): Promise<ApiReply> {
     const signal = AbortSignal.any([client, this.stopped.signal]);
+    if (signal.aborted) {
+      // No abort event is left to hear, so it would wait out the line for nothing: a job that
+      // holds the turn and awaits this one would wait for itself.
+      return aborted(signal);
+    }
     if (this.running && this.waiting.length >= MAX_WAITING) {
       return {
         status: 503,
