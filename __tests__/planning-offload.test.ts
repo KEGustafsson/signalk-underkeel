@@ -1333,25 +1333,31 @@ describe("a hosted job", () => {
         ok: true,
         value: { ok: false, status: 503, error: "the chart box is being rebuilt" }
       });
-      // A whole index prepared for a region, and a chart box off the region in use at the turn.
+      // A whole index prepared for a region, and a chart box off the region named at the turn
+      // while that index is still the one in use: served.
       index = w.deps.index;
       indexReason = undefined;
       let chartBox: [number, number, number, number] | undefined;
-      const boxed = planningApi(() => ({ ...w.deps, chartBox: () => chartBox }), "test");
+      const boxed = planningApi(() => ({ ...w.deps, index, chartBox: () => chartBox }), "test");
       const prepared = await boxed.prepare([22.0, 59.98, 22.04, 60.02], NEVER);
       if (!prepared.ok) {
         throw new Error(prepared.error);
       }
       offload = prepared.value.offload;
-      const moved = await across(() => {
+      const named = await across(() => {
         chartBox = [10, 50, 10.2, 50.1];
+      });
+      expect(named?.ok && answers(named.value)).toEqual(answers(here));
+      // The index built in that box in use at the turn: refused, and nothing sent to run.
+      const moved = await across(() => {
+        index = { ...fixtureIndex() };
       });
       expect(moved).toEqual({
         ok: true,
         value: { ok: false, status: 503, error: expect.stringMatching(/no longer covers/) }
       });
       const sessions = w.loops[0]?.sent.filter((m) => m.t === "session" && m.admitted.ok);
-      expect(sessions).toHaveLength(1);
+      expect(sessions).toHaveLength(2);
       expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -1365,7 +1371,7 @@ describe("a hosted job", () => {
       // The chart box in use is off the region, so `prepare` asks for a planning box.
       const w = world({ chartBox: () => [10, 50, 10.2, 50.1] });
       const bbox: [number, number, number, number] = [21.9, 59.9, 22.2, 60.1];
-      const box = { live: true, read: 0 };
+      const box = { live: true, read: 0, refused: 0 };
       const held = {
         region: [22.0, 59.98, 22.04, 60.02],
         bbox,
@@ -1374,7 +1380,7 @@ describe("a hosted job", () => {
         get live() {
           return box.live;
         },
-        begin: () => box.live && ++box.read > 0,
+        begin: () => (box.live ? ++box.read > 0 : ++box.refused < 0),
         end: () => undefined
       };
       const boxes = {
@@ -1412,20 +1418,34 @@ describe("a hosted job", () => {
         ok: true,
         value: { ok: false, status: 503, error: "the planning box was released; prepare it again" }
       };
+      const queue = w.deps.queue;
       let leave = (): void => undefined;
       const left = new Promise<void>((resolve) => (leave = resolve));
-      const holder = w.deps.queue.run(NEVER, async () => {
+      const holder = queue.run(NEVER, async () => {
         await left;
         return { status: 200, body: null };
       });
+      // Admitted on the live box and in the queue behind the holder before the box is released.
+      const run = queue.run.bind(queue);
+      const queued = new Promise<void>((resolve) => {
+        queue.run = (signal, work) => {
+          queue.run = run;
+          resolve();
+          return run(signal, work);
+        };
+      });
       const waiting = offload?.(job("verdicts", asked), NEVER);
-      await turns();
+      await queued;
       boxes.release();
       leave();
       expect(await waiting).toEqual(released);
       await holder;
-      // Released before the job is asked: the same.
+      // Refused at its turn, by the box's count of readers: the session and the route check
+      // before it were counted, this one turned away.
+      expect(box).toEqual({ live: false, read: 2, refused: 1 });
+      // Released before the job is asked: the same, refused at admission.
       expect(await offload?.(job("verdicts", asked), NEVER)).toEqual(released);
+      expect(box.refused).toBe(1);
       expect(w.loops[0]?.sent.filter((m) => m.t === "session" && m.admitted.ok)).toHaveLength(1);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

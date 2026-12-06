@@ -2538,8 +2538,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   runs on the server's thread, as above. A prepared region's levels need no second look: a
   region on the index in use relates its forecast to that index's datums each time it is
   asked (`WaterLevelService.area`, `setIndex`), and a planning box's index never changes.
-  The coverage is looked at again: a box now in use must hold the region, also where a whole
-  index was prepared (`onIndexInUse`), on both threads. A hosted job asked of a prepared
+  The coverage is looked at again: once another index than the one prepared on is in use, its
+  box must hold the region, also where a whole index was prepared (`onIndexInUse`), on both
+  threads. A hosted job asked of a prepared
   region (`Prepared.offload`) has that region's services, as `session` of it has: over a
   planning box its sessions run on the box's index and are counted on the box, and one
   whose box is released before its turn, or before it is asked, is refused with "the
@@ -2624,6 +2625,17 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   waited or ran explained the leg by a box its index was not built in. The box is now taken
   with the index: at the start of the request, before a route given by reference is fetched,
   since the index is the one in use then.
+- **A prepared region goes by its index, then by the box.** `onIndexInUse` asked only whether
+  the box now named holds the region. The first box built after a start is named before its
+  index is in use: `WfsService` keeps the new box from the end of the build, `view()` gives
+  the box handed over last and, while none was, the one it keeps, and `useIndex` moves the
+  living chart over in slices before it puts the index in. `box.json` in the index
+  directory is the new one from the commit on. A region prepared on the index still in use
+  was refused in between, a moment before its index was replaced. The region now remembers
+  the index it was prepared on and is served while that index is the one in use; the box is
+  asked only once another index is. `prepare` itself still reads the box named, as on
+  `main`: in that window it can give the old index with the new box as its coverage, where
+  the index reads no coverage past its own box, `unverified` and never `ok`.
 - **`coverage()` is the box `prepare` goes by.** `main` taught `prepare` the box saved with
   the index (`indexBox`), known before the box service reports its own, and left `coverage()`
   on the service's box alone: in between it said a whole index, on the API and in a hosted

@@ -49,7 +49,9 @@ All notable changes to signalk-underkeel are documented here.
 - A region prepared on a whole chart index is no longer served once a chart box that does not
   hold the region is in use: its sessions and route check answer 503 and the planner prepares
   it again, as when a chart box moves off a region prepared in it. Before, they ran on the
-  box and read no coverage across the region.
+  box and read no coverage across the region. A prepared region is served for as long as the
+  index it was prepared on is the one in use: the first box built after a start is named
+  before its index is in use, and no longer ends the region that moment early.
 - A request in the thread reads the water level as it stood when its turn in the queue came. A
   forecast fetched while it runs reaches the next request, not the rest of this one. The copy
   keeps the time of its source's newest data and goes stale 30 minutes after that, as on the

@@ -349,15 +349,24 @@ const boxHolds = (box: Bbox, region: Bbox): boolean => {
 const boxOf = (d: RouteServiceDeps): Bbox | undefined => d.chartBox?.() ?? d.indexBox?.();
 
 /**
- * The route services over the index in use, while it still covers `region`: `box` is the box
- * it was built in when the region was prepared, none for a whole index. A box now in use must
- * hold the region, also when a whole index was prepared and a box replaced it since.
+ * The route services over the index in use, while it still covers `region`. `on` is what the
+ * region was prepared on: the index, and the box it was built in, none for a whole index.
+ * While that index is in use it serves the region whatever box is named: the box service
+ * names a new box while the index built in it is not yet in use. Once another index is in
+ * use, its box must hold the region, also when a whole index was prepared.
  */
-function onIndexInUse(deps: () => RouteServiceDeps, region: Bbox, box: Bbox | undefined) {
+function onIndexInUse(
+  deps: () => RouteServiceDeps,
+  region: Bbox,
+  on: { index: ChartIndex; box: Bbox | undefined }
+) {
   return (): RouteServiceDeps => {
     const d = deps();
+    if (d.index === on.index) {
+      return d;
+    }
     const now = boxOf(d);
-    if (now === undefined ? box !== undefined : !boxHolds(now, region)) {
+    if (now === undefined ? on.box !== undefined : !boxHolds(now, region)) {
       return {
         ...d,
         index: undefined,
@@ -483,7 +492,7 @@ function prepareOver(
     const box = boxOf(d);
     if (box === undefined || boxHolds(box, r)) {
       const whole = { coverage: box, release: noop };
-      return preparedIn(api, onIndexInUse(deps, r, box), r, whole, signal);
+      return preparedIn(api, onIndexInUse(deps, r, { index: d.index, box }), r, whole, signal);
     }
     const b = boxes();
     if (!b) {
