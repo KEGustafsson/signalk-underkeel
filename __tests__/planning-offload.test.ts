@@ -267,6 +267,28 @@ const JOBS = {
       live: (await host.api.routeCheck({}, undefined as unknown as AbortSignal)).status
     };
   },
+  /**
+   * A route check and a session, each given up as its request is copied to the server's
+   * thread: reading a property of what is asked aborts its signal.
+   */
+  async quitsInCopy(host: Host) {
+    const quitting = <T extends { speed: number }>(asked: T): [T, AbortSignal] => {
+      const c = new AbortController();
+      const { speed } = asked;
+      Object.defineProperty(asked, "speed", {
+        enumerable: true,
+        get(): number {
+          c.abort(new Error("given up in the copy"));
+          return speed;
+        }
+      });
+      return [asked, c.signal];
+    };
+    return [
+      await host.api.routeCheck(...quitting({ ...ROUTE })),
+      await host.api.session(...quitting({ ...PARAMS }), () => Promise.resolve("ran"))
+    ];
+  },
   /** Returns while its session, admitted and under way, awaits what a test opens. */
   async stays(host: Host) {
     let started = (): void => undefined;
@@ -713,6 +735,29 @@ describe("a hosted job", () => {
     expect(answered?.map((m) => m.t)).toEqual(["session", "reply"]);
   });
 
+  test("whose route check or session is given up as its request is copied does not wait out the queue", async () => {
+    const w = world();
+    let leave = (): void => undefined;
+    const left = new Promise<void>((resolve) => (leave = resolve));
+    const holder = w.deps.queue.run(NEVER, async () => {
+      await left;
+      return { status: 200, body: null };
+    });
+    const pending = w.api.offload?.(job("quitsInCopy"), NEVER);
+    // Both are answered while another request holds the queue's turn.
+    const first = await Promise.race([pending, turns(200).then(() => "waited for the turn")]);
+    leave();
+    await holder;
+    await pending;
+    expect(first).toEqual({
+      ok: true,
+      value: [
+        { status: 503, body: { errors: ["given up in the copy"] } },
+        { ok: false, status: 503, error: "given up in the copy" }
+      ]
+    });
+  });
+
   test("whose value cannot be copied to the server's thread answers 500, and the thread goes on", async () => {
     const w = world();
     expect(await w.api.offload?.(job("handsBack"), NEVER)).toEqual({
@@ -1084,42 +1129,59 @@ describe("a hosted job", () => {
     }
   });
 
-  test("whose session outlives the mount it ran on leaves the index mounted since as held", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));
-    try {
-      saveChartIndex(dir, fixtureIndex());
-      const file = path.join(dir, "pyramid.bin");
-      // A time the file can be given again: a mount knows its file by inode, size and mtime.
-      const at = new Date("2026-10-18T06:00:00Z");
-      fs.utimesSync(file, at, at);
-      const whole = fs.readFileSync(file);
-      const w = world({ index: loadChartIndex(dir) });
-      gate.opened = new Promise((resolve) => (gate.open = resolve));
-      expect(await w.api.offload?.(job("stays"), NEVER)).toEqual({ ok: true, value: "left" });
-      // The file is replaced, and a session that reads its blocks loses the mount.
-      fs.writeFileSync(file, Buffer.concat([whole, Buffer.alloc(8)]));
-      const asked: Asked = {
-        params: PARAMS,
-        boxes: fc.sample(small, { numRuns: 40, seed: 5 }),
-        legs: []
-      };
-      expect(await w.api.offload?.(job("verdicts", asked), NEVER)).toMatchObject({ ok: true });
-      // The file is as it was again, as after a commit undone: the index is mounted anew.
-      fs.writeFileSync(file, whole);
-      fs.utimesSync(file, at, at);
-      expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
-      // The first session ends, on the mount that was lost. The one made since stays held.
-      gate.open();
-      await turns();
-      expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
-      const offers = w.loops[0]?.sent.flatMap((m) =>
-        m.t === "session" && m.admitted.ok ? [m.admitted.index.mount !== undefined] : []
-      );
-      expect(offers).toEqual([true, false, true, false]);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+  test.each([
+    ["once the thread has taken the index mounted since", false],
+    ["while the index mounted since is on its way to the thread", true]
+  ])(
+    "whose session outlives the mount it ran on, and ends %s, leaves that index as held",
+    async (_, early) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));
+      try {
+        saveChartIndex(dir, fixtureIndex());
+        const file = path.join(dir, "pyramid.bin");
+        // A time the file can be given again: a mount knows its file by inode, size and mtime.
+        const at = new Date("2026-10-18T06:00:00Z");
+        fs.utimesSync(file, at, at);
+        const whole = fs.readFileSync(file);
+        const w = world({ index: loadChartIndex(dir) });
+        gate.opened = new Promise((resolve) => (gate.open = resolve));
+        expect(await w.api.offload?.(job("stays"), NEVER)).toEqual({ ok: true, value: "left" });
+        // The file is replaced, and a session that reads its blocks loses the mount.
+        fs.writeFileSync(file, Buffer.concat([whole, Buffer.alloc(8)]));
+        const asked: Asked = {
+          params: PARAMS,
+          boxes: fc.sample(small, { numRuns: 40, seed: 5 }),
+          legs: []
+        };
+        expect(await w.api.offload?.(job("verdicts", asked), NEVER)).toMatchObject({ ok: true });
+        // The file is as it was again, as after a commit undone: the index is mounted anew.
+        fs.writeFileSync(file, whole);
+        fs.utimesSync(file, at, at);
+        const loop = w.loops[0];
+        const post = loop?.postMessage.bind(loop);
+        if (loop && post && early) {
+          // The first session ends as the index is posted again, before the thread takes it.
+          loop.postMessage = (m) => {
+            post(m);
+            if (m.t === "session" && m.admitted.ok && m.admitted.index.mount) {
+              gate.open();
+            }
+          };
+        }
+        expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
+        // The first session ends, on the mount that was lost. The one made since stays held.
+        gate.open();
+        await turns();
+        expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
+        const offers = w.loops[0]?.sent.flatMap((m) =>
+          m.t === "session" && m.admitted.ok ? [m.admitted.index.mount !== undefined] : []
+        );
+        expect(offers).toEqual([true, false, true, false]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     }
-  });
+  );
 
   test("whose session waited in the queue runs on the index in use when its turn came", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));

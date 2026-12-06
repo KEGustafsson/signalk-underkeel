@@ -194,9 +194,8 @@ describe("the request thread as a worker (compiled lib/)", () => {
     const deps = depsFor(fixtureIndex(), thread);
     const api = planningApi(() => deps, "test");
     const pending = api.offload?.({ module: file, name: "spins", args: null }, NEVER);
-    while (workers.length === 0) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    // Started as the job was asked: nothing is waited for that a failed start would not bring.
+    expect(workers).toHaveLength(1);
     await new Promise((r) => setTimeout(r, 50));
     await workers[0]?.terminate();
     expect(await pending).toMatchObject({ ok: false, status: 503 });

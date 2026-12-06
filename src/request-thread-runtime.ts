@@ -265,9 +265,7 @@ class Runtime {
     if (!mountLost(index)) {
       return false;
     }
-    if (this.mounts.get(id) === index) {
-      this.mounts.delete(id);
-    }
+    this.mounts.delete(id);
     return true;
   }
 
@@ -344,7 +342,8 @@ class Runtime {
   /**
    * Tells the server's thread when the signal of operation `op` of job `id` aborts, so the
    * operation ends there as it does here and the job's others go on. Returns what stops the
-   * telling.
+   * telling. Called once the operation is posted: the server's thread drops what is told of
+   * one it has not heard of, and a signal aborted as the request was copied is told of here.
    */
   private watch(id: number, op: number, signal: AbortSignal | undefined): () => void {
     if (!signal) {
@@ -352,6 +351,9 @@ class Runtime {
     }
     const cancel = (): void =>
       this.port.postMessage({ t: "cancel", id, op, why: message(signal.reason) });
+    if (signal.aborted) {
+      cancel();
+    }
     signal.addEventListener("abort", cancel, { once: true });
     return () => signal.removeEventListener("abort", cancel);
   }
@@ -389,12 +391,13 @@ class Runtime {
       return { status: no.status, body: { errors: [no.error] } };
     }
     const cid = this.nextId++;
-    const unwatch = this.watch(id, cid, signal);
+    let unwatch = (): void => undefined;
     let got: Reply;
     try {
       got = await new Promise<Reply>((resolve) => {
         this.calls.set(cid, resolve);
         this.port.postMessage({ t: "call", id, cid, body });
+        unwatch = this.watch(id, cid, signal);
       });
     } catch (err) {
       this.calls.delete(cid);
@@ -442,8 +445,10 @@ class Runtime {
       return { ok: false, ...no };
     }
     const sid = this.nextId++;
+    // Posted before this returns, and watched from then on.
+    const asked = this.admission(id, sid, taken, params);
     const unwatch = this.watch(id, sid, signal);
-    const admitted = await this.admission(id, sid, taken, params);
+    const admitted = await asked;
     if (!admitted.ok) {
       unwatch();
       return admitted;
@@ -476,11 +481,10 @@ class Runtime {
       held.live = false;
       unwatch();
       // A file replaced under the session: its blocks not yet read were stand-ins, as on the
-      // server's thread, and the index is not held for the next job. Told only while no index
-      // of that number is held: one mounted since under it is another session's, and stays.
+      // server's thread, and the index is not held for the next job. The number told is of
+      // the offer the session ran on: the index mounted since has another, and stays.
       unmounted ||= index !== undefined && this.lost(ref.id, index);
-      const gone = unmounted && !this.mounts.has(ref.id);
-      this.port.postMessage({ t: "close", id, sid, ...(gone && { unmounted: ref.id }) });
+      this.port.postMessage({ t: "close", id, sid, ...(unmounted && { unmounted: ref.id }) });
     }
   }
 }

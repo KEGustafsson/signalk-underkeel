@@ -2501,7 +2501,7 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   signal of its own given to a hosted job's session or route check cancels that one and no
   other, on both threads; the request's abort and the job's end stop them all, whatever
   signal each was given. One whose signal is aborted before it is asked answers 503 in the
-  thread and is not posted. The thread reads a job's flag when it takes the job, too: a
+  thread and is not posted; one aborted as it is posted is told of after it. The thread reads a job's flag when it takes the job, too: a
   request aborted while its job was on the way has its signal aborted from the start, and a
   hosted job's function is not called. When a hosted job ends, its sessions
   still waiting in the queue leave it and those running stop at their next pause. `stop()`
@@ -2581,13 +2581,22 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   posts nothing, so the message field for the reason is gone. On the server's thread
   `session` and `routeCheck` are as on `main`: a bad request is refused before its signal is
   looked at.
-- **A mount is let go by who lost it.** A session can outlive its job, in an await that is
-  not a pause. If its index's file was replaced meanwhile, another session lost the mount
-  and said so, and the index was mounted anew under the same number (a commit undone gives
-  the file its identity back), the old session at its end found its own mount lost and told
-  the server's thread the number was not held. The server's thread then counted one index
-  fewer than the thread held, and the fourth was not let go. The thread now tells of a lost
-  mount only while it holds no index of that number.
+- **An index sent again goes under a new number.** A session can outlive its job, in an await
+  that is not a pause. If its index's file was replaced meanwhile, another session lost the
+  mount and said so, and the index was mounted anew under the same number (a commit undone
+  gives the file its identity back), the old session at its end found its own mount lost and
+  told the server's thread the number was not held. The server's thread then counted one
+  index fewer than the thread held, and the fourth was not let go. Asking the thread whether
+  it held the number did not settle it: the index sent again could still be on its way. The
+  number is now of the offer, not of the index: the server's thread gives an index it has
+  to send a new one, so what the thread tells of a number is of that offer alone, however
+  late it comes, and the same holds for a mount that failed.
+- **A cancellation follows its operation.** The thread listened to a session's or route
+  check's signal before it posted the request. A signal aborted as the request was copied
+  (reading a property of it can run the caller's code) was told of first, the server's
+  thread dropped it as of an operation it had not heard of, and the request ran or waited
+  in the queue under a live signal. The thread now posts the request first and tells of an
+  abort from then on, one already there included.
 - **The memory figures are stated twice.** The README gives the thread's memory cost to who
   runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
   README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).

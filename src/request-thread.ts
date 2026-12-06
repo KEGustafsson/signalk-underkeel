@@ -280,15 +280,18 @@ export class RequestThread {
   }
 
   /**
-   * `index` for the thread: its number, and whatever of it the thread does not hold yet.
+   * `index` for the thread: its number, and whatever of it the thread does not hold yet. One
+   * the thread does not hold is offered under a new number, so what the thread tells of a
+   * number (`unmounted`) is of that offer alone, however late it comes.
    * `sent` records it as held once the message with it was posted; until then nothing here
    * changes, so a message that could not be posted leaves the record as the thread is.
    */
   private ref(index: ChartIndex): { ref: MountRef; sent: () => void } {
-    const id = this.ids.get(index) ?? this.nextIndex++;
-    this.ids.set(index, id);
+    const was = this.ids.get(index);
+    const held = was !== undefined && this.held.has(was);
+    const id = held ? was : this.nextIndex++;
     const ref: MountRef = { id };
-    if (!this.held.has(id)) {
+    if (!held) {
       ref.mount = mountOf(index);
       const drop = [...this.held.keys()].slice(0, Math.max(0, this.held.size + 1 - MAX_MOUNTS));
       if (drop.length > 0) {
@@ -302,6 +305,7 @@ export class RequestThread {
     }
     const sent = (): void => {
       ref.drop?.forEach((d) => this.held.delete(d));
+      this.ids.set(index, id);
       // Last in the map: the most recently used.
       this.held.delete(id);
       this.held.set(id, revision);
@@ -374,8 +378,8 @@ export class RequestThread {
       return;
     }
     if (m.t === "close" && m.unmounted !== undefined) {
-      // Not held after all: the next job over it sends the index again. Also when the job is
-      // over, as when it ended while its session's admission was on the way.
+      // That offer is not held after all: the next job over its index sends it again. Also
+      // when the job is over, as when it ended while its session's admission was on the way.
       this.held.delete(m.unmounted);
     }
     const job = this.jobs.get(m.id);

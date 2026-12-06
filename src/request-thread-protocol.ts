@@ -15,6 +15,7 @@ import type { NodeValues } from "./spatial/node-store";
 
 /** A chart index by the number the server's thread gave it, with what the thread still lacks. */
 export interface MountRef {
+  /** The number of the offer that brought `mount`: an index sent again goes under a new one. */
   id: number;
   /** The index itself, the first time the thread is to use it. */
   mount?: IndexMount;
@@ -156,8 +157,8 @@ export type FromThread =
   | { t: "done"; id: number; ok: false; error: string; unmounted?: boolean }
   | { t: "open"; id: number; sid: number; params: SessionParams }
   /**
-   * `unmounted`: the index of this number could not be opened, or its file was replaced under
-   * the session; it is to be sent again.
+   * `unmounted`: the index offered under this number could not be opened, or its file was
+   * replaced under the session; it is to be sent again.
    */
   | { t: "close"; id: number; sid: number; unmounted?: number }
   | { t: "call"; id: number; cid: number; body: unknown }

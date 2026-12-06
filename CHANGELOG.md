@@ -31,7 +31,8 @@ All notable changes to signalk-underkeel are documented here.
   is refused with 409: the session holds the queue's turn until its job ends, so the job
   would wait for itself. One asked of the job's API under a signal aborted already answers
   503 before its parameters or body are looked at, and one asked after the job has ended is
-  refused with 503. A job whose request is aborted before the thread takes it is not called.
+  refused with 503. One whose signal aborts as it is asked ends as one aborted later does. A
+  job whose request is aborted before the thread takes it is not called.
   Session parameters or a route check body that cannot be copied between the threads, as
   with a function among the values, are refused with 400. A job whose value cannot be copied
   back answers 500, as does one that throws a value with no text, and the thread runs on.
