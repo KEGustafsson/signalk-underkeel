@@ -79,6 +79,7 @@ describe("settings in the running plugin", () => {
       expect(s.checks.map((c) => c.id)).toEqual([
         "charts",
         "draft",
+        "airHeight",
         "waterLevel",
         "lookahead",
         "hardware"
