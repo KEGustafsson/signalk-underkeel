@@ -94,6 +94,23 @@ export class BlockCache implements BlockSource {
   readonly blockZoom: number;
   loads = 0;
   revision = 0;
+  /**
+   * How many times a query reached a block of the file and did not get it: one over
+   * `syncBytes` and not loaded, or one whose read failed. The query read its stand-ins there.
+   */
+  misses = 0;
+  /**
+   * How many times a block was set aside because its read failed, for a time or for good
+   * (`fail`): from then on a query reaching it reads its stand-ins. A read that throws to its
+   * caller instead (`loadNow`, `loadAll`, `entries`) sets no block aside and is not counted;
+   * the next query to reach the block tries the read itself.
+   */
+  failures = 0;
+  /**
+   * Whether a block of the file is over `syncBytes`: a query reaching one not loaded reads its
+   * stand-ins while it loads, so its answer depends on the blocks loaded.
+   */
+  readonly deferred: boolean;
   /** The revision at which each block was last loaded or dropped. */
   private readonly changed = new Map<number, number>();
   /** Inflated bytes of the loaded blocks. */
@@ -139,6 +156,7 @@ export class BlockCache implements BlockSource {
     for (const e of parts.entries) {
       this.table.set(e.key, e);
     }
+    this.deferred = parts.entries.some((e) => e.bytes > parts.opts.syncBytes);
   }
 
   changedSince(revision: number): number[] {
@@ -203,6 +221,8 @@ export class BlockCache implements BlockSource {
     if (b) {
       b.used = ++this.clock;
       this.last = b;
+    } else if (this.table.has(key)) {
+      this.misses++;
     }
     return b;
   }
@@ -327,6 +347,7 @@ export class BlockCache implements BlockSource {
    */
   private fail(key: number, err: unknown): void {
     const code = (err as NodeJS.ErrnoException).code;
+    this.failures++;
     if (code !== undefined && TRANSIENT.has(code)) {
       this.retryAt.set(key, Date.now() + RETRY_MS);
     } else {
@@ -384,7 +405,13 @@ export class BlockCache implements BlockSource {
               this.insert(e, body);
             }
           },
-          (err: unknown) => this.fail(key, err)
+          (err: unknown) => {
+            // A query read it on the spot meanwhile: the block is loaded, and nothing is set
+            // aside for a read it no longer needs.
+            if (!this.loaded.has(key)) {
+              this.fail(key, err);
+            }
+          }
         )
         .finally(() => this.pending.delete(key));
       this.pending.set(key, p);

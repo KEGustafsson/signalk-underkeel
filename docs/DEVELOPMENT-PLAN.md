@@ -1766,10 +1766,39 @@ corridor and that reach passes, since a verdict is the worst of the tiles it cou
 window holds any part of it; it does not where a `STUCK` cell lies in the corridor; else it asks.
 The verdict of every leg offered is still the route check's. Painted blocks are kept per index
 (160 of them and 32 MiB of cells and flags, least lately read dropped) under the scoring's own
-values, the living chart's revision and the block cache's, so a plan's sessions, which differ in
-their corridor alone, paint a block once. A block costs its walk's visits in work units, a kept one a query's fixed
-work. Invariants: a raster changes no verdict (2, 4); a fallback level never reads as `ok`
-and a block not loaded never as passing (3).
+values, the living chart's revision and the count of failed depth-block reads, so a plan's
+sessions, which differ in their corridor alone, paint a block once. A block costs its walk's
+visits in work units, a kept one a query's fixed work. Invariants: a raster changes no verdict
+(2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
+
+**A kept block and the depth blocks loaded** (decision, 2026-12-06; touches invariants 1, 3 and
+4). The key held the block cache's revision, which every depth block loaded or dropped bumps.
+An index larger than the cache's 32 MB then dropped its own kept blocks during a plan: the
+planning index from GK Port to Stenskär inflates to 76 MB, a plan there loaded and dropped 86
+to 100 depth blocks, and the same plan asked again cost 5.69 M work units; with the revision
+out of the key it cost 4.66 M for the same route and loaded none. Now:
+
+- a block painted while a query read a stand-in (`NodeStore.standInReads` changed) is not kept,
+  so every kept block was painted from loaded depth blocks alone: it is the answer those blocks
+  give whenever they are loaded again, which a stand-in never reads safer than;
+- where every depth block is read on the spot when a query reaches it (the request thread, and
+  an index with no block compressed to over 256 kB on the server's thread), the revision is not
+  in the key. A verdict asked there reads the depth block from the file, so the kept block says
+  what the verdict says while the file can be read;
+- a failed depth-block read (`NodeStore.readFailures`) is in the key: a block whose bytes are
+  bad or whose file was replaced reads as its stand-ins from then on, so every block kept
+  before the failure is painted again, and over a stand-in it is not kept. The failure is
+  counted when a query first reaches such a depth block: until then a kept block over it says
+  what the file said when it was painted, where the revision in the key had it painted again
+  as soon as the depth block was dropped. A leg passed on it is still held to the route check
+  of the route offered, which reads the depth blocks themselves;
+- where a depth block loads behind the query (one over 256 kB on the server's thread), a verdict
+  reads its stand-ins until it has loaded, and the revision stays in the key as before, so a
+  raster there never passes a cell a verdict asked at that moment would not.
+
+Tests (`planning-raster.test.ts`): a property over rasters asked with depth blocks loaded and
+dropped between, in both ways of reading, holds every raster to the loaded one or a stand-in's
+fill and every kept one to the loaded one.
 
 **Corridors and the depth survey** (features `corridor` and `survey`). A trip longer than a
 planning box holds, 50 nm across the archipelago for one, is planned in a corridor. The planner
@@ -2471,7 +2500,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   work count of the two (`request-thread.test.ts`, `planning-offload.test.ts`, and with a real
   worker from `lib/`, `request-thread-worker.test.ts`). One count differs by design: a planning
   raster kept for an index costs less work the second time (`planning-raster.ts`), and the
-  thread's index keeps its own.
+  thread's index keeps its own. The thread reads every depth block on the spot, so the rasters
+  it keeps outlast the depth blocks dropped from its cache ("A kept block and the depth blocks
+  loaded", above).
 - **Frozen at admission** (touches invariants 3 and 5). A request in the thread reads the level
   and the soundings of the instant its turn came; on the server's thread a forecast fetched or
   a sounding taken mid-request could reach what was checked after it (not a status a departure

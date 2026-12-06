@@ -358,7 +358,12 @@ export function sessionRaster(
     probability: input.probability
   };
   // A plan's sessions differ in their corridor alone, which a raster does not read: the block
-  // painted for one serves the next, while the index and the scoring stay as they were.
+  // painted for one serves the next, while the index and the scoring stay as they were. Where
+  // every depth block is read on the spot, which of them are loaded is not in the key: a block
+  // kept was painted from loaded ones alone (below), and they read the same loaded again. A
+  // failed read is in it: from then on a query reads that depth block's stand-ins, so every
+  // block kept before is painted again. Where a depth block loads behind the query, a verdict
+  // reads its stand-ins meanwhile, and the raster says what a verdict would: the revision stays.
   const key = [
     x0,
     y0,
@@ -371,7 +376,8 @@ export function sessionRaster(
     s.probability,
     wl.degraded === undefined ? 0 : 1,
     store.adjustments.revision,
-    store.loadRevision
+    store.readFailures,
+    store.loadsBehind ? store.loadRevision : 0
   ].join("|");
   const held = keptFor(index);
   const hit = held.blocks.get(key);
@@ -381,8 +387,13 @@ export function sessionRaster(
     held.blocks.set(key, hit);
     return { ...hit, work: QUERY_WORK };
   }
+  const standIns = store.standInReads;
   const out = paintRaster(index, s, { ...block, z, bounds }, wl.degraded !== undefined);
-  keep(held, key, out);
+  // Painted over a stand-in, it is what a query reads until that depth block has loaded and
+  // not after: it is not kept, so the next one asked is painted from the block.
+  if (store.standInReads === standIns) {
+    keep(held, key, out);
+  }
   return out;
 }
 
