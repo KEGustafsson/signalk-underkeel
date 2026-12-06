@@ -2,10 +2,86 @@
 
 All notable changes to signalk-underkeel are documented here.
 
-## [Unreleased]
+## [0.14.0] - 2026-12-06
+
+### Added
+
+- Route checks, route repairs and departure windows run in a worker thread of the plugin's own
+  (the request thread), not on the Signal K server's thread: the server keeps handling deltas
+  and requests while one runs. The thread is started at the first request and kept until the
+  plugin stops. It opens the same index file with a block cache of its own, bounded in size
+  and in the indexes it holds (the README gives the figures), and is given the water level
+  and the living chart's soundings as they stood when the request's turn came. From that level
+  and those soundings the answers are those of the same check on the server's thread, with
+  one exception: where a route reaches a depth block compressed to over 256 kB that is not
+  loaded, the server's thread reads no chart coverage there until the block has loaded, so a
+  leg over it is `unverified` or worse, and the request thread reads the block and, when the
+  read succeeds, answers from it.
+  `GET /status` reports `requestThread`: `running`, `idle` or `off`.
+- Planning API feature `offload`: `offload(job, signal)` runs a planner's function in the
+  request thread with a planning API whose sessions run there. Admission, the request queue
+  and planning boxes stay on the server's thread; a route check the job asks is admitted there
+  and runs in the request thread as any other. It answers 501 when the job cannot run there
+  and nothing of it ran: there is no request thread, the water-level source cannot be handed
+  to the thread, or the job cannot be copied to it. Only 501 tells the planner to run the job
+  itself; a job that threw (500), or whose request was aborted or whose thread stopped (503),
+  is not run a second time by that answer. A request aborted before it was asked answers 503
+  without running. A session of the job runs on the chart index in use when its
+  turn in the queue comes, so a session that waited while a new index replaced the old one
+  runs on the new one. A session or route check the job asks from within one of its sessions
+  is refused with 409: the session holds the queue's turn until its job ends, so the job
+  would wait for itself. One asked of the job's API under a signal aborted already answers
+  503 before its parameters or body are looked at, and one asked after the job has ended is
+  refused with 503. One whose signal aborts as it is asked ends as one aborted later does. A
+  job whose request is aborted before the thread takes it is not called, and one aborted as
+  its job is copied to the thread answers 503 also when the job cannot be copied. A job
+  answers once its function settles, also after an abort: one that awaits neither its signal
+  nor a session's `pause()` keeps its answer, and its session the queue's turn, until then.
+  A session the function leaves running gives its turn back when the function settles.
+  Session parameters or a route check body that cannot be copied between the threads, as
+  with a function among the values, are refused with 400. A job whose value cannot be copied
+  back answers 500, as does one that throws a value with no text, and the thread runs on.
+  The boat's own tracks are sent to the thread with a session only when they changed.
+- **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
+  under Route check. Off, the work runs on the server's thread as in 0.13.0.
+
+### Changed
+
+- A region prepared on a whole chart index is no longer served once a chart box that does not
+  hold the region is in use: its sessions and route check answer 503 and the planner prepares
+  it again, as when a chart box moves off a region prepared in it. Before, they ran on the
+  box and read no coverage across the region. A prepared region is served for as long as the
+  index it was prepared on is the one in use: the first box built after a start is named
+  before its index is in use, and no longer ends the region that moment early. A region kept
+  after its index was replaced does not keep that index in memory.
+- A request in the thread reads the water level as it stood when its turn in the queue came. A
+  forecast fetched while it runs reaches the next request, not the rest of this one. The copy
+  keeps the time of its source's newest data and goes stale 30 minutes after that, as on the
+  server's thread; a manual level never goes stale.
+- A request the thread cannot take runs on the server's thread: no compiled worker beside the
+  plugin, a water-level function it cannot be given, an index file replaced since it was
+  loaded or while the request ran in the thread. When the thread dies the request in it
+  answers 503 with `Retry-After` and the next request starts a new one; after three deaths in
+  a row requests run on the server's thread until the plugin restarts, and the reason is
+  logged. A planner's job in the thread (`offload`) answers 503 without the header when the
+  thread dies, and 501 once the thread is left off.
 
 ### Fixed
 
+- A route or planning request whose client is gone before it reaches the request queue answers
+  503 there at once. It waited for a turn in the queue before, and one asked by the session
+  that held the turn never got it. A request refused before the queue is refused as before: a
+  bad one asked on the server's thread answers 400 whether its client is gone or not.
+- A route check's leg outside the chart box is explained by the box its chart index was taken
+  with, before a route given by reference is fetched. The box was read after the check, so a
+  box rebuilt around the vessel meanwhile could leave the leg without the reason that applied
+  to it.
+- The chart box named is the box of the chart index in use from the turn that index is put in
+  use. From the second box of a run it was the previous box for one more turn, and a request
+  whose turn came then read the new index as covering the previous box.
+- The planning API's `coverage()` gives the box saved with the chart index while the chart box
+  service has not reported one yet, as `prepare` does. It gave none then, which says a whole
+  index.
 - A plan at a fallback water level costs the work of one at a known level. The planning raster
   scores its cells at the fallback (chart datum, or the source's last level when that is
   lower), marked `WATER_LEVEL_FALLBACK` and never `ok`, where it sent every box and leg to the

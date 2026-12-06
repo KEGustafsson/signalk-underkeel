@@ -681,6 +681,23 @@ A route check takes a route, either as geometry or as a Signal K route resource,
 each leg at the time the boat would be on it. The request fields are listed in the
 [README](../README.md).
 
+From 0.14.0 a route check, a route repair and a departure window run in a worker thread of the
+plugin's own, and the Signal K server keeps handling deltas and requests while one runs. The
+thread is on unless **Run route work in a thread of its own**, under Route check in the
+settings, is cleared. A request the thread cannot take runs on the server's thread, as every
+request does once the thread has died three times in a row, until the plugin restarts; the
+server answers late while such a request runs.
+
+The thread is given the water level and the living chart's soundings as they stood when the
+request's turn came. On the server's thread a forecast fetched or a sounding taken while a
+request runs can reach what the request checks after it, but not a result it already holds: a
+departure window reuses a leg's status from an earlier departure, whatever was sounded since.
+From the same level and soundings the two threads give the same answer, with one exception.
+Where a route reaches a depth block compressed to over 256 kB that is not loaded, the server's
+thread reads no chart coverage there until the block has loaded, and a leg over it is
+`unverified` or worse. The thread reads the block on the spot and, when the read succeeds,
+answers from it. A block that cannot be read (a damaged one) stays without coverage.
+
 ```mermaid
 flowchart TD
   R[route] --> L[for each leg]

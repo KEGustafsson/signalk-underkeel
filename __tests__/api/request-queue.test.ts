@@ -73,6 +73,18 @@ describe("request queue", () => {
     expect(counter.max).toBe(1);
   });
 
+  test("a job whose client is gone before it asks never waits for a turn", async () => {
+    const queue = new RequestQueue();
+    const gone = AbortSignal.abort(new Error("client disconnected"));
+    const job = jest.fn(() => Promise.resolve(OK));
+    // Asked by the job that holds the turn: a wait for the line would be a wait for itself.
+    const held = await queue.run(never(), () => queue.run(gone, job));
+    expect(held).toEqual({ status: 503, body: { errors: ["client disconnected"] } });
+    expect(await queue.run(gone, job)).toEqual(held);
+    expect(job).not.toHaveBeenCalled();
+    expect(await queue.run(never(), () => Promise.resolve(OK))).toEqual(OK);
+  });
+
   test("an aborted departure window stops checking legs and answers with the reason", async () => {
     const deps: RouteServiceDeps = {
       index: fixtureIndex(),

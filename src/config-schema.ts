@@ -349,6 +349,13 @@ const EXPERT = {
         default: 0,
         minimum: 0,
         maximum: 10
+      },
+      ownThread: {
+        type: "boolean",
+        title: "Run route work in a thread of its own",
+        description:
+          "Route checks, repairs, departure windows and a route planner's searches run in a worker thread, so the Signal K server keeps answering while they run. The thread holds a second copy of part of the chart index in memory. Turn off to run them on the server's own thread.",
+        default: true
       }
     }
   }

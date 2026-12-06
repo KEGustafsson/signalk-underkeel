@@ -1,6 +1,7 @@
 import type { ApiProvider } from "../src/api/routes";
 import { registerRoutes } from "../src/api/routes";
 import type { WfsService } from "../src/wfs-service";
+import { RequestThread } from "../src/request-thread";
 import { statusReport } from "../src/status-report";
 import { fakeRouter } from "./helpers/plugin-harness";
 
@@ -11,6 +12,22 @@ const stopped = {
   reason: "plugin stopped",
   since: new Date(0).toISOString()
 };
+
+describe("status report request thread", () => {
+  test("its state is reported, and off without one", () => {
+    const report = (thread?: RequestThread) =>
+      (
+        statusReport({ load: undefined, monitor: undefined, thread, stopped, now: 0 }) as {
+          requestThread: string;
+        }
+      ).requestThread;
+    expect(report()).toBe("off");
+    const none = new RequestThread(() => undefined);
+    expect(report(none)).toBe("idle");
+    none.stop();
+    expect(report(none)).toBe("off");
+  });
+});
 
 describe("status report paths", () => {
   test("the index directory and the full paths in reasons are not reported", () => {

@@ -1,5 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import type { LevelSeries } from "../ingest/datum";
+import type { ProviderState } from "./level-plan";
 import type { LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
 
 /**
@@ -98,6 +99,20 @@ export function regionProvider(
       return [...new Set(points.flatMap((p) => p.knots?.(start, end) ?? []))];
     },
     // Changes when any point's forecast is fetched again, so a level kept for it is dropped.
-    revision: () => points.reduce((n, p) => n + (p.revision?.() ?? 0), 0)
+    revision: () => points.reduce((n, p) => n + (p.revision?.() ?? 0), 0),
+    state(): RegionState | undefined {
+      const states = points.map((p) => p.state?.());
+      return states.every((s) => s !== undefined)
+        ? { kind: "region", points: states as ProviderState[], pick, why }
+        : undefined;
+    }
   };
+}
+
+/** What a `regionProvider` holds (`ProviderState`): its points' states and how it picks. */
+export interface RegionState {
+  kind: "region";
+  points: ProviderState[];
+  pick: "low" | "high";
+  why: string;
 }

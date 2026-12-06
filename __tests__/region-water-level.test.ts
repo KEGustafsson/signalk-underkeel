@@ -125,6 +125,24 @@ describe("a planned region's water level", () => {
     expect(levels?.highest(NOW, NOW + HOUR, NOW).h).toBeCloseTo(0.25);
   });
 
+  test("relates to the datums of the index in use when it is asked, not when the region was prepared", async () => {
+    const s = await service(fmi(() => 25));
+    const levels = await s.area(HELSINKI, NOW);
+    const datums = (plan: ReturnType<WaterLevelService["plan"]>): unknown =>
+      plan && "datums" in plan ? plan.datums : undefined;
+    const before = datums(levels?.plan("low", undefined));
+    expect(before).toBeDefined();
+    expect(before).toEqual(datums(s.plan("low")));
+    // A new index took the old one's place while a session of the region waited for its turn.
+    s.setIndex({
+      catalogue: { cells: [{ name: "B", edition: 1, update: 0, band: 5, soundingDatum: 23 }] }
+    } as unknown as ChartIndex);
+    const now = datums(levels?.plan("low", undefined));
+    expect(now).toEqual(datums(s.plan("low")));
+    expect(now).not.toEqual(before);
+    expect(datums(levels?.plan("high", undefined))).toEqual(now);
+  });
+
   test("is the lowest of its points for depth and the highest for clearances", async () => {
     // Across two lattice rows: 10 cm in the south, 30 cm in the north.
     const s = await service(fmi((p) => (p[1] < 60.3 ? 10 : 30)));

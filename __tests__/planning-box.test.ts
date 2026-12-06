@@ -1,6 +1,8 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import v8 from "v8";
+import vm from "vm";
 import { parseConfig } from "../src/config";
 import type { LonLat } from "../src/foundation/geo";
 import type { Bbox } from "../src/ingest/wfs";
@@ -271,20 +273,71 @@ describe("prepare", () => {
 
   test("the chart box covers a region well inside it, until it moves off it", async () => {
     let box: Bbox = [21.9, 59.9, 22.2, 60.1];
-    const api = planningApi(() => routeDeps({ chartBox: () => box }), "test");
+    let index = fixtureIndex();
+    const api = planningApi(() => routeDeps({ index, chartBox: () => box }), "test");
     const r = await api.prepare(REGION, NEVER);
     if (!r.ok) {
       throw new Error(r.error);
     }
     expect(r.value.coverage).toEqual(box);
     expect((await segment(r.value, [22.0, 60.005], [22.03, 60.005])).status).toBeDefined();
+    const params = { departure: NOW, until: NOW + 1000, speed: 3 };
+    // The box service names the next box while its index is not yet in use (`WfsService.view`
+    // during the handover): the index the region was prepared on still serves it.
     box = FAR;
-    const moved = await r.value.session(
-      { departure: NOW, until: NOW + 1000, speed: 3 },
-      NEVER,
-      async () => 1
-    );
+    expect(await r.value.session(params, NEVER, async () => 1)).toEqual({ ok: true, value: 1 });
+    // The index built in that box is in use.
+    index = { ...index };
+    const moved = await r.value.session(params, NEVER, async () => 1);
     expect(moved).toMatchObject({ ok: false, status: 503 });
+  });
+
+  test("a whole index prepared for a region serves it until a chart box off the region is in use", async () => {
+    let box: Bbox | undefined;
+    let index = fixtureIndex();
+    const api = planningApi(() => routeDeps({ index, chartBox: () => box }), "test");
+    const r = await api.prepare(REGION, NEVER);
+    if (!r.ok) {
+      throw new Error(r.error);
+    }
+    expect(r.value.coverage).toBeUndefined();
+    const params = { departure: NOW, until: NOW + 1000, speed: 3 };
+    // The first box, off the region, is named while the whole index is still the one in use.
+    box = FAR;
+    expect(await r.value.session(params, NEVER, async () => 1)).toEqual({ ok: true, value: 1 });
+    // A box that holds the region replaced the whole index: it still serves.
+    box = [21.9, 59.9, 22.2, 60.1];
+    index = { ...index };
+    expect(await r.value.session(params, NEVER, async () => 1)).toEqual({ ok: true, value: 1 });
+    // A box off the region replaced that one.
+    box = FAR;
+    index = { ...index };
+    expect(await r.value.session(params, NEVER, async () => 1)).toEqual({
+      ok: false,
+      status: 503,
+      error: "the chart box around the vessel no longer covers the region; prepare it again"
+    });
+  });
+
+  test("a region kept after its index was replaced does not keep that index in memory", async () => {
+    v8.setFlagsFromString("--expose-gc");
+    const collect = vm.runInNewContext("gc") as () => void;
+    let index: ChartIndex = { ...fixtureIndex() };
+    const prepared = new WeakRef(index);
+    const api = planningApi(() => routeDeps({ index }), "test");
+    const r = await api.prepare(REGION, NEVER);
+    if (!r.ok) {
+      throw new Error(r.error);
+    }
+    index = { ...fixtureIndex() };
+    // What a turn read of a WeakRef stays until that turn ends: each look is a turn of its own.
+    for (let i = 0; i < 10 && prepared.deref() !== undefined; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+      collect();
+    }
+    expect(prepared.deref() === undefined).toBe(true);
+    const params = { departure: NOW, until: NOW + 1000, speed: 3 };
+    expect(await r.value.session(params, NEVER, async () => 1)).toEqual({ ok: true, value: 1 });
   });
 
   test("a region past the chart box with no planning boxes is 503; a bad one 400", async () => {

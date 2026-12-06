@@ -91,6 +91,8 @@ export class WfsService {
   private indexed?: boolean;
   /** The box of the last index this service handed over in this run. */
   private handed?: Bbox;
+  /** The box each index this service handed over in this run was built in. */
+  private readonly boxes = new WeakMap<ChartIndex, Bbox>();
   /** The box the charts provider is to be asked about again, and when. */
   private again?: { bbox: Bbox; at: number };
   /** The saved WFS cell was missing or unreadable at start: the box is downloaded again. */
@@ -220,7 +222,8 @@ export class WfsService {
 
   /** What the look-ahead needs to say when no coverage is this box's edge. */
   view(): ChartBoxView {
-    const bbox = this.handed ?? this.box?.bbox;
+    const inUse = this.deps.index();
+    const bbox = (inUse && this.boxes.get(inUse)) ?? this.handed ?? this.box?.bbox;
     const lastMs = this.box?.durationMs;
     const note = this.deps.area?.note();
     const run = this.rebuild;
@@ -477,6 +480,8 @@ export class WfsService {
   private async handOver(index: ChartIndex, bbox: Bbox): Promise<void> {
     const changed = this.handed && [this.handed, bbox];
     this.indexed = false;
+    // Known by its index before that is put in: no turn reads the new index with the last box.
+    this.boxes.set(index, bbox);
     await this.deps.onIndex(index, changed);
     this.indexed = true;
     this.cellLost = false;

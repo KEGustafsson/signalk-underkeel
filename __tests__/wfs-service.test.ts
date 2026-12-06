@@ -261,6 +261,29 @@ describe("WFS box around the vessel", () => {
     expect(h.handed).toEqual([undefined, [first, h.service.status().box?.bbox]]);
   });
 
+  test("the view names a box from the turn its index is put in use, and not before", async () => {
+    const h = harness();
+    const named: (Bbox | undefined)[] = [];
+    const hand = h.deps.onIndex;
+    // Read in the turn before the index is put in use, and in that turn: the handover's own
+    // next step comes a turn later.
+    h.deps.onIndex = (i, changed) => {
+      named.push(h.service.view().bbox);
+      void hand(i, changed);
+      named.push(h.service.view().bbox);
+    };
+    h.t.pos = [22.08, 60.07];
+    await h.service.check();
+    const first = h.service.status().box?.bbox;
+    h.t.now += 120_000;
+    h.t.pos = [22.08 + 6 * KM_LON_60, 60.07];
+    await h.service.check();
+    const second = h.service.status().box?.bbox;
+    expect(second).not.toEqual(first);
+    expect(named).toEqual([first, first, first, second]);
+    expect(h.service.view().bbox).toEqual(second);
+  });
+
   test("a failed index build is reported in the status and the previous box and index stay", async () => {
     const h = harness();
     h.t.pos = [22.08, 60.07];

@@ -1568,7 +1568,9 @@ the hull's half-beam (`planningBuffer`) and, while the vessel has one, the `draf
 without its own takes (the configured draft, else Signal K `design.draft.maximum`), so a planner
 can show the boat's crew what a plan assumes. `routeCheck(body, signal)`
 is the `/route-check` service itself, which the planner runs on its final route, so every status
-it offers comes from this check (its plan §3, invariant 1).
+it offers comes from this check (its plan §3, invariant 1). `offload(job, signal)` (feature
+`offload`) runs a function of the planner's in the request thread, off the server's own (§6, the
+request thread).
 
 **Rules besides depth** (the planner's R4). Decision: the route check, not the planner, holds a
 leg to what passes overhead and to the hard rules of the areas it crosses, so a planner's legs
@@ -2427,6 +2429,254 @@ state has every field from its making (`spatial/walk-for.ts`), so one object sha
 added during the walk a box took 28 µs. The index is still verified whole at every region swap
 (0.3–0.7 s), and the running server's time for one build still differs from one server process
 to the next (signalk-route-planner's plan §6).
+
+**The request thread** (decision, 2026-12-05; `src/request-thread.ts`). A route check, a repair,
+a departure window and a planner's search block the thread they run on between their pauses. On
+the server's thread that is every delta, every REST request and the look-ahead tick: the
+planner's GK Port to Stenskär plan took 34.8 s in the running server where a separate process
+took 13.9 s (its plan §6). The work now runs in one worker thread, started at the first request
+that can use it and kept until the plugin stops: glibc keeps a thread's memory arenas after the
+thread exits, so a thread per request would grow the server (§4.2, the build process).
+
+- **What stays on the server's thread:** parsing and admission, the request queue (one heavy
+  request at a time, four waiting), a planning box's reader count and its build, the FMI
+  fetches, and everything written. A request holds its turn in the queue until the thread
+  reports its work ended, so the order of requests is as before.
+- **What the thread is given.** A route check, a repair and a departure window run on the
+  chart index they were admitted with; a hosted job's session runs on the one in use when its
+  turn came ("A hosted session's index", below). The water levels, the adjustments and the
+  tracks are as they stood when the request's turn came.
+  - the chart index (`spatial/index-mount.ts`): the catalogue, the hazards' body and the rule
+    features copied; a pyramid read block by block named by its file and the file's identity
+    (inode, size, mtime), which the thread opens with a 32 MB block cache of its own; a
+    pyramid held in memory copied as its columns. At most three indexes, the least recently
+    used let go. The server's thread records an index as held, and another as let go, once
+    the message saying so was posted: one that could not be posted changes nothing;
+  - the water levels as plans (`model/level-plan.ts`): the provider's data (the manual
+    height, the Signal K tide readings, the FMI forecast and observation, a region's
+    forecasts), the datum uses, and which of the lowest and the highest is asked. The thread
+    answers with the functions the water-level service uses (`model/level-over.ts`);
+  - the living chart's adjustments, sent again only when their revision changed;
+  - for a hosted job's session, the boat's own tracks, sent again only when the list is not
+    the array the thread took last (`LivechartService.ownTracks` makes a new one when a
+    sounding is added).
+- **Same answers.** The thread runs `checkRouteYielding`, `repairRoute`, `departureWindow` and
+  `sessionFor`, the functions the server's thread runs. Tests compare every reply, verdict and
+  work count of the two (`request-thread.test.ts`, `planning-offload.test.ts`, and with a real
+  worker from `lib/`, `request-thread-worker.test.ts`). One count differs by design: a planning
+  raster kept for an index costs less work the second time (`planning-raster.ts`), and the
+  thread's index keeps its own.
+- **Frozen at admission** (touches invariants 3 and 5). A request in the thread reads the level
+  and the soundings of the instant its turn came; on the server's thread a forecast fetched or
+  a sounding taken mid-request could reach what was checked after it (not a status a departure
+  window's leg memo already held for the leg). The thread's clock runs on from that
+  instant, the wait for the thread to take the job counted. Its copy of the level keeps the
+  time of the source's newest data, so it goes stale when the source's data does, 30 minutes
+  after that time (a manual level never), and then degrades with its reason, never silently.
+  Soundings were already taken once a job for a planning box (`carryAdjustments`); the index
+  in use is now the same.
+- **Blocks read on the spot.** On the server's thread a block compressed to over 256 kB loads
+  off the event loop and reads as its stand-ins meanwhile, which a leg cannot pass as `ok`. The
+  thread may wait for the disk, so it reads every block where a query reaches it. Its answer is
+  then the loaded one where the server's thread would once have said `unverified`; a stand-in
+  never reads safer than the block (invariant 4).
+- **A replaced index file.** The thread reads a file only while it is the one the index was
+  loaded from. A mount of a replaced file is refused and the request runs on the server's
+  thread; a block of an index already mounted reads as its stand-ins (`index-mount.test.ts`).
+  A route check, repair or departure window whose index lost a block that way is done again on
+  the server's thread, which may hold the block, and its answer from the thread is dropped
+  (`mountLost`). A hosted job's session ends on the stand-ins, as one on the server's thread
+  does. Either way the thread lets the index go. A hosted job's session over an index the
+  thread cannot open answers 503. An index the thread let go or could not open is sent again
+  with the next job over it, also when the thread says so after the session's job has ended.
+  A block refused because the file was away at that moment counts as lost when the file is
+  back too, as after a commit undone between its renames: the block stays refused, so the
+  thread lets the index go and mounts it afresh.
+- **Failure.** The thread dying fails the request in it, and it is not run again: a route
+  check, repair or departure window answers 503 with `Retry-After`, a hosted job (`offload`) a
+  result of status 503, which has no headers. The next request starts a new thread. After
+  three deaths in a row the thread is left off until the plugin restarts: route work then runs
+  on the server's thread, and `offload` answers 501, so the planner runs its job itself. Route
+  work the thread cannot take (no compiled worker, as when run from `src/`; a water-level
+  function with no plan; a message that cannot be copied) runs on the server's thread; a
+  hosted job it cannot take answers 501. `routeCheck.ownThread: false` turns the thread off.
+  The worker is unreferenced once its listeners are on (a "message" listener refs its port
+  again), so an idle thread never keeps the server's process from ending.
+- **Abort.** Each job has a shared flag the server's thread sets when the request is aborted
+  or the plugin stops; the thread reads it at every pause, as the inline work read its signal.
+  A message follows the flag, for a hosted job that waits on its signal without a pause. A
+  signal of its own given to a hosted job's session or route check cancels that one and no
+  other, on both threads; the request's abort and the job's end stop them all, whatever
+  signal each was given. One whose signal is aborted before it is asked answers 503 in the
+  thread and is not posted; one aborted as it is posted is told of after it. The thread reads a job's flag when it takes the job, too: a
+  request aborted while its job was on the way has its signal aborted from the start, and a
+  hosted job's function is not called. When a hosted job ends, its sessions
+  still waiting in the queue leave it; those running give their turn back then and stop at
+  their next pause, so the next request can start while such a session is in an await that
+  is not a pause. Abort is cooperative, as on the server's thread: `offload` answers when the
+  job's function settles, so one that awaits neither its signal nor a pause keeps its answer,
+  and its session the queue's turn, until then. The answer is 503 all the same, never 501.
+  `stop()` terminates the worker. An index, and the soundings, sent with a session's admission are
+  taken by the thread also when the session was cancelled on the way, since the server's
+  thread counts them as held there.
+- **Planning API feature `offload`** (`planning-offload.ts`). `offload(job, signal)` requires
+  a module of the planner's in the thread and calls its function with a planning API whose
+  `session` is admitted and queued on the server's thread and run in the thread, whose
+  `routeCheck` is this service, and which has no `prepare` or `survey`. The planner hands its
+  whole plan over, so the search and the squares, rasters and legs it asks cross no thread
+  boundary. Every offered leg is still proved by the route check (its invariant 1). A request
+  aborted before it is asked answers 503 before any other check and is never posted: the
+  thread would call the function before it heard of the abort, and 501 would have the planner
+  run it itself. Session parameters or a route check body the thread cannot post (a function
+  among the values) are refused there with 400, and nothing is left waiting for an answer;
+  on the server's thread what cannot be cloned in them is never looked at. A job's value the
+  thread cannot post is posted as the job's error (500): the throw at the post would
+  otherwise be a rejection nothing handles, which ends a worker thread, and each of its jobs
+  with 503.
+- **A hosted session's index is the one in use at its turn.** A session on the server's thread
+  and a route check run on the index of their admission, whatever replaced it while they
+  waited in the queue: the object is still whole in memory there. The thread opens an index by
+  its file, and a file replaced during the wait is not to be opened, so a hosted job's session
+  reads what `deps` gives when its turn comes, index and input checked again: 503 when none is
+  in use then, with the reason. A route check of the admission's index whose file was replaced
+  runs on the server's thread, as above. A prepared region's levels need no second look: a
+  region on the index in use relates its forecast to that index's datums each time it is
+  asked (`WaterLevelService.area`, `setIndex`), and a planning box's index never changes.
+  The coverage is looked at again: once another index than the one prepared on is in use, its
+  box must hold the region, also where a whole index was prepared (`onIndexInUse`), on both
+  threads. A hosted job asked of a prepared
+  region (`Prepared.offload`) has that region's services, as `session` of it has: over a
+  planning box its sessions run on the box's index and are counted on the box, and one
+  whose box is released before its turn, or before it is asked, is refused with "the
+  planning box was released; prepare it again" and runs on no other index
+  (`planning-offload.test.ts`). What a planner prepared with the region, as a corridor, is
+  therefore never used on an index that does not hold the region.
+- **Nothing asked from within a session.** A session holds the queue's turn until its job ends,
+  so a job that awaits a session or route check asked from within it waits for itself. In the
+  thread such a request is refused with 409 and never reaches the queue; the thread knows the
+  asking code by its async context (`AsyncLocalStorage`). On the server's thread the request
+  waits for the turn, as before the thread: the async context that tells it costs every await
+  of the thread it is used in (Node 22.23: 200 000 awaits took 13.5 ms before a thread's first
+  `AsyncLocalStorage.run` and 42.9 ms after), and that thread would be the Signal K server's.
+  The planner asks none.
+- **Nothing asked after the job.** The server's thread forgets a hosted job at its `done` and
+  drops what the thread posts for it after. A continuation the job left behind that asked a
+  session or route check of its API would wait for ever, its resolver kept. The thread
+  refuses both with 503 ("the job ended") from the job's end on, and posts nothing. The job
+  counts as over before its `done` is posted and its signal aborted, so what a listener of
+  that signal asks is refused too. What was asked before is answered as before: the job's
+  end aborts it on the server's thread, which still replies.
+- **A hosted session's tracks are read at its turn, and sent when they changed.** On the
+  server's thread a session reads the tracks when it lists objects (`planning-session.ts`).
+  The thread cannot ask for them, so the server's thread reads them when the session's turn
+  comes, which makes them again when a sounding was added since (2.7 ms for the 20 000
+  soundings the log holds at most, on an x86 container). They were posted with every
+  admission, 0.3 ms to copy 2 200 points; they are now posted only when the list changed,
+  the array's identity standing for its revision. The thread keeps the list the last
+  admission brought, and takes it as the admission arrives, also when the session was
+  cancelled on the way. A thread started anew is sent the list again.
+- **501 is the only answer that says "run it yourself".** `offload` answers 501 in three
+  cases, each before anything of the job ran: no request thread (the option off, the worker's
+  file missing, or three deaths in a row), a water-level source with no plan, or a job the
+  thread cannot be posted (its error says which). A job that threw answers 500 and one aborted
+  or lost with its thread 503: part of it may have run, so neither tells the planner to run
+  it again inline.
+- **A thrown value with no text.** `String` of an object without a prototype throws. Thrown
+  by a hosted job, that throw was inside the handler of the job's rejection: no `done` was
+  posted, and the rejection nothing handled ended the worker. Both threads now make the text
+  with one function (`message`, `request-thread-protocol.ts`), which gives such a value a
+  text of its own. Two more of the kind: an error whose `message` is not a string, given as
+  the reason of a signal aborted already, was posted as no reason at all, so the server's
+  thread took the session or route check as not aborted and queued it behind the session
+  that awaited it; `message` now always gives a string. And `instanceof` of a proxy runs the
+  proxy's code, which may throw, so what was thrown is asked whether it is an error or an
+  unmounted index through `isA`, which answers false then.
+- **Aborted already: 503 in the thread, before anything is looked at.** A hosted job's session
+  or route check under a signal aborted already was posted with the reason, and the server's
+  thread answered it as any request: 400 for bad parameters or a body with no route, and 400
+  from the thread where the parameters could not be posted, before the queue said 503. The
+  thread now answers 503 itself, with the queue's text for the reason (`abortText`), and
+  posts nothing, so the message field for the reason is gone. On the server's thread
+  `session` and `routeCheck` are as on `main`: a bad request is refused before its signal is
+  looked at.
+- **An index sent again goes under a new number.** A session can outlive its job, in an await
+  that is not a pause. If its index's file was replaced meanwhile, another session lost the
+  mount and said so, and the index was mounted anew under the same number (a commit undone
+  gives the file its identity back), the old session at its end found its own mount lost and
+  told the server's thread the number was not held. The server's thread then counted one
+  index fewer than the thread held, and the fourth was not let go. Asking the thread whether
+  it held the number did not settle it: the index sent again could still be on its way. The
+  number is now of the offer, not of the index: the server's thread gives an index it has
+  to send a new one, so what the thread tells of a number is of that offer alone, however
+  late it comes, and the same holds for a mount that failed.
+- **A job's flag is listened for before the job is posted.** The server's thread posted a job
+  and then listened to its request's signal. A signal aborted as the job was copied (reading
+  its arguments can run the caller's code) set the flag only after the message had left, so
+  the thread could take the job with the flag unset and call its function. The listener is
+  now on before the post, and off again when the post fails. A hosted job that cannot be
+  posted answers 503, not 501, when its request was aborted in the copy: 501 says "run it
+  yourself", and nobody waits for the answer of a request given up.
+- **A job is known before it is posted.** The job was recorded once its message had left. A
+  plugin stop in the copy (the caller's code again) ended the jobs on record, this one not
+  among them, and a terminated worker takes a message without an error: the job was then
+  recorded on a thread that was gone, and its `offload` never answered. The job is now on
+  record before the post, so the stop ends it as lost (503), copied or not. A job that
+  cannot be copied to a thread still there is taken off the record and answers 501 as
+  before.
+- **A route check's chart box is read with its index.** `routeCheck` read the box after the
+  check to explain a leg left unverified outside it, as on `main`. The index is the one
+  taken when the request was prepared, so a box rebuilt around the vessel while the check
+  waited or ran explained the leg by a box its index was not built in. The box is now taken
+  with the index: at the start of the request, before a route given by reference is fetched,
+  since the index is the one in use then.
+- **A prepared region goes by its index, then by the box.** `onIndexInUse` asked only whether
+  the box now named holds the region. The first box built after a start is named before its
+  index is in use: `WfsService` keeps the new box from the end of the build, `view()` gives
+  the box handed over last and, while none was, the one it keeps, and `useIndex` moves the
+  living chart over in slices before it puts the index in. `box.json` in the index
+  directory is the new one from the commit on. A region prepared on the index still in use
+  was refused in between, a moment before its index was replaced. The region now remembers
+  the index it was prepared on and is served while that index is the one in use; the box is
+  asked only once another index is. `prepare` itself still reads the box named, as on
+  `main`: in that window it can give the old index with the new box as its coverage, where
+  the index reads no coverage past its own box, `unverified` and never `ok`.
+  The region holds that index weakly (`WeakRef`): `Prepared` is the caller's to keep, a plan
+  runs for minutes, and a region that held its index kept a replaced one in memory with it,
+  pyramid, hazards and cached blocks. The request thread knows its indexes the same way.
+- **A box is named with its index.** From the second handover of a run `view()` named the box
+  handed over last, set a turn after `useIndex` put the new index in: the wiring's promise is
+  answered first. A request whose turn came in between read the new index with the last box,
+  and a prepared region the last box held was served on an index that does not cover it.
+  `WfsService` now keeps the box of each index it hands over, set before the handover, and
+  `view()` names the box of the index in use; where that is none of them, the box handed
+  over last, and the saved one before any was.
+- **`coverage()` is the box `prepare` goes by.** `main` taught `prepare` the box saved with
+  the index (`indexBox`), known before the box service reports its own, and left `coverage()`
+  on the service's box alone: in between it said a whole index, on the API and in a hosted
+  job's copy of it, while the index was a clipped one. Both now read `boxOf`.
+- **A cancellation follows its operation.** The thread listened to a session's or route
+  check's signal before it posted the request. A signal aborted as the request was copied
+  (reading a property of it can run the caller's code) was told of first, the server's
+  thread dropped it as of an operation it had not heard of, and the request ran or waited
+  in the queue under a live signal. The thread now posts the request first and tells of an
+  abort from then on, one already there included.
+- **The memory figures are stated twice.** The README gives the thread's memory cost to who
+  runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
+  README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).
+- **Cost.** A second V8 isolate, and for each of at most three mounted indexes its hazards and
+  rules a second time with either a block cache trimmed to 32 MB (a pyramid read from its
+  file) or the whole pyramid a second time (one held in memory, as a planning box held
+  whole). The 32 MB is a budget, not a ceiling: the thread reads every block where a query
+  reaches it, and the cache is trimmed in the turn of the event loop a pause gives it, so it
+  holds more by what was read since the last pause.
+- **Measured** on an x86 container, not a Pi 4, with both plugins' compiled code and a
+  synthetic archipelago index: a 9.2 km plan of 360 084 work units took 379–382 ms on the
+  server's thread and 409–453 ms in the request thread, with the same reply. A 2 ms timer on
+  the server's thread ran 100–103 times during the first and 181–210 times during the second,
+  its worst lateness 29–31 ms against 1–5 ms. With other work holding the server's thread 6 ms
+  in every 10, the plan took 665–725 ms on it and 408–461 ms in the request thread.
+- **Not tested:** a Raspberry Pi 4; Windows, where a rename over the index directory waits
+  for reads off the event loop to settle (`readsSettled`) and does not know of the thread's.
 
 ---
 

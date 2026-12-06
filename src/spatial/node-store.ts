@@ -154,6 +154,17 @@ export interface NodeColumns {
   split: Uint8Array;
 }
 
+const adopted = new WeakMap<NodeStore, NodeColumns>();
+
+/**
+ * The columns `store` was made of (`NodeStore.fromColumns`) while it still holds them all and
+ * nothing else: not after a node was added, nor for a store whose finer nodes are in blocks.
+ */
+export function adoptedColumns(store: NodeStore): NodeColumns | undefined {
+  const cols = adopted.get(store);
+  return cols && store.dMin === cols.dMin && store.count === cols.dMin.length ? cols : undefined;
+}
+
 /**
  * Sparse quadtree storage. A node is stored for every evaluated tile; a node
  * whose `split` bit is clear has no children and its values hold exactly for
@@ -245,6 +256,7 @@ export class NodeStore {
       cellRef: cols.cellRef,
       split: cols.split
     });
+    adopted.set(store, cols);
     return store;
   }
 

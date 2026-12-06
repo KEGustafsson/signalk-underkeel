@@ -216,7 +216,7 @@ Expert settings, with their defaults:
 | Boat         | length, beam, air height (fallback: Signal K `design.*`); air margin under bridges and overhead cables (0.5 m); draft σ (0.05 m); wave allowance factor (0.4 × Hs)                                                                                            |
 | Look-ahead   | minimum horizon (60 s); position buffer (10 m, 2σ); fan spread (COG 5°, rate of turn 0.1°/s); escape-heading rate of turn (3°/s); and the distance, probabilities and windows of the warning style, each overriding the style when set                        |
 | Water level  | manual height and σ; FMI refresh (600 s); chart-datum mappings for FMI                                                                                                                                                                                        |
-| Route check  | planning speed (2.5 m/s), cross-track limit (30 m), accepted P(UKC < 0) (1 %)                                                                                                                                                                                 |
+| Route check  | planning speed (2.5 m/s), cross-track limit (30 m), accepted P(UKC < 0) (1 %); route work in a thread of its own (on)                                                                                                                                         |
 | Living chart | depth path and transducer offsets; Signal K notes for suspected shoals; CSB export metadata                                                                                                                                                                   |
 | Other        | mooring zones (Signal K region ids); grounding detector acceleration path and threshold (2 m/s²); Traficom WFS survey quality (B) and box half-width (10 km); Open Data Charts survey quality (C) and dredged areas read as dredged (all with a stated depth) |
 
@@ -534,6 +534,18 @@ with at most four more waiting; beyond that a request gets 503 with `Retry-After
 whose client disconnects, or that is running when the plugin stops, is abandoned between two of
 its steps.
 
+Route checks, repairs and departure windows run in a worker thread of the plugin's own, so the
+Signal K server keeps handling deltas and requests while one runs. The thread starts at the
+first such request and stops with the plugin; `GET /status` reports it as `requestThread`
+(`running`, `idle` or `off`). A request in it reads the water level and the living chart's
+soundings as they stood when its turn came. The thread holds a second copy of part of each
+chart index it works on, three at most: the hazards and rules, and for an index read from its
+file a cache of depth blocks trimmed to 32 MB. The cache passes that while one step of a
+request reads more, and is trimmed when the step ends. A planning box held in memory is held
+whole a second time.
+Clearing **Run route work in a thread of its own** under Route check
+(`routeCheck.ownThread: false`) turns it off, and the work then runs on the server's thread.
+
 ### Planning API for signalk-route-planner
 
 While it runs, the plugin also publishes an in-process planning API (version 1) under
@@ -542,6 +554,33 @@ While it runs, the plugin also publishes an in-process planning API (version 1) 
 K server. A planner session checks a box or a single leg against this index, water level and
 vessel with the route check's own scoring, inside the same request queue, and the API serves
 `/route-check` itself for the planner's final check. It is removed when the plugin stops.
+
+With `offload(job, signal)` (feature `offload`) a planner runs a function of its own in the
+plugin's request thread: `job.module` is required there and its export called with a planning
+API whose sessions run in the thread. The planner's search then leaves the server's thread. Each
+session is still admitted and queued on the server's thread, and the route check is the same
+service. A session of the job runs on the chart index in use when its turn in the queue comes.
+`offload` answers 501 when the job cannot run there and nothing of it ran. That is one of three
+cases: there is no request thread (`routeCheck.ownThread` is false, the thread's file is
+missing, or the thread died three times in a row and is left off until the plugin restarts),
+the water-level source cannot be handed to the thread, or the job cannot be copied to it (a
+function among its arguments). Only 501 tells the planner to run the job itself. 503 means the
+request was aborted or the thread stopped under the job, and 500 that the job threw: part of
+the job may have run by then, and neither tells the planner to run it itself.
+
+A session holds the queue's turn until its job ends, so a session or route check asked from
+within a session's job is refused with 409 in the thread. Asked there on the server's thread it
+waits for that turn. One asked of the job's API under a signal aborted already answers 503 in
+the thread before its parameters or body are looked at, within a session's job or not; on the
+server's thread a bad request is refused first (400). One asked after the job has ended is
+refused with 503. Session parameters or a route check body that cannot be copied between the
+threads (a function among the values) are refused with 400, and a value of the job that cannot
+be copied back makes `offload` answer 500. A request aborted before the thread has taken its
+job answers 503 and the job's function is not called. Later the abort is the function's to
+heed: `offload` answers when the function settles, so one that awaits neither its signal nor a
+session's `pause()` keeps the answer, and its session the queue's turn, until then. A session
+the function does not await gives its turn back when the function settles, and ends at its
+next pause.
 
 A prepared region is held to the water level of the region itself, not the vessel's (see
 [Water level](#water-level)): with FMI its sessions and its route check read the forecast
