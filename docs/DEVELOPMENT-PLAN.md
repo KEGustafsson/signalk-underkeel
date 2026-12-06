@@ -2539,7 +2539,13 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   region on the index in use relates its forecast to that index's datums each time it is
   asked (`WaterLevelService.area`, `setIndex`), and a planning box's index never changes.
   The coverage is looked at again: a box now in use must hold the region, also where a whole
-  index was prepared (`onIndexInUse`), on both threads.
+  index was prepared (`onIndexInUse`), on both threads. A hosted job asked of a prepared
+  region (`Prepared.offload`) has that region's services, as `session` of it has: over a
+  planning box its sessions run on the box's index and are counted on the box, and one
+  whose box is released before its turn, or before it is asked, is refused with "the
+  planning box was released; prepare it again" and runs on no other index
+  (`planning-offload.test.ts`). What a planner prepared with the region, as a corridor, is
+  therefore never used on an index that does not hold the region.
 - **Nothing asked from within a session.** A session holds the queue's turn until its job ends,
   so a job that awaits a session or route check asked from within it waits for itself. In the
   thread such a request is refused with 409 and never reaches the queue; the thread knows the

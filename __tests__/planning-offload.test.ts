@@ -10,6 +10,7 @@ import type { OwnTrack } from "../src/livechart/tracks";
 import type { Host, PlanningApiV1, Session, SessionParams } from "../src/planning-api";
 import type { ToThread } from "../src/request-thread-protocol";
 import { planningApi } from "../src/planning-api";
+import type { PlanningBoxes } from "../src/planning-box";
 import { RequestThread } from "../src/request-thread";
 import type { RouteServiceDeps } from "../src/route-service";
 import { RequestQueue, routeCheck } from "../src/route-service";
@@ -1352,6 +1353,80 @@ describe("a hosted job", () => {
       const sessions = w.loops[0]?.sent.filter((m) => m.t === "session" && m.admitted.ok);
       expect(sessions).toHaveLength(1);
       expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("over a planning box runs on that box, and is refused once the box is released, also as it waits", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));
+    try {
+      saveChartIndex(dir, fixtureIndex());
+      // The chart box in use is off the region, so `prepare` asks for a planning box.
+      const w = world({ chartBox: () => [10, 50, 10.2, 50.1] });
+      const bbox: [number, number, number, number] = [21.9, 59.9, 22.2, 60.1];
+      const box = { live: true, read: 0 };
+      const held = {
+        region: [22.0, 59.98, 22.04, 60.02],
+        bbox,
+        parts: undefined,
+        index: loadChartIndex(dir),
+        get live() {
+          return box.live;
+        },
+        begin: () => box.live && ++box.read > 0,
+        end: () => undefined
+      };
+      const boxes = {
+        prepare: () => Promise.resolve({ ok: true, held }),
+        current: () => (box.live ? held : undefined),
+        release: () => void (box.live = false),
+        touch: () => undefined
+      } as unknown as PlanningBoxes;
+      const api = planningApi(
+        () => w.deps,
+        "test",
+        () => boxes
+      );
+      const prepared = await api.prepare([22.0, 59.98, 22.04, 60.02], NEVER);
+      if (!prepared.ok) {
+        throw new Error(prepared.error);
+      }
+      const { offload } = prepared.value;
+      const asked: Asked = { params: PARAMS, boxes: [], legs: [] };
+      // The box's index, counted as read on the box: the one read from a file, where the one in
+      // use is not. And the box's coverage.
+      expect(await offload?.(job("verdicts", asked), NEVER)).toMatchObject({
+        ok: true,
+        value: { ok: true }
+      });
+      expect(box.read).toBe(1);
+      const admitted = w.loops[0]?.sent.flatMap((m) =>
+        m.t === "session" && m.admitted.ok ? [m.admitted.index] : []
+      );
+      expect(admitted?.map((i) => i.mount && "file" in i.mount.pyramid)).toEqual([true]);
+      const about = await offload?.(job("about", ROUTE), NEVER);
+      expect(about).toMatchObject({ ok: true, value: { coverage: bbox, check: { status: 200 } } });
+      // Released while the job's session waits for its turn: refused, and no other index serves.
+      const released = {
+        ok: true,
+        value: { ok: false, status: 503, error: "the planning box was released; prepare it again" }
+      };
+      let leave = (): void => undefined;
+      const left = new Promise<void>((resolve) => (leave = resolve));
+      const holder = w.deps.queue.run(NEVER, async () => {
+        await left;
+        return { status: 200, body: null };
+      });
+      const waiting = offload?.(job("verdicts", asked), NEVER);
+      await turns();
+      boxes.release();
+      leave();
+      expect(await waiting).toEqual(released);
+      await holder;
+      // Released before the job is asked: the same.
+      expect(await offload?.(job("verdicts", asked), NEVER)).toEqual(released);
+      expect(w.loops[0]?.sent.filter((m) => m.t === "session" && m.admitted.ok)).toHaveLength(1);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
