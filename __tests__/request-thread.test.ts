@@ -298,7 +298,7 @@ describe("work in the request thread", () => {
           features: [],
           unavailable: undefined,
           coverage: undefined,
-          defaults: { speed: 3, xteLimit: 30, probability: 0.01, planningBuffer: 2 }
+          defaults: { speed: 3, xteLimit: 30, probability: 0.01, planningBuffer: 2, airMargin: 0.5 }
         }),
         session: () => Promise.reject(new Error("not asked")),
         routeCheck: () => Promise.reject(new Error("not asked"))

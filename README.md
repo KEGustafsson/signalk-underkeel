@@ -170,7 +170,10 @@ There are two places to set the plugin up, and both write the same configuration
 - **Open setup** at the bottom of Freeboard's _Under-keel details_ panel (toolbar button with the
   boat icon), or `/plotterext/signalk-underkeel/setup.html` in a browser: three steps, boat, water
   level and warnings, in the same panel with a link back to the details. Drag the keel, the margin
-  line and the sounder on a side view of the hull, or type the numbers. The page shows the draft
+  line and the sounder on a side view of the hull, or type the numbers. The boat step also takes
+  the **Air height** and the **Air margin** that hold route checks and planned routes to bridges
+  and overhead cables, and says what a bridge must clear with them, or that none is checked
+  while no air height is set here or in Signal K. The page shows the draft and the air height
   Signal K already states, the vertical datum of your charts with the water-level source that fits
   it, and a setup check, which also lists the machine's RAM and CPUs with advice on the index
   settings. **Save and restart** needs a Signal K admin login.
@@ -516,10 +519,12 @@ look-ahead's, underway. A charted depth or rock just outside the corridor still 
 how well the chart places it.
 
 A leg is also held to what the charts say besides depth. With an air height (`vessel.airHeight`,
-**Air height** under the expert boat settings, or Signal K `design.airHeight`), a bridge or an
+**Air height** in the setup steps and under the expert boat settings, or Signal K
+`design.airHeight`), a bridge or an
 overhead cable or pipe whose clearance, less the water's rise above its datum at the highest
-water while the boat is there, is below the air height plus the air margin (**Air margin** under
-the expert boat settings, 0.5 m unless set) fails the leg (`AIR_DRAFT`). A clearance that states
+water while the boat is there, is below the air height plus the air margin (**Air margin** in the
+setup steps and under the expert boat settings, 0.5 m unless set) fails the leg (`AIR_DRAFT`).
+With no air height set in either place no bridge or cable is checked; the setup check says so. A clearance that states
 no datum is held to the highest water above chart datum, and one whose stated datum the water
 level cannot be related to, or with no water level known, to a rise of 2 m: too low at that, or
 not charted at all, it leaves the leg `unverified` (`CLEARANCE_UNKNOWN`); a higher one
@@ -620,7 +625,8 @@ sailed them. A navigation line states the draft it is laid out for (`designDraft
 the FTIA states none), the depth it is swept to (`depth`), its fairway's `name` and whether it is
 of a boating route (`boatRoute`, the FTIA's classes VL4–VL6); a line both the WFS cell and the
 charts hold is listed once. A session's `airHeight` holds its boxes and legs to the bridges at
-the window's highest water; a route check with an air height says, on each leg over data not for
+the window's highest water; `defaults()` gives the `airHeight` a session without one takes, absent
+while the vessel has none, and the `airMargin` kept above it, so a planner can show both; a route check with an air height says, on each leg over data not for
 navigation, that the charts there may not show every bridge and overhead cable.
 
 With the FTIA's lines, the Traficom WFS cell also takes the FTIA's fairway areas

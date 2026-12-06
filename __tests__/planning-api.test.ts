@@ -124,6 +124,32 @@ describe("planning API v1", () => {
     expect(deep.every((r, i) => r >= (shallow[i] as number))).toBe(true);
   });
 
+  test("defaults state the air height a session without one takes, and the margin kept above it", () => {
+    // The fixture's vessel has none: nothing overhead is checked, and none is invented.
+    expect(api.defaults()).not.toHaveProperty("airHeight");
+    expect(api.defaults().airMargin).toBe(0.5);
+    const tall = planningApi(
+      () =>
+        deps({
+          vessel: () => ({ draft: 3.6, length: 12, beam: 4, airHeight: 17 }),
+          config: parseConfig({ vessel: { airMargin: 1.2 } })
+        }),
+      "t"
+    );
+    expect(tall.defaults()).toMatchObject({ airHeight: 17, airMargin: 1.2, draft: 3.6 });
+    // Without a draft there is no vessel, but the air height set or in Signal K still holds
+    // for a session that gives its draft (`vesselFor`), so it is still stated.
+    const nodraft = planningApi(() => deps({ vessel: () => undefined, airHeight: () => 4 }), "t");
+    expect(nodraft.defaults()).toMatchObject({ airHeight: 4, airMargin: 0.5 });
+    expect(nodraft.defaults()).not.toHaveProperty("draft");
+    // The vessel's own counts where there is a vessel: it is the one sessions are checked with.
+    const both = planningApi(
+      () => deps({ vessel: () => ({ draft: 2, length: 12, beam: 4 }), airHeight: () => 4 }),
+      "t"
+    );
+    expect(both.defaults()).not.toHaveProperty("airHeight");
+  });
+
   test("a box over 25 km² with its buffer is refused", async () => {
     await expect(inSession(api, (s) => s.box([22, 60], [22.2, 60.1]))).rejects.toThrow(/25 km²/);
   });
