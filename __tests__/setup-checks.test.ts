@@ -61,6 +61,11 @@ describe("setup check", () => {
         text: "Charts: choose the charts provider"
       },
       { id: "draft", level: "todo", text: "Draft: not set here or in design.draft.maximum" },
+      {
+        id: "airHeight",
+        level: "warn",
+        text: "Air height: not set here or in design.airHeight, so bridges and overhead cables are not checked"
+      },
       { id: "waterLevel", level: "ok", text: "Water level: none" },
       { id: "lookahead", level: "warn", text: "Look-ahead: plugin not started" },
       HARDWARE
@@ -89,6 +94,11 @@ describe("setup check", () => {
     expect(setupChecks(s, facts)).toEqual([
       { id: "charts", level: "ok", text: "Charts: 2 cells indexed" },
       { id: "draft", level: "ok", text: "Draft 1.8 m" },
+      {
+        id: "airHeight",
+        level: "warn",
+        text: "Air height: not set here or in design.airHeight, so bridges and overhead cables are not checked"
+      },
       { id: "waterLevel", level: "todo", text: "Water level: choose fmi" },
       { id: "lookahead", level: "ok", text: "Look-ahead: normal" },
       HARDWARE
@@ -106,11 +116,39 @@ describe("setup check", () => {
 
   test("a degraded level is a warning with its reason", () => {
     const s = state({ waterLevel: { source: "fmi" } }, monitor("FMI forecast stale"));
-    expect(setupChecks(s, setupFacts(app(), s, HOST))[2]).toEqual({
+    expect(setupChecks(s, setupFacts(app(), s, HOST)).find((c) => c.id === "waterLevel")).toEqual({
       id: "waterLevel",
       level: "warn",
       text: "Water level: FMI forecast stale"
     });
+  });
+
+  test("the air height in force is named with what a bridge must clear; none is a warning", () => {
+    const air = (raw: unknown, self: Record<string, unknown> = {}) => {
+      const s = state(raw);
+      return setupChecks(s, setupFacts(app(self), s, HOST)).find((c) => c.id === "airHeight");
+    };
+    const signalk = { "design.airHeight": { value: 4 } };
+    expect(air({}, signalk)).toEqual({
+      id: "airHeight",
+      level: "ok",
+      text: "Air height 4 m from design.airHeight: a bridge or an overhead cable must clear 4.5 m, with the 0.5 m air margin"
+    });
+    // Set here, it holds over Signal K's, with the margin set here.
+    expect(air({ vessel: { airHeight: 17.2, airMargin: 1 } }, signalk)).toEqual({
+      id: "airHeight",
+      level: "ok",
+      text: "Air height 17.2 m: a bridge or an overhead cable must clear 18.2 m, with the 1 m air margin"
+    });
+    // A height of 0 is none, here and in Signal K.
+    for (const [raw, self] of [
+      [{}, {}],
+      [{ vessel: { airHeight: 0 } }, {}],
+      [{}, { "design.airHeight": { value: 0 } }]
+    ] as const) {
+      expect(air(raw, self)).toMatchObject({ level: "warn" });
+    }
+    expect(air({ vessel: { airHeight: 0 } }, signalk)?.text).toMatch(/^Air height 4 m from design/);
   });
 
   test("facts come from Signal K design, depth and tide paths", () => {
@@ -121,6 +159,7 @@ describe("setup check", () => {
           "design.draft": { value: { maximum: 2.1 } },
           "design.length": { value: { overall: 11.5 } },
           "design.beam": { value: 3.8 },
+          "design.airHeight": { value: 4 },
           "environment.depth.belowSurface": { value: 6.4 },
           "environment.tide.heightNow": { value: 0.2 }
         }),
@@ -128,7 +167,7 @@ describe("setup check", () => {
         HOST
       )
     ).toEqual({
-      signalk: { draft: 2.1, length: 11.5, beam: 3.8 },
+      signalk: { draft: 2.1, length: 11.5, beam: 3.8, airHeight: 4 },
       depthPaths: ["belowSurface"],
       tide: true,
       cells: 0,

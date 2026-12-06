@@ -1566,7 +1566,13 @@ starts (400), so a non-finite probability can never pass every leg. The session 
 its queries do. `defaults()` gives the route check's speed, cross-track limit and probability,
 the hull's half-beam (`planningBuffer`) and, while the vessel has one, the `draft` a session
 without its own takes (the configured draft, else Signal K `design.draft.maximum`), so a planner
-can show the boat's crew what a plan assumes. `routeCheck(body, signal)`
+can show the boat's crew what a plan assumes. It gives the `airHeight` such a session takes the
+same way (the configured air height, else Signal K `design.airHeight`; absent while there is
+none, when the session's bridges and overhead cables are not checked) and `airMargin`, the room
+kept above an air height (`vessel.airMargin`). The setup steps' boat step sets both, and the
+setup check warns while no air height is set (decision, 2026-12-06: the two settings were only
+under the admin page's expert settings, so a boat's crew could not see in Freeboard what its
+routes were held to). `routeCheck(body, signal)`
 is the `/route-check` service itself, which the planner runs on its final route, so every status
 it offers comes from this check (its plan §3, invariant 1). `offload(job, signal)` (feature
 `offload`) runs a function of the planner's in the request thread, off the server's own (§6, the

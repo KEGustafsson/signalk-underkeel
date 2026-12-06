@@ -5,6 +5,7 @@ import type { SchemaHints } from "./config-schema";
 import { usableMemory } from "./foundation/memory";
 import { publicReason } from "./foundation/public-text";
 import type { DatumUse } from "./ingest/datum";
+import { DEFAULT_DYNAMICS } from "./model/vessel";
 import { isLowWaterDatum } from "./model/water-level";
 import { selfValue } from "./nav-inputs";
 import { unproxied } from "./charts-provider-wfs";
@@ -42,7 +43,7 @@ export function hostFacts(): HostFacts {
 
 export interface SetupFacts {
   /** `design.*` from Signal K, metres. */
-  signalk: { draft?: number; length?: number; beam?: number };
+  signalk: { draft?: number; length?: number; beam?: number; airHeight?: number };
   /** `environment.depth.*` paths that have a value. */
   depthPaths: ("belowTransducer" | "belowSurface")[];
   /** Whether `environment.tide.heightNow` has a value. */
@@ -56,7 +57,7 @@ export interface SetupFacts {
 export type CheckLevel = "ok" | "warn" | "todo";
 
 export interface SetupCheck {
-  id: "charts" | "draft" | "waterLevel" | "lookahead" | "hardware";
+  id: "charts" | "draft" | "airHeight" | "waterLevel" | "lookahead" | "hardware";
   level: CheckLevel;
   text: string;
 }
@@ -89,7 +90,8 @@ export function setupFacts(
     signalk: {
       draft: number(draft?.maximum),
       length: number(length?.overall),
-      beam: number(value("design.beam"))
+      beam: number(value("design.beam")),
+      airHeight: number(value("design.airHeight"))
     },
     depthPaths,
     tide: typeof value("environment.tide.heightNow") === "number",
@@ -166,6 +168,30 @@ function draftCheck(s: PluginState, facts: SetupFacts): SetupCheck {
     };
   }
   return { id: "draft", level: "todo", text: "Draft: not set here or in design.draft.maximum" };
+}
+
+/**
+ * The air height bridges and overhead cables are held to, with the room kept above it. Without
+ * one they are not checked, which is a warning and not a step left to do: a boat that passes
+ * under nothing needs none.
+ */
+function airHeightCheck(s: PluginState, facts: SetupFacts): SetupCheck {
+  const margin = s.config?.dynamics.airMargin ?? DEFAULT_DYNAMICS.airMargin;
+  const own = s.config?.vessel.airHeight;
+  const height = own ?? facts.signalk.airHeight;
+  if (height === undefined) {
+    return {
+      id: "airHeight",
+      level: "warn",
+      text: "Air height: not set here or in design.airHeight, so bridges and overhead cables are not checked"
+    };
+  }
+  const from = own === undefined ? " from design.airHeight" : "";
+  return {
+    id: "airHeight",
+    level: "ok",
+    text: `Air height ${height} m${from}: a bridge or an overhead cable must clear ${Number((height + margin).toFixed(2))} m, with the ${margin} m air margin`
+  };
 }
 
 function waterLevelCheck(s: PluginState, facts: SetupFacts): SetupCheck {
@@ -249,6 +275,7 @@ export function setupChecks(s: PluginState, facts: SetupFacts): SetupCheck[] {
   return [
     chartsCheck(s, facts),
     draftCheck(s, facts),
+    airHeightCheck(s, facts),
     waterLevelCheck(s, facts),
     lookaheadCheck(s),
     hardwareCheck(s, facts)
