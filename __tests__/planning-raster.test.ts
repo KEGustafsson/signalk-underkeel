@@ -377,8 +377,10 @@ describe("a raster kept and the depth blocks loaded", () => {
     // The blocks dropped, and the file's second half, which holds blocks alone, damaged.
     cache.trim();
     file.fill(0xff, file.length >> 1);
-    // A query that reaches a damaged block fails its read.
+    // A read that throws to its caller sets no block aside; a query that reaches one does.
+    expect(() => cache.loadAll()).toThrow();
     expect(index.pyramid.readFailures).toBe(0);
+    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBe(QUERY_WORK);
     sessionRaster(index, at(1), WINDOW, spot(0));
     expect(index.pyramid.readFailures).toBeGreaterThan(0);
     expect(cache.failed.size).toBeGreaterThan(0);

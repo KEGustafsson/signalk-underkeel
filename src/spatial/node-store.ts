@@ -124,7 +124,7 @@ export interface BlockSource {
   changedSince(revision: number): number[];
   /** How many times a query reached a block of the file and did not get it. */
   readonly misses: number;
-  /** How many block reads failed. */
+  /** How many times a block was set aside, to read as its stand-ins, because its read failed. */
   readonly failures: number;
   /** Whether a block is too large to read where a query reaches it, so loads behind it. */
   readonly deferred: boolean;
@@ -308,9 +308,9 @@ export class NodeStore {
   }
 
   /**
-   * How many block reads failed; 0 for a store held whole. A block whose read failed reads as
-   * its stand-ins: until it is tried again, or for good when its bytes are bad or its file was
-   * replaced.
+   * How many times a block was set aside because a query's read of it, or a load off the event
+   * loop, failed; 0 for a store held whole. Such a block reads as its stand-ins: until it is
+   * tried again, or for good when its bytes are bad or its file was replaced.
    */
   get readFailures(): number {
     return this.source?.failures ?? 0;

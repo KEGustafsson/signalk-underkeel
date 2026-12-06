@@ -99,7 +99,12 @@ export class BlockCache implements BlockSource {
    * `syncBytes` and not loaded, or one whose read failed. The query read its stand-ins there.
    */
   misses = 0;
-  /** How many block reads failed, for a time or for good. */
+  /**
+   * How many times a block was set aside because its read failed, for a time or for good
+   * (`fail`): from then on a query reaching it reads its stand-ins. A read that throws to its
+   * caller instead (`loadNow`, `loadAll`, `entries`) sets no block aside and is not counted;
+   * the next query to reach the block tries the read itself.
+   */
   failures = 0;
   /**
    * Whether a block of the file is over `syncBytes`: a query reaching one not loaded reads its
