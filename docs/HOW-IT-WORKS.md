@@ -688,9 +688,14 @@ settings, is cleared. A request the thread cannot take runs on the server's thre
 request does once the thread has died three times in a row, until the plugin restarts; the
 server answers late while such a request runs.
 
-The answer is the one the server's thread gives, with one exception. Where a route reaches a
-depth block compressed to over 256 kB that is not loaded, the server's thread answers
-`unverified` until the block has loaded; the thread reads the block and answers from it.
+The thread is given the water level and the living chart's soundings as they stood when the
+request's turn came. On the server's thread a forecast fetched or a sounding taken while a
+request runs reaches the rest of that request. From the same level and soundings the two
+threads give the same answer, with one exception. Where a route reaches a depth block
+compressed to over 256 kB that is not loaded, the server's thread reads no chart coverage
+there until the block has loaded, and a leg over it is `unverified` or worse. The thread reads
+the block on the spot and, when the read succeeds, answers from it. A block that cannot be
+read (a damaged one) stays without coverage.
 
 ```mermaid
 flowchart TD

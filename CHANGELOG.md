@@ -11,11 +11,12 @@ All notable changes to signalk-underkeel are documented here.
   and requests while one runs. The thread is started at the first request and kept until the
   plugin stops. It opens the same index file with a block cache of its own, bounded in size
   and in the indexes it holds (the README gives the figures), and is given the water level
-  and the living chart's soundings as they stood when the request's turn came. The answers
-  are those of the same check on the server's thread, with one exception: where a route
-  reaches a depth block compressed to over 256 kB that is not loaded, the server's thread
-  answers `unverified` until the block has loaded, and the request thread reads the block and
-  answers from it.
+  and the living chart's soundings as they stood when the request's turn came. From that level
+  and those soundings the answers are those of the same check on the server's thread, with
+  one exception: where a route reaches a depth block compressed to over 256 kB that is not
+  loaded, the server's thread reads no chart coverage there until the block has loaded, so a
+  leg over it is `unverified` or worse, and the request thread reads the block and, when the
+  read succeeds, answers from it.
   `GET /status` reports `requestThread`: `running`, `idle` or `off`.
 - Planning API feature `offload`: `offload(job, signal)` runs a planner's function in the
   request thread with a planning API whose sessions run there. Admission, the request queue
