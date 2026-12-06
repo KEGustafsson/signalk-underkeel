@@ -24,6 +24,7 @@ import { FLAGS, flagNames } from "../src/spatial/node-store";
 import { footprintGeom, minDepthOver } from "../src/spatial/pyramid";
 import { RuleIndex } from "../src/spatial/rules";
 import type { CacheOptions } from "../src/spatial/block-cache";
+import type { BlockReader } from "../src/spatial/block-reader";
 import { cacheOf } from "../src/spatial/block-cache";
 import { deserializePyramid, pyramidFromBuffer, serializePyramid } from "../src/spatial/store";
 import { BANK, fixtureIndex, ROCK } from "./helpers/fixture-index";
@@ -390,6 +391,40 @@ describe("a raster kept and the depth blocks loaded", () => {
     expect(differing(after, ref, false)).toBeGreaterThan(0);
     // Over stand-ins it is not kept either.
     expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBeGreaterThan(QUERY_WORK);
+  });
+
+  test("a read off the event loop that fails after a query loaded its block sets nothing aside", async () => {
+    const { index, cache } = blocked({ budgetBytes: 1, syncBytes: Infinity });
+    sessionRaster(index, at(3.6), WINDOW, spot(0));
+    const used = cache.keys().filter((key) => !cache.unloaded(key));
+    expect(used.length).toBeGreaterThan(0);
+    cache.trim();
+    const reader = (cache as unknown as { reader: BlockReader }).reader;
+    const fails: (() => void)[] = [];
+    const read = jest.spyOn(reader, "read").mockImplementation(
+      () =>
+        new Promise<Buffer>((_resolve, reject) => {
+          fails.push(() => reject(Object.assign(new Error("i/o"), { code: "EIO" })));
+        })
+    );
+    try {
+      // Asked off the event loop (as the block keeper asks), then read on the spot by a query.
+      const loading = used.map((key) => cache.load(key));
+      for (const key of used) {
+        cache.loadNow(key);
+      }
+      fails.forEach((fail) => fail());
+      await Promise.all(loading);
+    } finally {
+      read.mockRestore();
+    }
+    expect(index.pyramid.readFailures).toBe(0);
+    // Dropped, the blocks read again on the spot: no query reads their stand-ins.
+    cache.trim();
+    const standIns = index.pyramid.standInReads;
+    const again = sessionRaster(index, at(1), WINDOW, spot(0));
+    expect(index.pyramid.standInReads).toBe(standIns);
+    expect(differing(again, loaded(0, 1), false)).toBe(0);
   });
 
   type Op =

@@ -405,7 +405,13 @@ export class BlockCache implements BlockSource {
               this.insert(e, body);
             }
           },
-          (err: unknown) => this.fail(key, err)
+          (err: unknown) => {
+            // A query read it on the spot meanwhile: the block is loaded, and nothing is set
+            // aside for a read it no longer needs.
+            if (!this.loaded.has(key)) {
+              this.fail(key, err);
+            }
+          }
         )
         .finally(() => this.pending.delete(key));
       this.pending.set(key, p);
