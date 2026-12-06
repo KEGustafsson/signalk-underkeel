@@ -681,6 +681,11 @@ A route check takes a route, either as geometry or as a Signal K route resource,
 each leg at the time the boat would be on it. The request fields are listed in the
 [README](../README.md).
 
+From 0.14.0 a route check, a route repair and a departure window run in a worker thread of the
+plugin's own, so the Signal K server keeps handling deltas and requests while one runs. The
+answer is the one the server's thread gives. **Run route work in a thread of its own**, under
+Route check in the settings, turns the thread off.
+
 ```mermaid
 flowchart TD
   R[route] --> L[for each leg]
