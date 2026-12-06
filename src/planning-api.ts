@@ -348,32 +348,29 @@ const boxHolds = (box: Bbox, region: Bbox): boolean => {
 /** The box the index in use was built in: the box service's, else the one saved with it. */
 const boxOf = (d: RouteServiceDeps): Bbox | undefined => d.chartBox?.() ?? d.indexBox?.();
 
+const OFF_REGION = "the chart box around the vessel no longer covers the region; prepare it again";
+
 /**
  * The route services over the index in use, while it still covers `region`. `on` is what the
  * region was prepared on: the index, and the box it was built in, none for a whole index.
  * While that index is in use it serves the region whatever box is named: the box service
  * names a new box while the index built in it is not yet in use. Once another index is in
- * use, its box must hold the region, also when a whole index was prepared.
+ * use, its box must hold the region, also when a whole index was prepared. The index is held
+ * weakly: a region kept after its index was replaced does not keep that index in memory.
  */
 function onIndexInUse(
   deps: () => RouteServiceDeps,
   region: Bbox,
-  on: { index: ChartIndex; box: Bbox | undefined }
+  on: { index: WeakRef<ChartIndex>; box: Bbox | undefined }
 ) {
   return (): RouteServiceDeps => {
     const d = deps();
-    if (d.index === on.index) {
+    if (d.index !== undefined && d.index === on.index.deref()) {
       return d;
     }
     const now = boxOf(d);
-    if (now === undefined ? on.box !== undefined : !boxHolds(now, region)) {
-      return {
-        ...d,
-        index: undefined,
-        indexReason: "the chart box around the vessel no longer covers the region; prepare it again"
-      };
-    }
-    return d;
+    const held = now === undefined ? on.box === undefined : boxHolds(now, region);
+    return held ? d : { ...d, index: undefined, indexReason: OFF_REGION };
   };
 }
 
@@ -492,7 +489,8 @@ function prepareOver(
     const box = boxOf(d);
     if (box === undefined || boxHolds(box, r)) {
       const whole = { coverage: box, release: noop };
-      return preparedIn(api, onIndexInUse(deps, r, { index: d.index, box }), r, whole, signal);
+      const on = { index: new WeakRef(d.index), box };
+      return preparedIn(api, onIndexInUse(deps, r, on), r, whole, signal);
     }
     const b = boxes();
     if (!b) {

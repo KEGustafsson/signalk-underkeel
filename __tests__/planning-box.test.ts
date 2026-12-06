@@ -1,6 +1,8 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import v8 from "v8";
+import vm from "vm";
 import { parseConfig } from "../src/config";
 import type { LonLat } from "../src/foundation/geo";
 import type { Bbox } from "../src/ingest/wfs";
@@ -315,6 +317,27 @@ describe("prepare", () => {
       status: 503,
       error: "the chart box around the vessel no longer covers the region; prepare it again"
     });
+  });
+
+  test("a region kept after its index was replaced does not keep that index in memory", async () => {
+    v8.setFlagsFromString("--expose-gc");
+    const collect = vm.runInNewContext("gc") as () => void;
+    let index: ChartIndex = { ...fixtureIndex() };
+    const prepared = new WeakRef(index);
+    const api = planningApi(() => routeDeps({ index }), "test");
+    const r = await api.prepare(REGION, NEVER);
+    if (!r.ok) {
+      throw new Error(r.error);
+    }
+    index = { ...fixtureIndex() };
+    // What a turn read of a WeakRef stays until that turn ends: each look is a turn of its own.
+    for (let i = 0; i < 10 && prepared.deref() !== undefined; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+      collect();
+    }
+    expect(prepared.deref() === undefined).toBe(true);
+    const params = { departure: NOW, until: NOW + 1000, speed: 3 };
+    expect(await r.value.session(params, NEVER, async () => 1)).toEqual({ ok: true, value: 1 });
   });
 
   test("a region past the chart box with no planning boxes is 503; a bad one 400", async () => {

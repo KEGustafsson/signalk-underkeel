@@ -2442,7 +2442,10 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   request at a time, four waiting), a planning box's reader count and its build, the FMI
   fetches, and everything written. A request holds its turn in the queue until the thread
   reports its work ended, so the order of requests is as before.
-- **What the thread is given**, each as it stood when the request's turn came:
+- **What the thread is given.** A route check, a repair and a departure window run on the
+  chart index they were admitted with; a hosted job's session runs on the one in use when its
+  turn came ("A hosted session's index", below). The water levels, the adjustments and the
+  tracks are as they stood when the request's turn came.
   - the chart index (`spatial/index-mount.ts`): the catalogue, the hazards' body and the rule
     features copied; a pyramid read block by block named by its file and the file's identity
     (inode, size, mtime), which the thread opens with a 32 MB block cache of its own; a
@@ -2636,6 +2639,16 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   asked only once another index is. `prepare` itself still reads the box named, as on
   `main`: in that window it can give the old index with the new box as its coverage, where
   the index reads no coverage past its own box, `unverified` and never `ok`.
+  The region holds that index weakly (`WeakRef`): `Prepared` is the caller's to keep, a plan
+  runs for minutes, and a region that held its index kept a replaced one in memory with it,
+  pyramid, hazards and cached blocks. The request thread knows its indexes the same way.
+- **A box is named with its index.** From the second handover of a run `view()` named the box
+  handed over last, set a turn after `useIndex` put the new index in: the wiring's promise is
+  answered first. A request whose turn came in between read the new index with the last box,
+  and a prepared region the last box held was served on an index that does not cover it.
+  `WfsService` now keeps the box of each index it hands over, set before the handover, and
+  `view()` names the box of the index in use; where that is none of them, the box handed
+  over last, and the saved one before any was.
 - **`coverage()` is the box `prepare` goes by.** `main` taught `prepare` the box saved with
   the index (`indexBox`), known before the box service reports its own, and left `coverage()`
   on the service's box alone: in between it said a whole index, on the API and in a hosted

@@ -51,7 +51,8 @@ All notable changes to signalk-underkeel are documented here.
   it again, as when a chart box moves off a region prepared in it. Before, they ran on the
   box and read no coverage across the region. A prepared region is served for as long as the
   index it was prepared on is the one in use: the first box built after a start is named
-  before its index is in use, and no longer ends the region that moment early.
+  before its index is in use, and no longer ends the region that moment early. A region kept
+  after its index was replaced does not keep that index in memory.
 - A request in the thread reads the water level as it stood when its turn in the queue came. A
   forecast fetched while it runs reaches the next request, not the rest of this one. The copy
   keeps the time of its source's newest data and goes stale 30 minutes after that, as on the
@@ -74,6 +75,9 @@ All notable changes to signalk-underkeel are documented here.
   with, before a route given by reference is fetched. The box was read after the check, so a
   box rebuilt around the vessel meanwhile could leave the leg without the reason that applied
   to it.
+- The chart box named is the box of the chart index in use from the turn that index is put in
+  use. From the second box of a run it was the previous box for one more turn, and a request
+  whose turn came then read the new index as covering the previous box.
 - The planning API's `coverage()` gives the box saved with the chart index while the chart box
   service has not reported one yet, as `prepare` does. It gave none then, which says a whole
   index.
