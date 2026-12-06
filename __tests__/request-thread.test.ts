@@ -109,12 +109,14 @@ afterEach(() => {
 describe("work in the request thread", () => {
   test("a route check, a repair and a departure window answer as on the server's thread", async () => {
     const w = fresh();
+    const answers = new Map<number, string[]>();
     for (const draft of [1.2, 3.6]) {
       for (const coordinates of [FAIRWAY, DOGLEG, LONG]) {
-        const body = route(coordinates, { draft });
+        const body = route(coordinates, { vessel: { draft } });
         const check = await routeCheck(body, w.deps);
         expect(check.status).toBe(200);
         expect(check).toEqual(await routeCheck(body, w.inline));
+        answers.set(draft, [...(answers.get(draft) ?? []), JSON.stringify(check.body)]);
         expect(await routeRepair(body, w.deps)).toEqual(await routeRepair(body, w.inline));
         const window = { ...body, horizon: 6 * 3600, step: 1800 };
         expect(await departureWindowReply(window, w.deps)).toEqual(
@@ -122,6 +124,8 @@ describe("work in the request thread", () => {
         );
       }
     }
+    // The draft asked reached the checks: the two are answered differently.
+    expect(answers.get(1.2)).not.toEqual(answers.get(3.6));
     // Every one of them ran there: 18 jobs over one worker.
     expect(w.loops).toHaveLength(1);
     expect(w.loops[0]?.sent.filter((m) => m.t === "run")).toHaveLength(18);

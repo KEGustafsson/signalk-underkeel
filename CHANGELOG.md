@@ -29,8 +29,9 @@ All notable changes to signalk-underkeel are documented here.
   turn in the queue comes, so a session that waited while a new index replaced the old one
   runs on the new one. A session or route check the job asks from within one of its sessions
   is refused with 409: the session holds the queue's turn until its job ends, so the job
-  would wait for itself. One asked there under a signal aborted already answers 503, as
-  anywhere, and one asked of the job's API after the job has ended is refused with 503.
+  would wait for itself. One asked of the job's API under a signal aborted already answers
+  503 before its parameters or body are looked at, and one asked after the job has ended is
+  refused with 503. A job whose request is aborted before the thread takes it is not called.
   Session parameters or a route check body that cannot be copied between the threads, as
   with a function among the values, are refused with 400. A job whose value cannot be copied
   back answers 500, as does one that throws a value with no text, and the thread runs on.

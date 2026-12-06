@@ -14,7 +14,7 @@ import type {
   ToThread,
   Work
 } from "./request-thread-protocol";
-import { isA, message } from "./request-thread-protocol";
+import { abortText, message } from "./request-thread-protocol";
 import type { ChartIndex } from "./spatial/chart-index";
 import { mountOf } from "./spatial/index-mount";
 
@@ -68,7 +68,7 @@ export const abortedHost = (signal: AbortSignal) =>
   ({
     ok: false,
     status: 503,
-    error: isA(signal.reason, Error) ? message(signal.reason) : "request aborted"
+    error: abortText(signal)
   }) as const;
 
 /** The thread did the work, or died doing it. */
@@ -403,13 +403,11 @@ export class RequestThread {
 
   /**
    * The signal of one session or route check of `job`: the job's life, and the operation's own
-   * cancellation, already made when the thread says so.
+   * cancellation, which the thread tells of. One aborted before it was asked never comes here:
+   * the thread answers it.
    */
-  private op(job: Job, op: number, aborted: string | undefined): AbortSignal {
+  private op(job: Job, op: number): AbortSignal {
     const own = new AbortController();
-    if (aborted !== undefined) {
-      own.abort(new Error(aborted));
-    }
     job.ops.set(op, own);
     return AbortSignal.any([job.life.signal, own.signal]);
   }
@@ -454,7 +452,7 @@ export class RequestThread {
           release();
         });
       });
-    serve.session(m.params, this.op(job, sid, m.aborted), run).then(
+    serve.session(m.params, this.op(job, sid), run).then(
       (r) => {
         job.ops.delete(sid);
         if (!handed) {
@@ -481,7 +479,7 @@ export class RequestThread {
       job.ops.delete(cid);
       this.send(h, { t: "reply", cid, api: serve.snapshot(), reply: { thrown: message(err) } });
     };
-    serve.routeCheck(m.body, this.op(job, cid, m.aborted)).then((reply) => {
+    serve.routeCheck(m.body, this.op(job, cid)).then((reply) => {
       if (!this.send(h, { t: "reply", cid, api: serve.snapshot(), reply })) {
         thrown("the reply could not be handed over");
       }

@@ -51,6 +51,10 @@ export const isA = <T>(err: unknown, type: abstract new (...args: never[]) => T)
   }
 };
 
+/** Why `signal` was aborted, as the request queue says it of a request (`route-service.ts`). */
+export const abortText = (signal: AbortSignal): string =>
+  isA(signal.reason, Error) ? message(signal.reason) : "request aborted";
+
 /** Milliseconds on a clock both threads read alike and that never steps back. */
 export const monotonic = (): number => performance.timeOrigin + performance.now();
 
@@ -150,14 +154,13 @@ export type FromThread =
    * the work and blocks of it read as stand-ins. The server's thread does the work.
    */
   | { t: "done"; id: number; ok: false; error: string; unmounted?: boolean }
-  /** `aborted`: the session's own signal was aborted before it was asked, with this reason. */
-  | { t: "open"; id: number; sid: number; params: SessionParams; aborted?: string }
+  | { t: "open"; id: number; sid: number; params: SessionParams }
   /**
    * `unmounted`: the index of this number could not be opened, or its file was replaced under
    * the session; it is to be sent again.
    */
   | { t: "close"; id: number; sid: number; unmounted?: number }
-  | { t: "call"; id: number; cid: number; body: unknown; aborted?: string }
+  | { t: "call"; id: number; cid: number; body: unknown }
   /** The signal of session or route check `op` of job `id` was aborted; the job goes on. */
   | { t: "cancel"; id: number; op: number; why: string };
 

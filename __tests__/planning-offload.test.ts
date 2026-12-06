@@ -246,6 +246,44 @@ const JOBS = {
     await cancelled;
     return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(tracksIn(s)));
   },
+  /**
+   * A session with bad parameters, one whose parameters cannot be copied and a route check with
+   * no route, each under a signal aborted already: asked outside a session and within one.
+   * Then the same route check under no signal.
+   */
+  async givenUp(host: Host) {
+    const before = new AbortController();
+    before.abort(new Error("given up before"));
+    const ran = (): Promise<string> => Promise.resolve("ran");
+    const ask = async (): Promise<unknown[]> => [
+      await host.api.session({ ...PARAMS, speed: -1 }, before.signal, ran),
+      await host.api.session({ ...PARAMS, stray: ran } as SessionParams, before.signal, ran),
+      await host.api.routeCheck({}, before.signal)
+    ];
+    return {
+      outside: await ask(),
+      within: await host.api.session(PARAMS, host.signal, ask),
+      // No signal given, as a planner in JavaScript may leave it out: there is none to watch.
+      live: (await host.api.routeCheck({}, undefined as unknown as AbortSignal)).status
+    };
+  },
+  /** Returns while its session, admitted and under way, awaits what a test opens. */
+  async stays(host: Host) {
+    let started = (): void => undefined;
+    const running = new Promise<void>((resolve) => (started = resolve));
+    void host.api.session(PARAMS, host.signal, async () => {
+      started();
+      await gate.opened;
+      return "stayed";
+    });
+    await running;
+    return "left";
+  },
+  /** Counts the times it was called. */
+  counted(): string {
+    calls.n++;
+    return "called";
+  },
   /** One session that asks nothing of the index. */
   async mounts(host: Host) {
     return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
@@ -275,6 +313,15 @@ const JOBS = {
   },
   notAFunction: 3
 };
+
+/** `stays` keeps its session until a test opens this. */
+const gate: { opened: Promise<void>; open: () => void } = {
+  opened: Promise.resolve(),
+  open: () => undefined
+};
+
+/** The times `counted` was called. */
+const calls = { n: 0 };
 
 /** A thrown value that cannot be asked what it is: `instanceof` of it throws. */
 const UNASKABLE: unknown = new Proxy(
@@ -637,6 +684,33 @@ describe("a hosted job", () => {
       ok: true,
       value: { ok: true, value: [{ ok: false, status: 503, error: "undefined" }, 503] }
     });
+  });
+
+  test("aborted on its way to the thread answers 503, and its function is not called", async () => {
+    const w = world();
+    // The thread is up, so the next job is posted before `offload` returns.
+    expect(await w.api.offload?.(job("counted"), NEVER)).toEqual({ ok: true, value: "called" });
+    const before = calls.n;
+    const ctl = new AbortController();
+    const asked = w.api.offload?.(job("counted"), ctl.signal);
+    ctl.abort(new Error("changed my mind"));
+    expect(await asked).toEqual({ ok: false, status: 503, error: "changed my mind" });
+    await turns();
+    expect(calls.n).toBe(before);
+    expect(w.loops[0]?.sent.filter((m) => m.t === "host")).toHaveLength(2);
+  });
+
+  test("whose session or route check is asked under a signal aborted already answers 503 before it is looked at", async () => {
+    const w = world();
+    const gone = { ok: false, status: 503, error: "given up before" };
+    const each = [gone, gone, { status: 503, body: { errors: ["given up before"] } }];
+    expect(await w.api.offload?.(job("givenUp"), NEVER)).toEqual({
+      ok: true,
+      value: { outside: each, within: { ok: true, value: each }, live: 400 }
+    });
+    // None of the six was posted: the one session that ran, and the live route check.
+    const answered = w.loops[0]?.sent.filter((m) => m.t === "session" || m.t === "reply");
+    expect(answered?.map((m) => m.t)).toEqual(["session", "reply"]);
   });
 
   test("whose value cannot be copied to the server's thread answers 500, and the thread goes on", async () => {
@@ -1005,6 +1079,43 @@ describe("a hosted job", () => {
         m.t === "session" && m.admitted.ok ? [m.admitted.index.mount !== undefined] : []
       );
       expect(offers).toEqual([true, false, true]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("whose session outlives the mount it ran on leaves the index mounted since as held", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-offload-"));
+    try {
+      saveChartIndex(dir, fixtureIndex());
+      const file = path.join(dir, "pyramid.bin");
+      // A time the file can be given again: a mount knows its file by inode, size and mtime.
+      const at = new Date("2026-10-18T06:00:00Z");
+      fs.utimesSync(file, at, at);
+      const whole = fs.readFileSync(file);
+      const w = world({ index: loadChartIndex(dir) });
+      gate.opened = new Promise((resolve) => (gate.open = resolve));
+      expect(await w.api.offload?.(job("stays"), NEVER)).toEqual({ ok: true, value: "left" });
+      // The file is replaced, and a session that reads its blocks loses the mount.
+      fs.writeFileSync(file, Buffer.concat([whole, Buffer.alloc(8)]));
+      const asked: Asked = {
+        params: PARAMS,
+        boxes: fc.sample(small, { numRuns: 40, seed: 5 }),
+        legs: []
+      };
+      expect(await w.api.offload?.(job("verdicts", asked), NEVER)).toMatchObject({ ok: true });
+      // The file is as it was again, as after a commit undone: the index is mounted anew.
+      fs.writeFileSync(file, whole);
+      fs.utimesSync(file, at, at);
+      expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
+      // The first session ends, on the mount that was lost. The one made since stays held.
+      gate.open();
+      await turns();
+      expect(await w.api.offload?.(job("mounts"), NEVER)).toMatchObject({ value: { ok: true } });
+      const offers = w.loops[0]?.sent.flatMap((m) =>
+        m.t === "session" && m.admitted.ok ? [m.admitted.index.mount !== undefined] : []
+      );
+      expect(offers).toEqual([true, false, true, false]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -36,7 +36,7 @@ const body = (draft: number) => ({
   route: { type: "LineString", coordinates: FAIRWAY },
   departure: new Date(NOW).toISOString(),
   speed: 3,
-  draft
+  vessel: { draft }
 });
 
 /** A hosted function: one session's box and leg, and the thread it ran in. */
@@ -146,11 +146,15 @@ describe("the request thread as a worker (compiled lib/)", () => {
   test("checks routes over an index read from its files and one held in memory", async () => {
     saveChartIndex(path.join(dir, "index"), fixtureIndex());
     for (const index of [loadChartIndex(path.join(dir, "index")), fixtureIndex()]) {
+      const answers: string[] = [];
       for (const draft of [1.2, 3.6]) {
         const there = await routeCheck(body(draft), depsFor(index, thread));
         expect(there.status).toBe(200);
         expect(there).toEqual(await routeCheck(body(draft), depsFor(index, undefined)));
+        answers.push(JSON.stringify(there.body));
       }
+      // The draft asked reached the checks: the two are answered differently.
+      expect(answers[0]).not.toEqual(answers[1]);
     }
     expect(workers).toHaveLength(1);
     expect(logged).toEqual([]);

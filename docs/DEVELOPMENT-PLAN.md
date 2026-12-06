@@ -2500,9 +2500,10 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   A message follows the flag, for a hosted job that waits on its signal without a pause. A
   signal of its own given to a hosted job's session or route check cancels that one and no
   other, on both threads; the request's abort and the job's end stop them all, whatever
-  signal each was given. One whose signal is aborted before it
-  is asked answers 503 without a turn in the queue, also when the session asking holds the
-  turn. When a hosted job ends, its sessions
+  signal each was given. One whose signal is aborted before it is asked answers 503 in the
+  thread and is not posted. The thread reads a job's flag when it takes the job, too: a
+  request aborted while its job was on the way has its signal aborted from the start, and a
+  hosted job's function is not called. When a hosted job ends, its sessions
   still waiting in the queue leave it and those running stop at their next pause. `stop()`
   terminates the worker. An index, and the soundings, sent with a session's admission are
   taken by the thread also when the session was cancelled on the way, since the server's
@@ -2535,8 +2536,7 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - **Nothing asked from within a session.** A session holds the queue's turn until its job ends,
   so a job that awaits a session or route check asked from within it waits for itself. In the
   thread such a request is refused with 409 and never reaches the queue; the thread knows the
-  asking code by its async context (`AsyncLocalStorage`). One whose signal is aborted already
-  is asked all the same, and answers 503 without a turn. On the server's thread the request
+  asking code by its async context (`AsyncLocalStorage`). On the server's thread the request
   waits for the turn, as before the thread: the async context that tells it costs every await
   of the thread it is used in (Node 22.23: 200 000 awaits took 13.5 ms before a thread's first
   `AsyncLocalStorage.run` and 42.9 ms after), and that thread would be the Signal K server's.
@@ -2573,6 +2573,21 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   that awaited it; `message` now always gives a string. And `instanceof` of a proxy runs the
   proxy's code, which may throw, so what was thrown is asked whether it is an error or an
   unmounted index through `isA`, which answers false then.
+- **Aborted already: 503 in the thread, before anything is looked at.** A hosted job's session
+  or route check under a signal aborted already was posted with the reason, and the server's
+  thread answered it as any request: 400 for bad parameters or a body with no route, and 400
+  from the thread where the parameters could not be posted, before the queue said 503. The
+  thread now answers 503 itself, with the queue's text for the reason (`abortText`), and
+  posts nothing, so the message field for the reason is gone. On the server's thread
+  `session` and `routeCheck` are as on `main`: a bad request is refused before its signal is
+  looked at.
+- **A mount is let go by who lost it.** A session can outlive its job, in an await that is
+  not a pause. If its index's file was replaced meanwhile, another session lost the mount
+  and said so, and the index was mounted anew under the same number (a commit undone gives
+  the file its identity back), the old session at its end found its own mount lost and told
+  the server's thread the number was not held. The server's thread then counted one index
+  fewer than the thread held, and the fourth was not let go. The thread now tells of a lost
+  mount only while it holds no index of that number.
 - **The memory figures are stated twice.** The README gives the thread's memory cost to who
   runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
   README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).

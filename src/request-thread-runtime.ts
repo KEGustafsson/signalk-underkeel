@@ -18,7 +18,7 @@ import type {
   SessionDescribed,
   ToThread
 } from "./request-thread-protocol";
-import { isA, message, monotonic } from "./request-thread-protocol";
+import { abortText, isA, message, monotonic } from "./request-thread-protocol";
 import type { CacheOptions } from "./spatial/block-cache";
 import { DEFAULT_CACHE } from "./spatial/block-cache";
 import type { ChartIndex } from "./spatial/chart-index";
@@ -90,6 +90,8 @@ function stopOf(flagged: SharedArrayBuffer): Stop {
     }
     return stop.signal.aborted;
   };
+  // Aborted while the job was on its way here: the signal says so from the start.
+  check();
   return {
     signal: stop.signal,
     abort,
@@ -111,10 +113,6 @@ type SessionArgs = Parameters<PlanningApiV1["session"]>;
  */
 const notCopied = (what: string, err: unknown): string =>
   `the ${what} cannot be copied to the server's thread: ${message(err)}`;
-
-/** `signal`'s reason as a message field, when it is aborted already. */
-const abortedOf = (signal: AbortSignal | undefined): { aborted?: string } =>
-  signal?.aborted ? { aborted: message(signal.reason) } : {};
 
 /** The input and the sources of a description, its clock running on from when it was made. */
 function inputOf(d: Described): { input: RouteCheckInput; src: SessionSources; now: () => number } {
@@ -304,6 +302,8 @@ class Runtime {
 
   private host(m: HostJob): unknown {
     const stop = this.stopFor(m);
+    // Aborted on its way here: the function is not called, as when it was aborted before.
+    stop.signal.throwIfAborted();
     const load = this.opts.load ?? ((file: string): unknown => require(file));
     const fn = (load(m.job.module) as Record<string, unknown>)[m.job.name ?? "default"];
     if (typeof fn !== "function") {
@@ -347,7 +347,7 @@ class Runtime {
    * telling.
    */
   private watch(id: number, op: number, signal: AbortSignal | undefined): () => void {
-    if (!signal || signal.aborted) {
+    if (!signal) {
       return () => undefined;
     }
     const cancel = (): void =>
@@ -361,8 +361,8 @@ class Runtime {
    * Once the job's `done` is posted the server's thread answers nothing asked for it, so what
    * a continuation the job left behind asks would wait for ever: 503. Within a session's job
    * the session holds the queue's turn until that job ends, so a job that awaited the request
-   * would wait for itself: 409. One whose signal is aborted already is asked all the same: it
-   * answers without a turn.
+   * would wait for itself: 409. One whose signal is aborted already answers 503 here, before
+   * its parameters or body are looked at, and is not posted.
    */
   private unasked(
     id: number,
@@ -371,10 +371,10 @@ class Runtime {
     if (!this.stops.has(id)) {
       return { status: 503, error: ENDED };
     }
-    if (this.turn.getStore()?.live === true && signal?.aborted !== true) {
-      return { status: 409, error: NESTED };
+    if (signal?.aborted) {
+      return { status: 503, error: abortText(signal) };
     }
-    return undefined;
+    return this.turn.getStore()?.live === true ? { status: 409, error: NESTED } : undefined;
   }
 
   /** A hosted job's route check: the service on the server's thread answers it. */
@@ -394,7 +394,7 @@ class Runtime {
     try {
       got = await new Promise<Reply>((resolve) => {
         this.calls.set(cid, resolve);
-        this.port.postMessage({ t: "call", id, cid, body, ...abortedOf(signal) });
+        this.port.postMessage({ t: "call", id, cid, body });
       });
     } catch (err) {
       this.calls.delete(cid);
@@ -414,14 +414,13 @@ class Runtime {
     id: number,
     sid: number,
     taken: (api: ApiSnapshot) => void,
-    params: SessionArgs[0],
-    signal: AbortSignal | undefined
+    params: SessionArgs[0]
   ): Promise<Admitted["admitted"]> {
     let got: Admitted;
     try {
       got = await new Promise<Admitted>((resolve) => {
         this.sessions.set(sid, resolve);
-        this.port.postMessage({ t: "open", id, sid, params, ...abortedOf(signal) });
+        this.port.postMessage({ t: "open", id, sid, params });
       });
     } catch (err) {
       this.sessions.delete(sid);
@@ -444,7 +443,7 @@ class Runtime {
     }
     const sid = this.nextId++;
     const unwatch = this.watch(id, sid, signal);
-    const admitted = await this.admission(id, sid, taken, params, signal);
+    const admitted = await this.admission(id, sid, taken, params);
     if (!admitted.ok) {
       unwatch();
       return admitted;
@@ -477,9 +476,11 @@ class Runtime {
       held.live = false;
       unwatch();
       // A file replaced under the session: its blocks not yet read were stand-ins, as on the
-      // server's thread, and the index is not held for the next job.
+      // server's thread, and the index is not held for the next job. Told only while no index
+      // of that number is held: one mounted since under it is another session's, and stays.
       unmounted ||= index !== undefined && this.lost(ref.id, index);
-      this.port.postMessage({ t: "close", id, sid, ...(unmounted && { unmounted: ref.id }) });
+      const gone = unmounted && !this.mounts.has(ref.id);
+      this.port.postMessage({ t: "close", id, sid, ...(gone && { unmounted: ref.id }) });
     }
   }
 }

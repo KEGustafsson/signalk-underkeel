@@ -569,11 +569,14 @@ request was aborted or the thread stopped under the job, and 500 that the job th
 the job may have run by then, and neither tells the planner to run it itself.
 
 A session holds the queue's turn until its job ends, so a session or route check asked from
-within a session's job is refused with 409 in the thread, unless its signal is aborted already:
-it answers 503 then, as anywhere. Asked there on the server's thread it waits for that turn. One
-asked of the job's API after the job has ended is refused with 503. Session parameters or a
-route check body that cannot be copied between the threads (a function among the values) are
-refused with 400, and a value of the job that cannot be copied back makes `offload` answer 500.
+within a session's job is refused with 409 in the thread. Asked there on the server's thread it
+waits for that turn. One asked of the job's API under a signal aborted already answers 503 in
+the thread before its parameters or body are looked at, within a session's job or not; on the
+server's thread a bad request is refused first (400). One asked after the job has ended is
+refused with 503. Session parameters or a route check body that cannot be copied between the
+threads (a function among the values) are refused with 400, and a value of the job that cannot
+be copied back makes `offload` answer 500. A request aborted before the thread has taken its
+job answers 503 and the job's function is not called.
 
 A prepared region is held to the water level of the region itself, not the vessel's (see
 [Water level](#water-level)): with FMI its sessions and its route check read the forecast
