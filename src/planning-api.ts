@@ -143,7 +143,10 @@ export interface PlanningApiV1 {
   readonly features: readonly string[];
   /** Why planning cannot run now; undefined when the index is ready. */
   unavailable(): string | undefined;
-  /** The box the index covers [west, south, east, north]; undefined for a whole index. */
+  /**
+   * The box the index covers [west, south, east, north]; undefined for a whole index. The box
+   * saved with the index while the chart box service has reported none, as `prepare` takes it.
+   */
   coverage(): [number, number, number, number] | undefined;
   /**
    * The route check's settings, and `draft`: the vessel's draft as a session without one takes
@@ -159,6 +162,7 @@ export interface PlanningApiV1 {
   /**
    * Runs `job` with the index, in the request queue route checks run in. `job` holds the
    * queue's turn until it settles: a session or route check it awaits waits for that turn.
+   * In a hosted job (`offload`) the turn is given back when the hosted function settles, too.
    */
   session<T>(
     params: SessionParams,
@@ -222,6 +226,11 @@ export interface PlanningApiV1 {
    * three times in a row), a water-level source that cannot be handed over, or a job that
    * cannot be copied to the thread. 503 when the request was aborted or the thread died, 500
    * with the function's own error when it throws: neither says the caller is to run it.
+   *
+   * Aborting is cooperative, as on the server's thread: the answer comes when the function
+   * settles, so one that awaits neither `signal` nor a session's `pause()` keeps the answer,
+   * and its session the queue's turn, until then. The function awaits its sessions: one it
+   * leaves running gives its turn back when the function settles and ends at its next pause.
    */
   offload?<T>(job: HostedJob, signal: AbortSignal): Promise<SessionResult<T>>;
 }
@@ -517,7 +526,7 @@ export function planningApi(
       const d = deps();
       return d.index ? undefined : (d.indexReason ?? "no chart index loaded");
     },
-    coverage: () => deps().chartBox?.(),
+    coverage: () => boxOf(deps()),
     defaults: () => {
       const d = deps();
       const c = d.config;
@@ -537,7 +546,7 @@ export function planningApi(
     offload: (job, signal) =>
       offloadOver(
         deps,
-        snapshotOf(api, () => deps().chartBox?.())
+        snapshotOf(api, () => api.coverage())
       )(job, signal),
     prepare: (...args) => prepareOver(api, deps, boxes)(...args)
   };

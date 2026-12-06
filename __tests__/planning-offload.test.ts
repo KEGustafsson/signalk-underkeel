@@ -617,6 +617,15 @@ describe("a hosted job", () => {
     });
   });
 
+  test("on an index saved with a box has that box for its coverage before the box service reports one", async () => {
+    const box: [number, number, number, number] = [21.9, 59.9, 22.2, 60.1];
+    const w = world({ indexBox: () => box });
+    // As `prepare` takes it: not a whole index, on either thread.
+    expect(w.api.coverage()).toEqual(box);
+    const r = await w.api.offload?.(job("about", ROUTE), NEVER);
+    expect(r).toMatchObject({ ok: true, value: { coverage: box } });
+  });
+
   test("over a prepared index has that index's coverage and services", async () => {
     const box: [number, number, number, number] = [21.9, 59.9, 22.2, 60.1];
     const w = world({ chartBox: () => box });
@@ -769,6 +778,33 @@ describe("a hosted job", () => {
     await turns();
     expect(calls.n).toBe(before);
   });
+
+  test.each([
+    ["copied", 1],
+    ["not copied, a function among them", () => 1]
+  ])(
+    "whose arguments stop the plugin as they are read ends with the thread (%s)",
+    async (_, read) => {
+      const w = world();
+      expect(await w.api.offload?.(job("counted"), NEVER)).toEqual({ ok: true, value: "called" });
+      const before = calls.n;
+      const args = {
+        get read(): unknown {
+          w.thread.stop();
+          return read;
+        }
+      };
+      const pending = w.api.offload?.(job("counted", args), NEVER);
+      // Known to the thread's keeper before it is posted, so the stop ends it: never left waiting.
+      expect(await Promise.race([pending, turns().then(() => "left waiting")])).toEqual({
+        ok: false,
+        status: 503,
+        error: "the request thread stopped (plugin stopped); try again"
+      });
+      await turns();
+      expect(calls.n).toBe(before);
+    }
+  );
 
   test("whose session or route check is asked under a signal aborted already answers 503 before it is looked at", async () => {
     const w = world();

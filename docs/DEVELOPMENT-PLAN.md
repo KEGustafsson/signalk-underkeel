@@ -2488,11 +2488,14 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   A block refused because the file was away at that moment counts as lost when the file is
   back too, as after a commit undone between its renames: the block stays refused, so the
   thread lets the index go and mounts it afresh.
-- **Failure.** The thread dying fails the request in it with 503 and `Retry-After`; it is not
-  run again. The next request starts a new one; after three deaths in a row requests run on
-  the server's thread until the plugin restarts. A request the thread cannot take (no compiled
-  worker, as when run from `src/`; a water-level function with no plan; a message that cannot
-  be copied) runs on the server's thread. `routeCheck.ownThread: false` turns the thread off.
+- **Failure.** The thread dying fails the request in it, and it is not run again: a route
+  check, repair or departure window answers 503 with `Retry-After`, a hosted job (`offload`) a
+  result of status 503, which has no headers. The next request starts a new thread. After
+  three deaths in a row the thread is left off until the plugin restarts: route work then runs
+  on the server's thread, and `offload` answers 501, so the planner runs its job itself. Route
+  work the thread cannot take (no compiled worker, as when run from `src/`; a water-level
+  function with no plan; a message that cannot be copied) runs on the server's thread; a
+  hosted job it cannot take answers 501. `routeCheck.ownThread: false` turns the thread off.
   The worker is unreferenced once its listeners are on (a "message" listener refs its port
   again), so an idle thread never keeps the server's process from ending.
 - **Abort.** Each job has a shared flag the server's thread sets when the request is aborted
@@ -2504,8 +2507,12 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   thread and is not posted; one aborted as it is posted is told of after it. The thread reads a job's flag when it takes the job, too: a
   request aborted while its job was on the way has its signal aborted from the start, and a
   hosted job's function is not called. When a hosted job ends, its sessions
-  still waiting in the queue leave it and those running stop at their next pause. `stop()`
-  terminates the worker. An index, and the soundings, sent with a session's admission are
+  still waiting in the queue leave it; those running give their turn back then and stop at
+  their next pause, so the next request can start while such a session is in an await that
+  is not a pause. Abort is cooperative, as on the server's thread: `offload` answers when the
+  job's function settles, so one that awaits neither its signal nor a pause keeps its answer,
+  and its session the queue's turn, until then. The answer is 503 all the same, never 501.
+  `stop()` terminates the worker. An index, and the soundings, sent with a session's admission are
   taken by the thread also when the session was cancelled on the way, since the server's
   thread counts them as held there.
 - **Planning API feature `offload`** (`planning-offload.ts`). `offload(job, signal)` requires
@@ -2598,11 +2605,23 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   now on before the post, and off again when the post fails. A hosted job that cannot be
   posted answers 503, not 501, when its request was aborted in the copy: 501 says "run it
   yourself", and nobody waits for the answer of a request given up.
+- **A job is known before it is posted.** The job was recorded once its message had left. A
+  plugin stop in the copy (the caller's code again) ended the jobs on record, this one not
+  among them, and a terminated worker takes a message without an error: the job was then
+  recorded on a thread that was gone, and its `offload` never answered. The job is now on
+  record before the post, so the stop ends it as lost (503), copied or not. A job that
+  cannot be copied to a thread still there is taken off the record and answers 501 as
+  before.
 - **A route check's chart box is read with its index.** `routeCheck` read the box after the
   check to explain a leg left unverified outside it, as on `main`. The index is the one
   taken when the request was prepared, so a box rebuilt around the vessel while the check
   waited or ran explained the leg by a box its index was not built in. The box is now taken
-  with the index.
+  with the index: at the start of the request, before a route given by reference is fetched,
+  since the index is the one in use then.
+- **`coverage()` is the box `prepare` goes by.** `main` taught `prepare` the box saved with
+  the index (`indexBox`), known before the box service reports its own, and left `coverage()`
+  on the service's box alone: in between it said a whole index, on the API and in a hosted
+  job's copy of it, while the index was a clipped one. Both now read `boxOf`.
 - **A cancellation follows its operation.** The thread listened to a session's or route
   check's signal before it posted the request. A signal aborted as the request was copied
   (reading a property of it can run the caller's code) was told of first, the server's

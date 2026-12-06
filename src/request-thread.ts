@@ -314,7 +314,7 @@ export class RequestThread {
     return { ref, sent };
   }
 
-  /** Posts a job; undefined when it cannot be posted, else its outcome. */
+  /** Posts a job; undefined when it cannot be posted to a thread still there, else its outcome. */
   private start(
     h: ThreadHandle,
     signal: AbortSignal,
@@ -335,15 +335,8 @@ export class RequestThread {
         this.send(h, { t: "stop", id });
       }
     };
-    // Heard before the job is posted: a signal aborted as the job is copied sets the flag the
-    // thread reads when it takes the job.
-    signal.addEventListener("abort", stop, { once: true });
-    if (!this.send(h, make(id, abort))) {
-      signal.removeEventListener("abort", stop);
-      return undefined;
-    }
-    return new Promise((resolve) => {
-      const sessions = new Map<number, () => void>();
+    const sessions = new Map<number, () => void>();
+    const outcome = new Promise<Outcome>((resolve) => {
       this.jobs.set(id, {
         life,
         serve,
@@ -359,10 +352,19 @@ export class RequestThread {
           resolve(o);
         }
       });
-      if (signal.aborted) {
-        stop();
-      }
     });
+    // Known and heard before the job is posted, since copying it can run the caller's code: a
+    // signal aborted there sets the flag the thread reads when it takes the job, and a stop
+    // there ends the job as lost.
+    signal.addEventListener("abort", stop, { once: true });
+    if (!this.send(h, make(id, abort)) && this.jobs.delete(id)) {
+      signal.removeEventListener("abort", stop);
+      return undefined;
+    }
+    if (signal.aborted) {
+      stop();
+    }
+    return outcome;
   }
 
   /** False when the message cannot be copied to the thread. */

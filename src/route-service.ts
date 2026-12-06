@@ -155,9 +155,12 @@ async function prepare(
   if (!parsed.ok) {
     return { status: 400, body: { errors: parsed.errors } };
   }
-  if (!deps.index) {
+  const { index } = deps;
+  if (!index) {
     return { status: 503, body: { errors: [deps.indexReason ?? "no chart index loaded"] } };
   }
+  // With the index, before a route is fetched: a box rebuilt meanwhile is not this index's.
+  const box = deps.chartBox?.();
   const req = parsed.value;
   const coords = await coordinatesOf(req, deps, signal);
   if (!Array.isArray(coords)) {
@@ -178,8 +181,8 @@ async function prepare(
     return { status: 400, body: { errors: [budget] } };
   }
   return {
-    index: deps.index,
-    box: deps.chartBox?.(),
+    index,
+    box,
     input: {
       coordinates: coords,
       departure: req.departure ?? deps.now(),

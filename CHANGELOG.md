@@ -33,7 +33,10 @@ All notable changes to signalk-underkeel are documented here.
   503 before its parameters or body are looked at, and one asked after the job has ended is
   refused with 503. One whose signal aborts as it is asked ends as one aborted later does. A
   job whose request is aborted before the thread takes it is not called, and one aborted as
-  its job is copied to the thread answers 503 also when the job cannot be copied.
+  its job is copied to the thread answers 503 also when the job cannot be copied. A job
+  answers once its function settles, also after an abort: one that awaits neither its signal
+  nor a session's `pause()` keeps its answer, and its session the queue's turn, until then.
+  A session the function leaves running gives its turn back when the function settles.
   Session parameters or a route check body that cannot be copied between the threads, as
   with a function among the values, are refused with 400. A job whose value cannot be copied
   back answers 500, as does one that throws a value with no text, and the thread runs on.
@@ -56,16 +59,22 @@ All notable changes to signalk-underkeel are documented here.
   loaded or while the request ran in the thread. When the thread dies the request in it
   answers 503 with `Retry-After` and the next request starts a new one; after three deaths in
   a row requests run on the server's thread until the plugin restarts, and the reason is
-  logged.
+  logged. A planner's job in the thread (`offload`) answers 503 without the header when the
+  thread dies, and 501 once the thread is left off.
 
 ### Fixed
 
-- A route or planning request whose client is gone before it asks answers 503 at once. It
-  waited for a turn in the request queue before, and one asked by the session that held the
-  turn never got it.
+- A route or planning request whose client is gone before it reaches the request queue answers
+  503 there at once. It waited for a turn in the queue before, and one asked by the session
+  that held the turn never got it. A request refused before the queue is refused as before: a
+  bad one asked on the server's thread answers 400 whether its client is gone or not.
 - A route check's leg outside the chart box is explained by the box its chart index was taken
-  with. The box was read after the check, so a box rebuilt around the vessel meanwhile could
-  leave the leg without the reason that applied to it.
+  with, before a route given by reference is fetched. The box was read after the check, so a
+  box rebuilt around the vessel meanwhile could leave the leg without the reason that applied
+  to it.
+- The planning API's `coverage()` gives the box saved with the chart index while the chart box
+  service has not reported one yet, as `prepare` does. It gave none then, which says a whole
+  index.
 - A plan at a fallback water level costs the work of one at a known level. The planning raster
   scores its cells at the fallback (chart datum, or the source's last level when that is
   lower), marked `WATER_LEVEL_FALLBACK` and never `ok`, where it sent every box and leg to the

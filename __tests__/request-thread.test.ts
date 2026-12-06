@@ -369,6 +369,28 @@ describe("work in the request thread", () => {
     expect(w.loops[0]?.sent.filter((m) => m.t === "run")).toHaveLength(1);
   });
 
+  test("a leg of a route fetched by reference is explained by the box before the fetch", async () => {
+    const w = fresh();
+    for (const from of [w.deps, w.inline]) {
+      let box: [number, number, number, number] = [22.0, 59.98, 22.04, 60.02];
+      const deps = {
+        ...from,
+        chartBox: () => box,
+        // A rebuild around the vessel ends while the route is fetched: `from.index` is the old one.
+        getRoute: () => {
+          box = [21, 59, 23, 61];
+          return Promise.resolve({
+            feature: { geometry: { type: "LineString", coordinates: OFF_CHART } }
+          });
+        }
+      };
+      const { route: _, ...asked } = route(OFF_CHART, { routeRef: "/resources/routes/r1" });
+      const reply = await routeCheck(asked, deps);
+      const legs = (reply.body as { legs: { status: string; reason?: string }[] }).legs;
+      expect(legs.map((l) => [l.status, l.reason])).toEqual([["unverified", OUTSIDE_BOX_REASON]]);
+    }
+  });
+
   test("an aborted request answers 503 with its reason and frees the queue", async () => {
     const w = fresh();
     const client = new AbortController();

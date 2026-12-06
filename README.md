@@ -576,7 +576,11 @@ server's thread a bad request is refused first (400). One asked after the job ha
 refused with 503. Session parameters or a route check body that cannot be copied between the
 threads (a function among the values) are refused with 400, and a value of the job that cannot
 be copied back makes `offload` answer 500. A request aborted before the thread has taken its
-job answers 503 and the job's function is not called.
+job answers 503 and the job's function is not called. Later the abort is the function's to
+heed: `offload` answers when the function settles, so one that awaits neither its signal nor a
+session's `pause()` keeps the answer, and its session the queue's turn, until then. A session
+the function does not await gives its turn back when the function settles, and ends at its
+next pause.
 
 A prepared region is held to the water level of the region itself, not the vessel's (see
 [Water level](#water-level)): with FMI its sessions and its route check read the forecast
