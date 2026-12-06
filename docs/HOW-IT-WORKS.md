@@ -682,9 +682,15 @@ each leg at the time the boat would be on it. The request fields are listed in t
 [README](../README.md).
 
 From 0.14.0 a route check, a route repair and a departure window run in a worker thread of the
-plugin's own, so the Signal K server keeps handling deltas and requests while one runs. The
-answer is the one the server's thread gives. **Run route work in a thread of its own**, under
-Route check in the settings, turns the thread off.
+plugin's own, and the Signal K server keeps handling deltas and requests while one runs. The
+thread is on unless **Run route work in a thread of its own**, under Route check in the
+settings, is cleared. A request the thread cannot take runs on the server's thread, as every
+request does once the thread has died three times in a row, until the plugin restarts; the
+server answers late while such a request runs.
+
+The answer is the one the server's thread gives, with one exception. Where a route reaches a
+depth block compressed to over 256 kB that is not loaded, the server's thread answers
+`unverified` until the block has loaded; the thread reads the block and answers from it.
 
 ```mermaid
 flowchart TD
