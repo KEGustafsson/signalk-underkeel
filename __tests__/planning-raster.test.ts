@@ -23,6 +23,9 @@ import { buildPyramid } from "../src/spatial/pyramid-build";
 import { FLAGS, flagNames } from "../src/spatial/node-store";
 import { footprintGeom, minDepthOver } from "../src/spatial/pyramid";
 import { RuleIndex } from "../src/spatial/rules";
+import type { CacheOptions } from "../src/spatial/block-cache";
+import { cacheOf } from "../src/spatial/block-cache";
+import { deserializePyramid, pyramidFromBuffer, serializePyramid } from "../src/spatial/store";
 import { BANK, fixtureIndex, ROCK } from "./helpers/fixture-index";
 import type { Box } from "./helpers/synthetic";
 import { area, basin, coverage, land, point, quality } from "./helpers/synthetic";
@@ -272,6 +275,174 @@ describe("sessionRaster", () => {
     expect(ask(2 ** z - 2, 0, 4, 4)).toThrow(RangeError);
     expect(ask(0, 0, 4, 4)).not.toThrow();
   });
+});
+
+describe("a raster kept and the depth blocks loaded", () => {
+  const base = fixtureIndex();
+  const FILE = serializePyramid(base.pyramid, { residentZoom: 15, blockZoom: 13 });
+  const whole = deserializePyramid(FILE);
+  const SPOTS: LonLat[] = [ROCK, BANK, [22.03, 60.012], [22.005, 60.0]];
+  const DRAFTS = [3.6, 1];
+  const UNVERIFIED = RASTER_STATUS.indexOf("unverified");
+
+  /** The fixture read block by block from a copy of its file, as `opts` says. */
+  function blocked(opts: CacheOptions) {
+    const file = Buffer.from(FILE);
+    const pyramid = pyramidFromBuffer(file, opts);
+    const cache = cacheOf(pyramid);
+    if (!cache) {
+      throw new Error("no cache");
+    }
+    return { index: { ...base, pyramid }, cache, file };
+  }
+
+  const at = (draft: number): RouteCheckInput => input({ vessel: { ...VESSEL, draft } });
+  const spot = (k: number, side = 64) => blockAt(base, SPOTS[k] as LonLat, side);
+
+  /** The raster with every depth block loaded, painted anew: a new index object keeps none. */
+  const loaded = (k: number, draft = 3.6, side = 64): Raster =>
+    sessionRaster({ ...base, pyramid: whole }, at(draft), WINDOW, spot(k, side));
+
+  const flagsOf = (r: Raster, k: number): string =>
+    (r.flagSets[r.flags[k] as number] as string[]).join(",");
+
+  /** Cells of `r` that differ from `ref`'s; with `standIns`, a stand-in's fill does not count. */
+  function differing(r: Raster, ref: Raster, standIns: boolean): number {
+    let n = r.reach === ref.reach && r.cells.length === ref.cells.length ? 0 : 1;
+    for (let k = 0; k < ref.cells.length; k++) {
+      const c = r.cells[k] as number;
+      const same = c === ref.cells[k] && flagsOf(r, k) === flagsOf(ref, k);
+      const standIn = (c & RASTER.ASK) !== 0 && (c & RASTER.STATUS) === UNVERIFIED;
+      n += same || (standIns && standIn) ? 0 : 1;
+    }
+    return n;
+  }
+
+  test("a block kept is read again after the depth blocks it was painted from were dropped", () => {
+    // As the request thread reads: every block on the spot. 1 byte holds none past the turn.
+    const { index, cache } = blocked({ budgetBytes: 1, syncBytes: Infinity });
+    const first = sessionRaster(index, at(3.6), WINDOW, spot(0));
+    expect(first.work).toBeGreaterThan(QUERY_WORK);
+    expect(cache.count).toBeGreaterThan(0);
+    const revision = index.pyramid.loadRevision;
+    cache.trim();
+    expect(cache.count).toBe(0);
+    expect(index.pyramid.loadRevision).toBeGreaterThan(revision);
+    const again = sessionRaster(index, at(3.6), WINDOW, spot(0));
+    expect(again.work).toBe(QUERY_WORK);
+    expect(again.cells).toBe(first.cells);
+    // No block was read for it, and it is the raster of the loaded blocks.
+    expect(cache.count).toBe(0);
+    expect(index.pyramid.standInReads).toBe(0);
+    expect(differing(again, loaded(0), false)).toBe(0);
+  });
+
+  test("a block painted over a stand-in is not kept: the next is painted from the loaded block", async () => {
+    // As a block over syncBytes on the server's thread: read off the event loop when asked.
+    const { index, cache } = blocked({ budgetBytes: Infinity, syncBytes: -1 });
+    const ref = loaded(0);
+    const first = sessionRaster(index, at(3.6), WINDOW, spot(0));
+    expect(index.pyramid.standInReads).toBeGreaterThan(0);
+    expect(differing(first, ref, true)).toBe(0);
+    expect(differing(first, ref, false)).toBeGreaterThan(0);
+    await Promise.all(cache.keys().map((key) => cache.load(key)));
+    const second = sessionRaster(index, at(3.6), WINDOW, spot(0));
+    expect(second.work).toBeGreaterThan(QUERY_WORK);
+    expect(differing(second, ref, false)).toBe(0);
+    const third = sessionRaster(index, at(3.6), WINDOW, spot(0));
+    expect(third.work).toBe(QUERY_WORK);
+    expect(third.cells).toBe(second.cells);
+  });
+
+  test("where depth blocks load behind the query, a block kept is not read once one was dropped", () => {
+    const { index, cache } = blocked({ budgetBytes: 1, syncBytes: -1 });
+    const ref = loaded(0);
+    cache.loadAll();
+    const first = sessionRaster(index, at(3.6), WINDOW, spot(0));
+    expect(differing(first, ref, false)).toBe(0);
+    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBe(QUERY_WORK);
+    cache.trim();
+    // As a verdict asked now reads: the stand-ins, and the blocks are on their way.
+    const after = sessionRaster(index, at(3.6), WINDOW, spot(0));
+    expect(after.work).toBeGreaterThan(QUERY_WORK);
+    expect(differing(after, ref, true)).toBe(0);
+    expect(differing(after, ref, false)).toBeGreaterThan(0);
+  });
+
+  test("a failed block read drops the blocks kept: they are painted again, over its stand-ins", () => {
+    const { index, cache, file } = blocked({ budgetBytes: 1, syncBytes: Infinity });
+    const ref = loaded(0);
+    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBeGreaterThan(QUERY_WORK);
+    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBe(QUERY_WORK);
+    // The blocks dropped, and the file's second half, which holds blocks alone, damaged.
+    cache.trim();
+    file.fill(0xff, file.length >> 1);
+    // A query that reaches a damaged block fails its read.
+    expect(index.pyramid.readFailures).toBe(0);
+    sessionRaster(index, at(1), WINDOW, spot(0));
+    expect(index.pyramid.readFailures).toBeGreaterThan(0);
+    expect(cache.failed.size).toBeGreaterThan(0);
+    const after = sessionRaster(index, at(3.6), WINDOW, spot(0));
+    expect(after.work).toBeGreaterThan(QUERY_WORK);
+    expect(differing(after, ref, true)).toBe(0);
+    expect(differing(after, ref, false)).toBeGreaterThan(0);
+    // Over stand-ins it is not kept either.
+    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBeGreaterThan(QUERY_WORK);
+  });
+
+  type Op =
+    { t: "raster"; spot: number; draft: number } | { t: "trim" } | { t: "load"; block: number };
+  const op: fc.Arbitrary<Op> = fc.oneof(
+    {
+      weight: 4,
+      arbitrary: fc.record({
+        t: fc.constant("raster" as const),
+        spot: fc.nat(SPOTS.length - 1),
+        draft: fc.nat(DRAFTS.length - 1)
+      })
+    },
+    { weight: 1, arbitrary: fc.constant({ t: "trim" as const }) },
+    { weight: 1, arbitrary: fc.record({ t: fc.constant("load" as const), block: fc.nat(63) }) }
+  );
+  const refs = new Map<string, Raster>();
+  const refOf = (k: number, d: number): Raster => {
+    const key = `${k}|${d}`;
+    const ref = refs.get(key) ?? loaded(k, DRAFTS[d]);
+    refs.set(key, ref);
+    return ref;
+  };
+
+  test.each([
+    ["read on the spot, as the request thread reads them", Infinity],
+    ["read off the event loop, as the server's thread reads one over 256 kB", -1]
+  ])(
+    "whatever blocks load and drop between, a raster is the loaded one or a stand-in's fill, and a kept one the loaded one: blocks %s (property)",
+    async (_name, syncBytes) => {
+      const exact = syncBytes === Infinity;
+      await fc.assert(
+        fc.asyncProperty(fc.array(op, { minLength: 1, maxLength: 16 }), async (ops) => {
+          const { index, cache } = blocked({ budgetBytes: 1, syncBytes });
+          const keys = cache.keys();
+          const wrong: string[] = [];
+          for (const [n, o] of ops.entries()) {
+            if (o.t === "trim") {
+              cache.trim();
+            } else if (o.t === "load") {
+              await cache.load(keys[o.block % keys.length] as number);
+            } else {
+              const r = sessionRaster(index, at(DRAFTS[o.draft] as number), WINDOW, spot(o.spot));
+              const ref = refOf(o.spot, o.draft);
+              const kept = r.work === QUERY_WORK;
+              if (differing(r, ref, !exact && !kept) > 0) {
+                wrong.push(`op ${n}${kept ? " (kept)" : ""}`);
+              }
+            }
+          }
+          expect(wrong).toEqual([]);
+        })
+      );
+    }
+  );
 });
 
 describe("the raster and a leg's verdict (property)", () => {

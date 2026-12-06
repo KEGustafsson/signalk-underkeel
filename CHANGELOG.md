@@ -2,6 +2,18 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- A plan over a chart index larger than the 32 MB depth-block cache costs less work and time
+  when asked again. A planning raster kept for the index was dropped whenever a depth block was
+  loaded or dropped, 86 to 100 times in one plan from GK Port to Stenskär; it is now kept until
+  the scoring, the soundings or a failed block read changes it, wherever every depth block is
+  read on the spot (the request thread, and the server's thread when no block is compressed to
+  over 256 kB). That plan asked again: 5.69 M work units before, 4.66 M now, the same route. A
+  raster painted while a depth block was not loaded is no longer kept.
+
 ## [0.14.0] - 2026-12-06
 
 ### Added

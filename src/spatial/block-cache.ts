@@ -94,6 +94,18 @@ export class BlockCache implements BlockSource {
   readonly blockZoom: number;
   loads = 0;
   revision = 0;
+  /**
+   * How many times a query reached a block of the file and did not get it: one over
+   * `syncBytes` and not loaded, or one whose read failed. The query read its stand-ins there.
+   */
+  misses = 0;
+  /** How many block reads failed, for a time or for good. */
+  failures = 0;
+  /**
+   * Whether a block of the file is over `syncBytes`: a query reaching one not loaded reads its
+   * stand-ins while it loads, so its answer depends on the blocks loaded.
+   */
+  readonly deferred: boolean;
   /** The revision at which each block was last loaded or dropped. */
   private readonly changed = new Map<number, number>();
   /** Inflated bytes of the loaded blocks. */
@@ -139,6 +151,7 @@ export class BlockCache implements BlockSource {
     for (const e of parts.entries) {
       this.table.set(e.key, e);
     }
+    this.deferred = parts.entries.some((e) => e.bytes > parts.opts.syncBytes);
   }
 
   changedSince(revision: number): number[] {
@@ -203,6 +216,8 @@ export class BlockCache implements BlockSource {
     if (b) {
       b.used = ++this.clock;
       this.last = b;
+    } else if (this.table.has(key)) {
+      this.misses++;
     }
     return b;
   }
@@ -327,6 +342,7 @@ export class BlockCache implements BlockSource {
    */
   private fail(key: number, err: unknown): void {
     const code = (err as NodeJS.ErrnoException).code;
+    this.failures++;
     if (code !== undefined && TRANSIENT.has(code)) {
       this.retryAt.set(key, Date.now() + RETRY_MS);
     } else {

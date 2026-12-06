@@ -122,6 +122,12 @@ export interface BlockSource {
   readonly revision: number;
   /** Tile keys at `blockZoom` of the blocks loaded or dropped after `revision`. */
   changedSince(revision: number): number[];
+  /** How many times a query reached a block of the file and did not get it. */
+  readonly misses: number;
+  /** How many block reads failed. */
+  readonly failures: number;
+  /** Whether a block is too large to read where a query reaches it, so loads behind it. */
+  readonly deferred: boolean;
   find(z: number, x: number, y: number): number;
   values(i: number): NodeValues;
   /** `values(i)` written into `out`, which it returns. */
@@ -280,6 +286,34 @@ export class NodeStore {
    */
   get loadRevision(): number {
     return this.source?.revision ?? 0;
+  }
+
+  /**
+   * Whether a query's answer depends on the blocks loaded when it is asked: a block too large
+   * to read on the spot reads as its stand-ins until it has loaded. False for a store held
+   * whole and for one whose every block is read where a query reaches it; there only a failed
+   * read (`readFailures`) puts a stand-in in an answer.
+   */
+  get loadsBehind(): boolean {
+    return this.source?.deferred ?? false;
+  }
+
+  /**
+   * How many times a query reached a block not loaded and read its stand-ins; 0 for a store
+   * held whole. An answer during which this did not change read loaded blocks alone: it is the
+   * loaded answer, the one every later query reads from those blocks while their reads succeed.
+   */
+  get standInReads(): number {
+    return this.source?.misses ?? 0;
+  }
+
+  /**
+   * How many block reads failed; 0 for a store held whole. A block whose read failed reads as
+   * its stand-ins: until it is tried again, or for good when its bytes are bad or its file was
+   * replaced.
+   */
+  get readFailures(): number {
+    return this.source?.failures ?? 0;
   }
 
   /** The block tiles loaded or dropped since `loadRevision` was `revision`. */
