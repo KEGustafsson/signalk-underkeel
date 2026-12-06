@@ -92,7 +92,8 @@ through Charts Provider's WFS proxy; the setup check at the top says what is sti
 
 The setup steps, opened with **Open setup** in Freeboard's Under-keel details panel, ask for the
 same essentials in three steps:
-the boat on a side view whose keel, margin line and sounder can be dragged, the water-level
+the boat on a side view whose keel, margin line and sounder can be dragged, with its air height
+and air margin for bridges and overhead cables, the water-level
 source with the one that fits the charts' datum marked, and a warning style. The admin page
 asks for them first too and shows the rest under **Show expert settings**.
 

@@ -5,6 +5,8 @@ import type { CellInfo } from "./ingest/cells";
 import type { Bbox } from "./ingest/wfs";
 import type { HeldBox, PlanningBoxes } from "./planning-box";
 import { carryAdjustments, holds, regionError } from "./planning-box";
+import type { PlanningDefaults } from "./planning-defaults";
+import { planningDefaults } from "./planning-defaults";
 import { inRegion } from "./planning-levels";
 import type { ChartObject } from "./planning-objects";
 import type { Raster } from "./planning-raster";
@@ -14,7 +16,7 @@ import type { HostedJob } from "./request-thread-protocol";
 import type { RouteQueue, RouteServiceDeps } from "./route-service";
 import { pauseFor, routeCheck, vesselFor } from "./route-service";
 import type { ChartIndex } from "./spatial/chart-index";
-import { FALLBACK_HULL, hullBuffer } from "./model/vessel";
+import { hullBuffer } from "./model/vessel";
 import type { SurveyResult } from "./planning-survey";
 import { corridorError, surveyOver } from "./planning-survey";
 import { growBbox } from "./spatial/build-box";
@@ -149,16 +151,11 @@ export interface PlanningApiV1 {
    */
   coverage(): [number, number, number, number] | undefined;
   /**
-   * The route check's settings, and `draft`: the vessel's draft as a session without one takes
-   * it (the configured draft, else Signal K `design.draft.maximum`); absent while none is known.
+   * The route check's settings, and of the vessel what a session without its own is checked
+   * with: its `draft`, and its `airHeight` with the `airMargin` kept above it
+   * (`planning-defaults.ts`).
    */
-  defaults(): {
-    speed: number;
-    xteLimit: number;
-    probability: number;
-    planningBuffer: number;
-    draft?: number;
-  };
+  defaults(): PlanningDefaults;
   /**
    * Runs `job` with the index, in the request queue route checks run in. `job` holds the
    * queue's turn until it settles: a session or route check it awaits waits for that turn.
@@ -534,19 +531,7 @@ export function planningApi(
       return d.index ? undefined : (d.indexReason ?? "no chart index loaded");
     },
     coverage: () => boxOf(deps()),
-    defaults: () => {
-      const d = deps();
-      const c = d.config;
-      const vessel = d.vessel();
-      return {
-        speed: c.routeCheck.speed,
-        xteLimit: c.routeCheck.xteLimit,
-        probability: c.routeCheck.probability,
-        // Named for the contract: the hull's half-beam, the corridor past the cross-track limit.
-        planningBuffer: hullBuffer(vessel ?? FALLBACK_HULL),
-        ...(vessel && { draft: vessel.draft })
-      };
-    },
+    defaults: () => planningDefaults(deps()),
     session: sessionOver(deps),
     routeCheck: (body, signal) => routeCheck(body, deps(), signal),
     survey: surveyOver(boxes),

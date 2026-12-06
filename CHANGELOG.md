@@ -4,6 +4,20 @@ All notable changes to signalk-underkeel are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- The setup steps in Freeboard take the **Air height** and the **Air margin** on the boat step,
+  beside the draft and the safety margin. Both were only under the admin page's expert
+  settings. The step says where the air height comes from (set here, or Signal K
+  `design.airHeight`) and what a bridge or an overhead cable must clear with the margin; with
+  no air height in either place it says that bridges and overhead cables are not checked.
+- The setup check has an air height line: the height in force and the clearance asked of a
+  bridge, or a warning that none is set and nothing overhead is checked.
+- Planning API `defaults()` gives `airHeight`, the air height a session without one takes
+  (absent while the vessel has none), and `airMargin`, so a planner can show what its routes
+  are held to under bridges. `GET /settings` gives Signal K's `design.airHeight` in
+  `facts.signalk` and the default air margin in `defaults`.
+
 ### Changed
 
 - A plan over a chart index larger than the 32 MB depth-block cache costs less work and time

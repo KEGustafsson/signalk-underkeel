@@ -264,6 +264,8 @@ function redrawBoat() {
   if (margin && document.activeElement !== margin) {
     margin.value = b.margin;
   }
+  document.getElementById("air-hint")?.replaceWith(airHint());
+  document.getElementById("air-margin-hint")?.replaceWith(airMarginHint());
 }
 
 function numberField(id, label, path, placeholder, hint) {
@@ -317,6 +319,41 @@ function draftHint() {
   return h("span", { class: fromSignalK ? "hint ok" : "hint", id: "draft-hint" }, text);
 }
 
+/** The air height set here; a height of 0 or less is none, as the plugin reads it. */
+function ownAirHeight() {
+  const own = val("vessel.airHeight");
+  return own > 0 ? own : undefined;
+}
+
+/**
+ * Where the air height comes from: Signal K while the field is empty, else the value set here.
+ * With neither, that bridges and overhead cables are not checked.
+ */
+function airHint() {
+  const signalk = facts().signalk.airHeight;
+  const own = ownAirHeight() !== undefined;
+  const fromSignalK = !own && signalk !== undefined;
+  const text = fromSignalK
+    ? `using Signal K design.airHeight ${signalk} m`
+    : own
+      ? signalk !== undefined
+        ? `Signal K says ${signalk} m; empty uses it`
+        : "set here; Signal K states none"
+      : "not set: bridges and overhead cables are not checked";
+  return h("span", { class: fromSignalK ? "hint ok" : own ? "hint" : "hint warn", id: "air-hint" }, text);
+}
+
+/** What a bridge or an overhead cable must clear: the air height in force and the margin. */
+function airMarginHint() {
+  const height = ownAirHeight() ?? facts().signalk.airHeight;
+  const margin = val("vessel.airMargin") ?? s.data.defaults.airMargin;
+  const text =
+    height === undefined
+      ? "room kept under a bridge or an overhead cable"
+      : `a bridge or cable must clear ${Number((height + margin).toFixed(2))} m at the highest water`;
+  return h("span", { class: "hint", id: "air-margin-hint" }, text);
+}
+
 function boatStep() {
   const f = facts();
   const signalk = f.signalk.draft;
@@ -329,6 +366,13 @@ function boatStep() {
       { class: "grid2" },
       numberField("draft", "Draft", "vessel.draft", signalk ?? "", draftHint()),
       numberField("margin", "Safety margin", "vessel.margin", "0", h("span", { class: "hint" }, "extra water you want kept"))
+    ),
+    h("p", { class: "lead", style: "margin-top:14px" }, "Above the water the highest point counts, mast and antennas included: route checks and planned routes are held to it under bridges and overhead cables."),
+    h(
+      "div",
+      { class: "grid2" },
+      numberField("air", "Air height", "vessel.airHeight", f.signalk.airHeight ?? "", airHint()),
+      numberField("air-margin", "Air margin", "vessel.airMargin", String(s.data.defaults.airMargin), airMarginHint())
     ),
     addedOnTop(),
     h(
