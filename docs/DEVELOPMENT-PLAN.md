@@ -2468,7 +2468,8 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   thread's index keeps its own.
 - **Frozen at admission** (touches invariants 3 and 5). A request in the thread reads the level
   and the soundings of the instant its turn came; on the server's thread a forecast fetched or
-  a sounding taken mid-request reached the rest of it. The thread's clock runs on from that
+  a sounding taken mid-request could reach what was checked after it (not a status a departure
+  window's leg memo already held for the leg). The thread's clock runs on from that
   instant, the wait for the thread to take the job counted. Its copy of the level keeps the
   time of the source's newest data, so it goes stale when the source's data does, 30 minutes
   after that time (a manual level never), and then degrades with its reason, never silently.
