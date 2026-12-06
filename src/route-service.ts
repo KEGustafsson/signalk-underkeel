@@ -140,6 +140,8 @@ export function vesselFor(
 
 interface PreparedCheck {
   index: ChartIndex;
+  /** The chart box when `index` was taken: what the check says of a leg outside is of this one. */
+  box: Bbox | undefined;
   input: RouteCheckInput;
 }
 
@@ -177,6 +179,7 @@ async function prepare(
   }
   return {
     index: deps.index,
+    box: deps.chartBox?.(),
     input: {
       coordinates: coords,
       departure: req.departure ?? deps.now(),
@@ -347,7 +350,7 @@ export async function routeCheck(
     }
     const result =
       off?.value ?? (await checkRouteYielding(p.index, p.input, deps.now(), pauseFor(signal)));
-    return { status: 200, body: explainOutsideBox(result, deps.chartBox?.(), halfWidth) };
+    return { status: 200, body: explainOutsideBox(result, p.box, halfWidth) };
   });
 }
 

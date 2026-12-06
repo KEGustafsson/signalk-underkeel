@@ -101,9 +101,16 @@ const JOBS = {
       return "not reached";
     });
   },
-  /** Waits for its signal, never pausing. */
+  /** Waits for its signal, never pausing, and says when it listens and when it heard. */
   async listens(host: Host) {
-    await new Promise((resolve) => host.signal.addEventListener("abort", resolve, { once: true }));
+    await new Promise<void>((resolve) => {
+      const hear = (): void => {
+        ears.heard = true;
+        resolve();
+      };
+      host.signal.addEventListener("abort", hear, { once: true });
+      ears.listen();
+    });
     return "heard";
   },
   /** Returns while one session holds the queue's turn and another waits behind it. */
@@ -341,6 +348,9 @@ const gate: { opened: Promise<void>; open: () => void } = {
   opened: Promise.resolve(),
   open: () => undefined
 };
+
+/** `listens` calls `listen` once it waits on its signal, and sets `heard` when that aborts. */
+const ears: { listen: () => void; heard: boolean } = { listen: () => undefined, heard: false };
 
 /** The times `counted` was called. */
 const calls = { n: 0 };
@@ -722,6 +732,44 @@ describe("a hosted job", () => {
     expect(w.loops[0]?.sent.filter((m) => m.t === "host")).toHaveLength(2);
   });
 
+  test("aborted as its job is copied to the thread answers 503, its flag set before it is posted", async () => {
+    const w = world();
+    expect(await w.api.offload?.(job("counted"), NEVER)).toEqual({ ok: true, value: "called" });
+    const before = calls.n;
+    const loop = w.loops[0];
+    const post = loop?.postMessage.bind(loop);
+    const flags: number[] = [];
+    if (loop && post) {
+      // The job's flag as it stands once the job is posted: the thread may take it from then.
+      loop.postMessage = (m) => {
+        post(m);
+        if (m.t === "host") {
+          flags.push(Atomics.load(new Int32Array(m.abort), 0));
+        }
+      };
+    }
+    /** Arguments that abort their request's signal when read, as a copy of them reads them. */
+    const quitting = (read: unknown): [unknown, AbortSignal] => {
+      const c = new AbortController();
+      const args = {
+        get read(): unknown {
+          c.abort(new Error("given up in the copy"));
+          return read;
+        }
+      };
+      return [args, c.signal];
+    };
+    const gone = { ok: false, status: 503, error: "given up in the copy" };
+    const [copied, first] = quitting(1);
+    expect(await w.api.offload?.(job("counted", copied), first)).toEqual(gone);
+    expect(flags).toEqual([1]);
+    // Not copied at all, with a function among them: 503 all the same, never "run it yourself".
+    const [uncopied, second] = quitting(() => 1);
+    expect(await w.api.offload?.(job("counted", uncopied), second)).toEqual(gone);
+    await turns();
+    expect(calls.n).toBe(before);
+  });
+
   test("whose session or route check is asked under a signal aborted already answers 503 before it is looked at", async () => {
     const w = world();
     const gone = { ok: false, status: 503, error: "given up before" };
@@ -826,10 +874,16 @@ describe("a hosted job", () => {
   test("that waits on its signal without a pause hears the abort", async () => {
     const w = world();
     const client = new AbortController();
+    ears.heard = false;
+    const listening = new Promise<void>((resolve) => (ears.listen = resolve));
     const pending = w.api.offload?.(job("listens"), client.signal);
-    await turns();
+    // The job is called and waits: an abort before that would be answered without it. A job
+    // never called leaves this to Jest's timeout.
+    await listening;
     client.abort(new Error("client went away"));
     expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
+    await turns();
+    expect(ears.heard).toBe(true);
     expect(w.loops[0]?.sent.filter((m) => m.t === "stop")).toHaveLength(1);
   });
 

@@ -2,6 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { parseConfig } from "../src/config";
+import { OUTSIDE_BOX_REASON } from "../src/engine/chart-box";
 import type { LonLat } from "../src/foundation/geo";
 import { planned } from "../src/model/level-plan";
 import type { ThreadHandle } from "../src/request-thread";
@@ -347,6 +348,25 @@ describe("work in the request thread", () => {
     } finally {
       thread.stop();
     }
+  });
+
+  test("a leg outside the chart box is explained by the box its index was taken with", async () => {
+    const w = fresh();
+    const queue = w.deps.queue;
+    const run = queue.run.bind(queue);
+    for (const from of [w.deps, w.inline]) {
+      // The box the index was built in, then the one a rebuild around the vessel gives as the
+      // check's turn in the queue comes.
+      let box: [number, number, number, number] = [22.0, 59.98, 22.04, 60.02];
+      queue.run = (signal, work) => {
+        box = [21, 59, 23, 61];
+        return run(signal, work);
+      };
+      const reply = await routeCheck(route(OFF_CHART), { ...from, chartBox: () => box });
+      const legs = (reply.body as { legs: { status: string; reason?: string }[] }).legs;
+      expect(legs.map((l) => [l.status, l.reason])).toEqual([["unverified", OUTSIDE_BOX_REASON]]);
+    }
+    expect(w.loops[0]?.sent.filter((m) => m.t === "run")).toHaveLength(1);
   });
 
   test("an aborted request answers 503 with its reason and frees the queue", async () => {

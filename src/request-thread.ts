@@ -196,7 +196,8 @@ export class RequestThread {
       }));
     if (!started) {
       // Nothing ran: there is no thread, or the job could not be posted to the one there is.
-      return h ? NOT_POSTED : NOT_HERE;
+      // A request given up as its job was copied is answered as one given up, not "run it".
+      return signal.aborted ? abortedHost(signal) : h ? NOT_POSTED : NOT_HERE;
     }
     const o = await started;
     if (signal.aborted) {
@@ -322,9 +323,6 @@ export class RequestThread {
   ): Promise<Outcome> | undefined {
     const id = this.nextId++;
     const abort = new SharedArrayBuffer(4);
-    if (!this.send(h, make(id, abort))) {
-      return undefined;
-    }
     const flag = new Int32Array(abort);
     const life = new AbortController();
     const stop = (): void => {
@@ -337,6 +335,13 @@ export class RequestThread {
         this.send(h, { t: "stop", id });
       }
     };
+    // Heard before the job is posted: a signal aborted as the job is copied sets the flag the
+    // thread reads when it takes the job.
+    signal.addEventListener("abort", stop, { once: true });
+    if (!this.send(h, make(id, abort))) {
+      signal.removeEventListener("abort", stop);
+      return undefined;
+    }
     return new Promise((resolve) => {
       const sessions = new Map<number, () => void>();
       this.jobs.set(id, {
@@ -356,8 +361,6 @@ export class RequestThread {
       });
       if (signal.aborted) {
         stop();
-      } else {
-        signal.addEventListener("abort", stop, { once: true });
       }
     });
   }

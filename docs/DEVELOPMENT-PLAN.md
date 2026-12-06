@@ -2591,6 +2591,18 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   number is now of the offer, not of the index: the server's thread gives an index it has
   to send a new one, so what the thread tells of a number is of that offer alone, however
   late it comes, and the same holds for a mount that failed.
+- **A job's flag is listened for before the job is posted.** The server's thread posted a job
+  and then listened to its request's signal. A signal aborted as the job was copied (reading
+  its arguments can run the caller's code) set the flag only after the message had left, so
+  the thread could take the job with the flag unset and call its function. The listener is
+  now on before the post, and off again when the post fails. A hosted job that cannot be
+  posted answers 503, not 501, when its request was aborted in the copy: 501 says "run it
+  yourself", and nobody waits for the answer of a request given up.
+- **A route check's chart box is read with its index.** `routeCheck` read the box after the
+  check to explain a leg left unverified outside it, as on `main`. The index is the one
+  taken when the request was prepared, so a box rebuilt around the vessel while the check
+  waited or ran explained the leg by a box its index was not built in. The box is now taken
+  with the index.
 - **A cancellation follows its operation.** The thread listened to a session's or route
   check's signal before it posted the request. A signal aborted as the request was copied
   (reading a property of it can run the caller's code) was told of first, the server's
