@@ -20,17 +20,21 @@ All notable changes to signalk-underkeel are documented here.
 - Planning API feature `offload`: `offload(job, signal)` runs a planner's function in the
   request thread with a planning API whose sessions run there. Admission, the request queue
   and planning boxes stay on the server's thread; a route check the job asks is admitted there
-  and runs in the request thread as any other. It answers 501 when the job cannot run there,
-  and the planner then runs it itself, and 503 without running it when the request was
-  aborted before it was asked. A session of the job runs on the chart index in use when its
+  and runs in the request thread as any other. It answers 501 when the job cannot run there
+  and nothing of it ran: there is no request thread, the water-level source cannot be handed
+  to the thread, or the job cannot be copied to it. Only 501 tells the planner to run the job
+  itself; a job that threw (500), or whose request was aborted or whose thread stopped (503),
+  is not run a second time by that answer. A request aborted before it was asked answers 503
+  without running. A session of the job runs on the chart index in use when its
   turn in the queue comes, so a session that waited while a new index replaced the old one
   runs on the new one. A session or route check the job asks from within one of its sessions
   is refused with 409: the session holds the queue's turn until its job ends, so the job
   would wait for itself. One asked there under a signal aborted already answers 503, as
   anywhere, and one asked of the job's API after the job has ended is refused with 503.
-  Session parameters or a route check body that cannot be copied
-  between the threads, as with a function among the values, are refused with 400. A job
-  whose value cannot be copied back answers 500, and the thread runs on.
+  Session parameters or a route check body that cannot be copied between the threads, as
+  with a function among the values, are refused with 400. A job whose value cannot be copied
+  back answers 500, as does one that throws a value with no text, and the thread runs on.
+  The boat's own tracks are sent to the thread with a session only when they changed.
 - **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
   under Route check. Off, the work runs on the server's thread as in 0.13.0.
 

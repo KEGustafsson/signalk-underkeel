@@ -2453,7 +2453,10 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
     height, the Signal K tide readings, the FMI forecast and observation, a region's
     forecasts), the datum uses, and which of the lowest and the highest is asked. The thread
     answers with the functions the water-level service uses (`model/level-over.ts`);
-  - the living chart's adjustments, sent again only when their revision changed.
+  - the living chart's adjustments, sent again only when their revision changed;
+  - for a hosted job's session, the boat's own tracks, sent again only when the list is not
+    the array the thread took last (`LivechartService.ownTracks` makes a new one when a
+    sounding is added).
 - **Same answers.** The thread runs `checkRouteYielding`, `repairRoute`, `departureWindow` and
   `sessionFor`, the functions the server's thread runs. Tests compare every reply, verdict and
   work count of the two (`request-thread.test.ts`, `planning-offload.test.ts`, and with a real
@@ -2545,6 +2548,26 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   counts as over before its `done` is posted and its signal aborted, so what a listener of
   that signal asks is refused too. What was asked before is answered as before: the job's
   end aborts it on the server's thread, which still replies.
+- **A hosted session's tracks are read at its turn, and sent when they changed.** On the
+  server's thread a session reads the tracks when it lists objects (`planning-session.ts`).
+  The thread cannot ask for them, so the server's thread reads them when the session's turn
+  comes, which makes them again when a sounding was added since (2.7 ms for the 20 000
+  soundings the log holds at most, on an x86 container). They were posted with every
+  admission, 0.3 ms to copy 2 200 points; they are now posted only when the list changed,
+  the array's identity standing for its revision. The thread keeps the list the last
+  admission brought, and takes it as the admission arrives, also when the session was
+  cancelled on the way. A thread started anew is sent the list again.
+- **501 is the only answer that says "run it yourself".** `offload` answers 501 in three
+  cases, each before anything of the job ran: no request thread (the option off, the worker's
+  file missing, or three deaths in a row), a water-level source with no plan, or a job the
+  thread cannot be posted (its error says which). A job that threw answers 500 and one aborted
+  or lost with its thread 503: part of it may have run, so neither tells the planner to run
+  it again inline.
+- **A thrown value with no text.** `String` of an object without a prototype throws. Thrown
+  by a hosted job, that throw was inside the handler of the job's rejection: no `done` was
+  posted, and the rejection nothing handled ended the worker. Both threads now make the text
+  with one function (`message`, `request-thread-protocol.ts`), which gives such a value a
+  text of its own.
 - **The memory figures are stated twice.** The README gives the thread's memory cost to who
   runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
   README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).

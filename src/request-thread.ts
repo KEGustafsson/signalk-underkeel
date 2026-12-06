@@ -14,6 +14,7 @@ import type {
   ToThread,
   Work
 } from "./request-thread-protocol";
+import { message } from "./request-thread-protocol";
 import type { ChartIndex } from "./spatial/chart-index";
 import { mountOf } from "./spatial/index-mount";
 
@@ -92,9 +93,8 @@ interface Job {
   settle(o: Outcome): void;
 }
 
-const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
 const NOT_HERE = { ok: false, status: 501, error: "no request thread to run the job in" } as const;
+const NOT_POSTED = { ...NOT_HERE, error: "the job cannot be copied to the thread" } as const;
 
 /** Starts the worker; undefined where its compiled file is not beside this one. */
 export function spawnRequestThread(): ThreadHandle | undefined {
@@ -114,6 +114,8 @@ export class RequestThread {
   private readonly ids = new WeakMap<ChartIndex, number>();
   /** The indexes the thread holds, least recently used first, each with the adjustments' revision sent. */
   private readonly held = new Map<number, number | undefined>();
+  /** The boat's own tracks the thread took last: the array itself, a changed list being a new one. */
+  private tracks: SessionDescribed["tracks"];
   private readonly jobs = new Map<number, Job>();
 
   constructor(
@@ -173,9 +175,9 @@ export class RequestThread {
   }
 
   /**
-   * Runs a hosted job in the thread (`PlanningApiV1.offload`): 501 when the thread cannot take
-   * it and nothing ran, 503 when the request was aborted or the thread died, 500 with the
-   * job's own error when it throws.
+   * Runs a hosted job in the thread (`PlanningApiV1.offload`): 501 when there is no thread or
+   * the job cannot be copied to it, and nothing ran, 503 when the request was aborted or the
+   * thread died, 500 with the job's own error when it throws.
    */
   async host<T>(job: HostedJob, serve: HostServe, signal: AbortSignal): Promise<SessionResult<T>> {
     if (signal.aborted) {
@@ -193,7 +195,8 @@ export class RequestThread {
         api: serve.snapshot()
       }));
     if (!started) {
-      return NOT_HERE;
+      // Nothing ran: there is no thread, or the job could not be posted to the one there is.
+      return h ? NOT_POSTED : NOT_HERE;
     }
     const o = await started;
     if (signal.aborted) {
@@ -215,6 +218,7 @@ export class RequestThread {
     const h = this.handle;
     this.handle = undefined;
     this.held.clear();
+    this.tracks = undefined;
     this.end("plugin stopped");
     void h?.terminate();
   }
@@ -261,6 +265,7 @@ export class RequestThread {
     }
     this.handle = undefined;
     this.held.clear();
+    this.tracks = undefined;
     this.failed(why);
     this.end(why);
     void h.terminate();
@@ -433,12 +438,16 @@ export class RequestThread {
           return;
         }
         const { ref, sent } = this.ref(index);
-        const admitted = { ok: true, index: ref, desc } as const;
+        // The tracks go only when they are not the list the thread took last.
+        const { tracks, ...rest } = desc;
+        const held = tracks === this.tracks;
+        const admitted = { ok: true, index: ref, desc: held ? rest : desc } as const;
         if (!this.send(h, { t: "session", sid, api: serve.snapshot(), admitted })) {
           release();
           return;
         }
         sent();
+        this.tracks = tracks;
         handed = true;
         job.sessions.set(sid, () => {
           job.sessions.delete(sid);

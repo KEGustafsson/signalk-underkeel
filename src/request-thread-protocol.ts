@@ -27,6 +27,15 @@ export interface MountRef {
 /** A route-check input less its water-level functions, which go as plans. */
 export type PlainInput = Omit<RouteCheckInput, "waterLevel" | "highWater">;
 
+/** What was thrown, as text. A value that cannot be made a string has a text of its own. */
+export const message = (err: unknown): string => {
+  try {
+    return err instanceof Error ? err.message : String(err);
+  } catch {
+    return "a thrown value that has no text";
+  }
+};
+
 /** Milliseconds on a clock both threads read alike and that never steps back. */
 export const monotonic = (): number => performance.timeOrigin + performance.now();
 
@@ -47,7 +56,11 @@ export interface Described {
 /** A planning session as values: what `sessionFor` takes. */
 export interface SessionDescribed extends Described {
   params: SessionParams;
-  tracks: readonly OwnTrack[];
+  /**
+   * The boat's own passages. Absent from an admission posted to the thread when they are the
+   * list it took last (the same array): the session there runs on that list.
+   */
+  tracks?: readonly OwnTrack[];
 }
 
 /**

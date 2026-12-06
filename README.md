@@ -560,13 +560,20 @@ plugin's request thread: `job.module` is required there and its export called wi
 API whose sessions run in the thread. The planner's search then leaves the server's thread. Each
 session is still admitted and queued on the server's thread, and the route check is the same
 service. A session of the job runs on the chart index in use when its turn in the queue comes.
-`offload` answers 501 when the job cannot run there, and the planner runs it itself. A
-session holds the queue's turn until its job ends, so a session or route check asked from
+`offload` answers 501 when the job cannot run there and nothing of it ran. That is one of three
+cases: there is no request thread (`routeCheck.ownThread` is false, the thread's file is
+missing, or the thread died three times in a row and is left off until the plugin restarts),
+the water-level source cannot be handed to the thread, or the job cannot be copied to it (a
+function among its arguments). Only 501 tells the planner to run the job itself. 503 means the
+request was aborted or the thread stopped under the job, and 500 that the job threw: part of
+the job may have run by then, and neither tells the planner to run it itself.
+
+A session holds the queue's turn until its job ends, so a session or route check asked from
 within a session's job is refused with 409 in the thread, unless its signal is aborted already:
 it answers 503 then, as anywhere. Asked there on the server's thread it waits for that turn. One
-asked of the job's API after the job has ended is refused with 503. Session parameters or a route check body that cannot be copied between the
-threads (a function among the values) are refused with 400, and a value of the job that cannot
-be copied back makes `offload` answer 500.
+asked of the job's API after the job has ended is refused with 503. Session parameters or a
+route check body that cannot be copied between the threads (a function among the values) are
+refused with 400, and a value of the job that cannot be copied back makes `offload` answer 500.
 
 A prepared region is held to the water level of the region itself, not the vessel's (see
 [Water level](#water-level)): with FMI its sessions and its route check read the forecast

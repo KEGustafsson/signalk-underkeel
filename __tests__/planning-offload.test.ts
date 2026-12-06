@@ -6,7 +6,8 @@ import { parseConfig } from "../src/config";
 import type { LonLat } from "../src/foundation/geo";
 import { tileAt, tileKey, toMercator } from "../src/foundation/geo";
 import { planned } from "../src/model/level-plan";
-import type { Host, PlanningApiV1, SessionParams } from "../src/planning-api";
+import type { OwnTrack } from "../src/livechart/tracks";
+import type { Host, PlanningApiV1, Session, SessionParams } from "../src/planning-api";
 import type { ToThread } from "../src/request-thread-protocol";
 import { planningApi } from "../src/planning-api";
 import { RequestThread } from "../src/request-thread";
@@ -233,6 +234,18 @@ const JOBS = {
     afterwards.ask = () => Promise.all([ask(host.signal), ask(NEVER)]);
     return "left";
   },
+  /** The boat's own tracks a session lists over the fixture. */
+  async tracked(host: Host) {
+    return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(tracksIn(s)));
+  },
+  /** A session cancelled while its admission is on the way, then one that lists the tracks. */
+  async overtakes(host: Host) {
+    const own = new AbortController();
+    const cancelled = host.api.session(PARAMS, own.signal, () => Promise.resolve("ran"));
+    own.abort(new Error("given up on the way"));
+    await cancelled;
+    return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(tracksIn(s)));
+  },
   /** One session that asks nothing of the index. */
   async mounts(host: Host) {
     return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
@@ -243,8 +256,17 @@ const JOBS = {
   fails(): never {
     throw new Error("the plan broke");
   },
+  /** Rejects with a value that has no text: `String` of it throws. */
+  failsBare: (): Promise<never> => Promise.reject(Object.create(null) as Error),
   notAFunction: 3
 };
+
+/** The coordinates of the `TRACK` objects `s` lists over the fixture. */
+const tracksIn = (s: Session): unknown[] =>
+  s
+    .objects([22.0, 59.98], [22.04, 60.02])
+    .filter((o) => o.class === "TRACK")
+    .map((o) => o.geometry.coordinates);
 
 /** `lingers` leaves here what asks of its API: a test calls it once the job has ended. */
 const afterwards: { ask?: () => Promise<unknown>; atItsEnd?: Promise<unknown> } = {};
@@ -549,7 +571,22 @@ describe("a hosted job", () => {
       job("fails", () => 1),
       NEVER
     );
-    expect(uncloned).toMatchObject({ ok: false, status: 501 });
+    expect(uncloned).toEqual({
+      ok: false,
+      status: 501,
+      error: "the job cannot be copied to the thread"
+    });
+  });
+
+  test("that throws a value with no text answers 500, and the thread goes on", async () => {
+    const w = world();
+    expect(await w.api.offload?.(job("failsBare"), NEVER)).toEqual({
+      ok: false,
+      status: 500,
+      error: "a thrown value that has no text"
+    });
+    expect(await w.api.offload?.(job("idles"), NEVER)).toEqual({ ok: true, value: "idle" });
+    expect(w.loops).toHaveLength(1);
   });
 
   test("whose value cannot be copied to the server's thread answers 500, and the thread goes on", async () => {
@@ -778,6 +815,47 @@ describe("a hosted job", () => {
       [false, undefined]
     ]);
     expect(store.adjustments.size).toBe(0);
+  });
+
+  test("is sent the boat's own tracks only when the list changed, and lists them each time", async () => {
+    const a: OwnTrack = {
+      coordinates: [
+        [22.005, 60.0102],
+        [22.02, 60.0102]
+      ],
+      level: 0.1
+    };
+    const b: OwnTrack = {
+      coordinates: [
+        [22.01, 60.0],
+        [22.02, 60.0]
+      ],
+      level: 0.1
+    };
+    let tracks: OwnTrack[] = [a];
+    const w = world({ ownTracks: () => tracks });
+    const listed = async (name: "tracked" | "overtakes" = "tracked"): Promise<unknown> => {
+      const here = await JOBS.tracked({ api: w.inline, signal: NEVER });
+      expect(await w.api.offload?.(job(name), NEVER)).toEqual({ ok: true, value: here });
+      return here;
+    };
+    expect(await listed()).toEqual({ ok: true, value: [a.coordinates] });
+    // The same list: the second admission brings none, and the session lists it still.
+    expect(await listed()).toEqual({ ok: true, value: [a.coordinates] });
+    // A sounding makes a new list.
+    tracks = [b];
+    expect(await listed()).toEqual({ ok: true, value: [b.coordinates] });
+    expect(await listed()).toEqual({ ok: true, value: [b.coordinates] });
+    // One brought by an admission whose session was cancelled on the way is held all the same.
+    tracks = [a, b];
+    expect(await listed("overtakes")).toEqual({ ok: true, value: [a.coordinates, b.coordinates] });
+    const brought = (l: Loopback | undefined): unknown =>
+      l?.sent.flatMap((m) => (m.t === "session" && m.admitted.ok ? [m.admitted.desc.tracks] : []));
+    expect(brought(w.loops[0])).toEqual([[a], undefined, [b], undefined, [a, b], undefined]);
+    // A thread started anew holds none.
+    w.loops[0]?.die();
+    expect(await listed()).toEqual({ ok: true, value: [a.coordinates, b.coordinates] });
+    expect(brought(w.loops[1])).toEqual([[a, b]]);
   });
 
   test("whose session's index cannot be opened answers 503, and the index is sent again", async () => {

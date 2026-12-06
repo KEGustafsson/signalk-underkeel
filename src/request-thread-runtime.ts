@@ -4,6 +4,7 @@ import { departureWindow } from "./engine/departure-window";
 import type { RouteCheckInput } from "./engine/route-check";
 import { checkRouteYielding } from "./engine/route-check";
 import { DEFAULT_REPAIR, repairRoute } from "./engine/route-repair";
+import type { OwnTrack } from "./livechart/tracks";
 import { levelOf } from "./model/level-plan";
 import type { PlanningApiV1, SessionResult } from "./planning-api";
 import type { SessionSources } from "./planning-session";
@@ -17,7 +18,7 @@ import type {
   SessionDescribed,
   ToThread
 } from "./request-thread-protocol";
-import { monotonic } from "./request-thread-protocol";
+import { message, monotonic } from "./request-thread-protocol";
 import type { CacheOptions } from "./spatial/block-cache";
 import { DEFAULT_CACHE } from "./spatial/block-cache";
 import type { ChartIndex } from "./spatial/chart-index";
@@ -54,8 +55,6 @@ type Admitted = Extract<ToThread, { t: "session" }>;
 type Reply = Extract<ToThread, { t: "reply" }>;
 
 class Unmounted extends Error {}
-
-const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** A session's job under way; `live` until it ends. */
 interface Turn {
@@ -132,7 +131,8 @@ function inputOf(d: Described): { input: RouteCheckInput; src: SessionSources; n
 /** The session of a description over `index`, as `sessionFor` makes it on the server's thread. */
 function sessionOver(index: ChartIndex, desc: SessionDescribed, pause: () => Promise<void>) {
   const { input, src } = inputOf(desc);
-  return sessionFor({ ...src, ownTracks: () => desc.tracks }, index, input, desc.params, pause);
+  const ownTracks = (): readonly OwnTrack[] => desc.tracks ?? [];
+  return sessionFor({ ...src, ownTracks }, index, input, desc.params, pause);
 }
 
 class Runtime {
@@ -143,6 +143,8 @@ class Runtime {
   private readonly stops = new Map<number, () => void>();
   /** The session whose job the running code descends from, if any. */
   private readonly turn = new AsyncLocalStorage<Turn>();
+  /** The boat's own tracks as the last admission to bring them had them. */
+  private tracks: readonly OwnTrack[] = [];
   private nextId = 1;
 
   constructor(
@@ -165,10 +167,12 @@ class Runtime {
           Promise.resolve().then(() => this.host(m))
         );
         break;
-      case "session":
-        this.sessions.get(m.sid)?.(m);
+      case "session": {
+        const got = this.withTracks(m);
+        this.sessions.get(m.sid)?.(got);
         this.sessions.delete(m.sid);
         break;
+      }
       case "reply":
         this.calls.get(m.cid)?.(m);
         this.calls.delete(m.cid);
@@ -177,6 +181,20 @@ class Runtime {
         this.stops.get(m.id)?.();
         break;
     }
+  }
+
+  /**
+   * `m` with the boat's tracks: those it brings, else those the last admission brought. Taken
+   * as each admission arrives, also one whose session was cancelled on the way: the server's
+   * thread counts the tracks it posted as held here.
+   */
+  private withTracks(m: Admitted): Admitted {
+    const a = m.admitted;
+    if (!a.ok) {
+      return m;
+    }
+    this.tracks = a.desc.tracks ?? this.tracks;
+    return { ...m, admitted: { ...a, desc: { ...a.desc, tracks: this.tracks } } };
   }
 
   private finish(id: number, work: Promise<unknown>): void {

@@ -29,7 +29,10 @@ export interface SessionSources {
   waterLevel: LevelFn;
   /** The highest, for clearances; absent, a clearance that depends on the level is unverified. */
   highWater?: LevelFn;
-  /** The boat's own passages (`livechart/tracks.ts`). */
+  /**
+   * The boat's own passages (`livechart/tracks.ts`). A changed list is a new array: the
+   * request thread is sent a list only when it is not the array it took last.
+   */
   ownTracks?(): readonly OwnTrack[];
 }
 
