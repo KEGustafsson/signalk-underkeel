@@ -18,7 +18,7 @@ import type {
   SessionDescribed,
   ToThread
 } from "./request-thread-protocol";
-import { message, monotonic } from "./request-thread-protocol";
+import { isA, message, monotonic } from "./request-thread-protocol";
 import type { CacheOptions } from "./spatial/block-cache";
 import { DEFAULT_CACHE } from "./spatial/block-cache";
 import type { ChartIndex } from "./spatial/chart-index";
@@ -220,7 +220,7 @@ class Runtime {
           id,
           ok: false,
           error: message(err),
-          ...(err instanceof Unmounted && { unmounted: true })
+          ...(isA(err, Unmounted) && { unmounted: true })
         })
     );
   }
@@ -468,7 +468,7 @@ class Runtime {
       return { ok: true, value: (await this.turn.run(held, () => job(s))) as T };
     } catch (err) {
       const gone = signal.aborted ? signal : stop.signal.aborted ? stop.signal : undefined;
-      unmounted = err instanceof Unmounted;
+      unmounted = isA(err, Unmounted);
       if (gone || unmounted) {
         return { ok: false, status: 503, error: message(gone ? gone.reason : err) };
       }

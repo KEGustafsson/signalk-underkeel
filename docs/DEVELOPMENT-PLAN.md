@@ -2567,7 +2567,12 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   by a hosted job, that throw was inside the handler of the job's rejection: no `done` was
   posted, and the rejection nothing handled ended the worker. Both threads now make the text
   with one function (`message`, `request-thread-protocol.ts`), which gives such a value a
-  text of its own.
+  text of its own. Two more of the kind: an error whose `message` is not a string, given as
+  the reason of a signal aborted already, was posted as no reason at all, so the server's
+  thread took the session or route check as not aborted and queued it behind the session
+  that awaited it; `message` now always gives a string. And `instanceof` of a proxy runs the
+  proxy's code, which may throw, so what was thrown is asked whether it is an error or an
+  unmounted index through `isA`, which answers false then.
 - **The memory figures are stated twice.** The README gives the thread's memory cost to who
   runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
   README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).

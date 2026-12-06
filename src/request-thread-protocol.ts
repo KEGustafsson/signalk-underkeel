@@ -27,12 +27,27 @@ export interface MountRef {
 /** A route-check input less its water-level functions, which go as plans. */
 export type PlainInput = Omit<RouteCheckInput, "waterLevel" | "highWater">;
 
-/** What was thrown, as text. A value that cannot be made a string has a text of its own. */
+/**
+ * What was thrown, as text: always a string, also for an error whose `message` is none. A
+ * value that cannot be made a string has a text of its own.
+ */
 export const message = (err: unknown): string => {
   try {
-    return err instanceof Error ? err.message : String(err);
+    return String(err instanceof Error ? err.message : err);
   } catch {
     return "a thrown value that has no text";
+  }
+};
+
+/**
+ * Whether what was thrown is a `type`. False for a value that cannot be asked: `instanceof`
+ * of a proxy runs the proxy's own code, which may throw.
+ */
+export const isA = <T>(err: unknown, type: abstract new (...args: never[]) => T): err is T => {
+  try {
+    return err instanceof type;
+  } catch {
+    return false;
   }
 };
 

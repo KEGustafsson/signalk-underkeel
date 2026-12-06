@@ -258,8 +258,33 @@ const JOBS = {
   },
   /** Rejects with a value that has no text: `String` of it throws. */
   failsBare: (): Promise<never> => Promise.reject(Object.create(null) as Error),
+  /** A session whose job rejects with a value that throws when asked what it is. */
+  failsUnasked: (host: Host): Promise<unknown> =>
+    host.api.session(PARAMS, host.signal, () => Promise.reject(UNASKABLE as Error)),
+  /**
+   * A session and a route check asked from within a session's job, under a signal aborted
+   * already with an error that has no message.
+   */
+  async blank(host: Host, body: unknown) {
+    const before = new AbortController();
+    before.abort(Object.assign(new Error(), { message: undefined }));
+    return host.api.session(PARAMS, host.signal, async () => [
+      await host.api.session(PARAMS, before.signal, () => Promise.resolve("ran")),
+      (await host.api.routeCheck(body, before.signal)).status
+    ]);
+  },
   notAFunction: 3
 };
+
+/** A thrown value that cannot be asked what it is: `instanceof` of it throws. */
+const UNASKABLE: unknown = new Proxy(
+  {},
+  {
+    getPrototypeOf(): never {
+      throw new Error("no prototype to be had");
+    }
+  }
+);
 
 /** The coordinates of the `TRACK` objects `s` lists over the fixture. */
 const tracksIn = (s: Session): unknown[] =>
@@ -587,6 +612,31 @@ describe("a hosted job", () => {
     });
     expect(await w.api.offload?.(job("idles"), NEVER)).toEqual({ ok: true, value: "idle" });
     expect(w.loops).toHaveLength(1);
+  });
+
+  test("whose session's job throws a value that cannot be asked what it is answers 500, and the thread goes on", async () => {
+    const w = world();
+    expect(await w.api.offload?.(job("failsUnasked"), NEVER)).toEqual({
+      ok: false,
+      status: 500,
+      error: "a thrown value that has no text"
+    });
+    // The session gave its turn back: the queue is free.
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    expect(await w.api.offload?.(job("idles"), NEVER)).toEqual({ ok: true, value: "idle" });
+    expect(w.loops).toHaveLength(1);
+  });
+
+  test("whose signal was aborted with an error that has no message is answered 503 from within a session", async () => {
+    const w = world();
+    const r = await Promise.race([
+      w.api.offload?.(job("blank", ROUTE), NEVER),
+      new Promise((resolve) => setTimeout(() => resolve("unanswered"), 1000))
+    ]);
+    expect(r).toEqual({
+      ok: true,
+      value: { ok: true, value: [{ ok: false, status: 503, error: "undefined" }, 503] }
+    });
   });
 
   test("whose value cannot be copied to the server's thread answers 500, and the thread goes on", async () => {

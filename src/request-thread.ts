@@ -14,7 +14,7 @@ import type {
   ToThread,
   Work
 } from "./request-thread-protocol";
-import { message } from "./request-thread-protocol";
+import { isA, message } from "./request-thread-protocol";
 import type { ChartIndex } from "./spatial/chart-index";
 import { mountOf } from "./spatial/index-mount";
 
@@ -68,7 +68,7 @@ export const abortedHost = (signal: AbortSignal) =>
   ({
     ok: false,
     status: 503,
-    error: signal.reason instanceof Error ? signal.reason.message : "request aborted"
+    error: isA(signal.reason, Error) ? message(signal.reason) : "request aborted"
   }) as const;
 
 /** The thread did the work, or died doing it. */
