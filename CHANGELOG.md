@@ -2,33 +2,7 @@
 
 All notable changes to signalk-underkeel are documented here.
 
-## [Unreleased]
-
-### Added
-
-- The setup steps in Freeboard take the **Air height** and the **Air margin** on the boat step,
-  beside the draft and the safety margin. Both were only under the admin page's expert
-  settings. The step says where the air height comes from (set here, or Signal K
-  `design.airHeight`) and what a bridge or an overhead cable must clear with the margin; with
-  no air height in either place it says that bridges and overhead cables are not checked.
-- The setup check has an air height line: the height in force and the clearance asked of a
-  bridge, or a warning that none is set and nothing overhead is checked.
-- Planning API `defaults()` gives `airHeight`, the air height a session without one takes
-  (absent while the vessel has none), and `airMargin`, so a planner can show what its routes
-  are held to under bridges. `GET /settings` gives Signal K's `design.airHeight` in
-  `facts.signalk` and the default air margin in `defaults`.
-
-### Changed
-
-- A plan over a chart index larger than the 32 MB depth-block cache costs less work and time
-  when asked again. A planning raster kept for the index was dropped whenever a depth block was
-  loaded or dropped, 86 to 100 times in one plan from GK Port to Stenskär; it is now kept until
-  the scoring, the soundings or a failed block read changes it, wherever every depth block is
-  read on the spot (the request thread, and the server's thread when no block is compressed to
-  over 256 kB). That plan asked again: 5.69 M work units before, 4.66 M now, the same route. A
-  raster painted while a depth block was not loaded is no longer kept.
-
-## [0.14.0] - 2026-12-06
+## [0.14.0] - 2026-12-07
 
 ### Added
 
@@ -70,6 +44,17 @@ All notable changes to signalk-underkeel are documented here.
   The boat's own tracks are sent to the thread with a session only when they changed.
 - **Run route work in a thread of its own** (`routeCheck.ownThread`, on unless set to false)
   under Route check. Off, the work runs on the server's thread as in 0.13.0.
+- The setup steps in Freeboard take the **Air height** and the **Air margin** on the boat step,
+  beside the draft and the safety margin. Both were only under the admin page's expert
+  settings. The step says where the air height comes from (set here, or Signal K
+  `design.airHeight`) and what a bridge or an overhead cable must clear with the margin; with
+  no air height in either place it says that bridges and overhead cables are not checked.
+- The setup check has an air height line: the height in force and the clearance asked of a
+  bridge, or a warning that none is set and nothing overhead is checked.
+- Planning API `defaults()` gives `airHeight`, the air height a session without one takes
+  (absent while the vessel has none), and `airMargin`, so a planner can show what its routes
+  are held to under bridges. `GET /settings` gives Signal K's `design.airHeight` in
+  `facts.signalk` and the default air margin in `defaults`.
 
 ### Changed
 
@@ -91,6 +76,13 @@ All notable changes to signalk-underkeel are documented here.
   a row requests run on the server's thread until the plugin restarts, and the reason is
   logged. A planner's job in the thread (`offload`) answers 503 without the header when the
   thread dies, and 501 once the thread is left off.
+- A plan over a chart index larger than the 32 MB depth-block cache costs less work and time
+  when asked again. A planning raster kept for the index was dropped whenever a depth block was
+  loaded or dropped, 86 to 100 times in one plan from GK Port to Stenskär; it is now kept until
+  the scoring, the soundings or a failed block read changes it, wherever every depth block is
+  read on the spot (the request thread, and the server's thread when no block is compressed to
+  over 256 kB). That plan asked again: 5.69 M work units before, 4.66 M now, the same route. A
+  raster painted while a depth block was not loaded is no longer kept.
 
 ### Fixed
 
