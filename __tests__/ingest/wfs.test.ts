@@ -230,9 +230,10 @@ describe("Traficom WFS ingest", () => {
     const read = async (matched: boolean): Promise<number> => {
       const fetch: WfsFetch = (url) => {
         const start = Number(new URL(url).searchParams.get("startIndex"));
-        const n = url.includes("Sounding_P") ? Math.max(0, Math.min(3, 7 - start)) : 0;
+        const all = url.includes("Sounding_P") ? 7 : 0;
+        const n = Math.max(0, Math.min(3, all - start));
         const features = Array.from({ length: n }, () => sounding);
-        return Promise.resolve(reply(features, matched ? { numberMatched: 7 } : {}));
+        return Promise.resolve(reply(features, matched ? { numberMatched: all } : {}));
       };
       const counts = await downloadWfsCell({
         fetch,
@@ -504,7 +505,10 @@ describe("Traficom WFS ingest", () => {
         properties: { ...sounding.properties, IDENTIFIER: `S${i}` }
       }));
     /** A server holding `soundings` that answers hits, and pages by startIndex and count. */
-    const server = (soundings: unknown[], o: { matched?: number; ignoreStart?: boolean } = {}) => {
+    const server = (
+      soundings: unknown[],
+      o: { matched?: number; ignoreStart?: boolean; pageMatched?: number } = {}
+    ) => {
       const log = { urls: [] as string[], inFlight: 0, maxInFlight: 0 };
       const fetch: WfsFetch = async (url) => {
         log.urls.push(url);
@@ -519,7 +523,8 @@ describe("Traficom WFS ingest", () => {
           return { ok: true, status: 200, text: () => Promise.resolve(text) };
         }
         const start = o.ignoreStart ? 0 : Number(q.get("startIndex"));
-        return reply(all.slice(start, start + Number(q.get("count"))));
+        const page = all.slice(start, start + Number(q.get("count")));
+        return reply(page, o.pageMatched === undefined ? {} : { numberMatched: o.pageMatched });
       };
       return { fetch, log };
     };
@@ -573,6 +578,27 @@ describe("Traficom WFS ingest", () => {
       await expect(download(fetch, "repeated")).rejects.toThrow(
         "rajoitettu:Sounding_P: the same feature on more than one page"
       );
+    });
+
+    test("read page by page with no count from hits, repeated pages or a short count fail", async () => {
+      // The hits answer has no number: the pages' own numberMatched is all there is.
+      const n = WFS_LIMITS.pageSize;
+      const repeating = server(numbered(n), {
+        matched: NaN,
+        ignoreStart: true,
+        pageMatched: 3 * n
+      });
+      await expect(download(repeating.fetch, "sequential-repeated")).rejects.toThrow(
+        "rajoitettu:Sounding_P: the same feature on more than one page"
+      );
+      const short = server(numbered(n + 3), { matched: NaN, pageMatched: n + 5 });
+      await expect(download(short.fetch, "sequential-short")).rejects.toThrow(
+        `rajoitettu:Sounding_P: ${n + 3} features read, ${n + 5} matched`
+      );
+      const whole = server(numbered(n + 3), { matched: NaN, pageMatched: n + 3 });
+      await expect(download(whole.fetch, "sequential")).resolves.toMatchObject({
+        soundings: n + 3
+      });
     });
   });
 

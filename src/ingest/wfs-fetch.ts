@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 /**
  * The HTTP side of the Traficom WFS download: page requests with a byte cap and an idle
  * timeout, a shared limit on requests in flight, and the paging of one layer.
@@ -167,11 +168,23 @@ const tooManyPages = (typeName: string): Error =>
 const repeated = (typeName: string): Error =>
   new WfsRefusal(`${typeName}: the same feature on more than one page`);
 
-/** Appends without a spread: a spread of more than ~100 000 features overflows the call stack. */
-function append(out: WfsFeature[], features: WfsFeature[]): void {
-  for (const f of features) {
-    out.push(f);
-  }
+/**
+ * A check of each page's features against those of the pages before it: a server or proxy that
+ * ignores startIndex answers every page with the first, which would otherwise read as a whole
+ * layer. Every paging path runs its pages through one.
+ */
+function onePerPage(typeName: string): (features: readonly WfsFeature[]) => void {
+  const seen = new Set<string>();
+  return (features) => {
+    for (const f of features) {
+      if (typeof f.id === "string") {
+        if (seen.has(f.id)) {
+          throw repeated(typeName);
+        }
+        seen.add(f.id);
+      }
+    }
+  };
 }
 
 /**
@@ -222,23 +235,29 @@ export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
     );
   }
   // A server that ignores startIndex returns the first page to every run.
-  const ids = out.map((f) => f.id);
-  if (ids.every((id) => typeof id === "string") && new Set(ids).size !== ids.length) {
-    throw repeated(r.typeName);
-  }
+  onePerPage(r.typeName)(out);
   return out;
 }
 
-/** Page by page to numberMatched when the server reports it, else to an empty page. */
+/**
+ * Page by page to numberMatched when the server reports it, else to an empty page. A feature
+ * on two pages, or a count the features read do not make, is refused.
+ */
 async function fetchSequential(r: LayerRequest): Promise<WfsFeature[]> {
   const out: WfsFeature[] = [];
+  const check = onePerPage(r.typeName);
   for (let pages = 1; ; pages++) {
     const page = await readPage(r, out.length, WFS_LIMITS.pageSize);
     if (out.length + page.features.length > WFS_LIMITS.maxFeatures) {
       throw tooMany(r.typeName);
     }
+    check(page.features);
     append(out, page.features);
-    if (page.features.length === 0 || (page.matched !== undefined && out.length >= page.matched)) {
+    const { matched } = page;
+    if (page.features.length === 0 || (matched !== undefined && out.length >= matched)) {
+      if (matched !== undefined && out.length !== matched) {
+        throw new Error(`${r.typeName}: ${out.length} features read, ${matched} matched`);
+      }
       return out;
     }
     if (pages >= WFS_LIMITS.maxPages) {
@@ -413,7 +432,7 @@ export async function forEachPage(
   count: number,
   onPage: (features: WfsFeature[]) => void
 ): Promise<number> {
-  const seen = new Set<unknown>();
+  const check = onePerPage(r.typeName);
   const maxPages = WFS_LIMITS.maxPages * Math.ceil(WFS_LIMITS.pageSize / count);
   let read = 0;
   let matched: number | undefined;
@@ -431,14 +450,7 @@ export async function forEachPage(
       }
       return read;
     }
-    for (const f of page.features) {
-      if (typeof f.id === "string") {
-        if (seen.has(f.id)) {
-          throw repeated(r.typeName);
-        }
-        seen.add(f.id);
-      }
-    }
+    check(page.features);
     read += page.features.length;
     if (read > WFS_LIMITS.maxFeatures) {
       throw tooMany(r.typeName);
