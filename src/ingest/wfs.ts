@@ -8,8 +8,8 @@ import type { Bbox, WfsFeature, WfsFetch } from "./wfs-fetch";
 import type { Limit } from "./wfs-fetch";
 import { fetchLayer, limiter, num, retried, WFS_LIMITS } from "./wfs-fetch";
 import { fairwayGaps } from "./fairway-gaps";
-import { contractObjects } from "./ftia-contract";
-import { fairwayLayers, registerLayers } from "./wfs-ftia";
+import type { RegisterCounts } from "./wfs-ftia";
+import { fairwayLayers, registerLayers, registerObjects } from "./wfs-ftia";
 
 export type { Bbox, ByteStream, WfsFetch } from "./wfs-fetch";
 export { WFS_LIMITS } from "./wfs-fetch";
@@ -471,16 +471,15 @@ async function depthLayers(
 }
 
 /** Downloads the box, or its corridor's parts, and writes the cell; resolves with the counts. */
-export async function downloadWfsCell(d: WfsDownload): Promise<{
-  depthAreas: number;
-  dredgedAreas: number;
-  soundings: number;
-  /** Navigation lines written, or false when the FTIA's WFS failed. */
-  lines: number | false;
-  /** The register's objects written (`ftia-contract.ts`), and its layers whose read failed. */
-  objects?: number;
-  failed?: string[];
-}> {
+export async function downloadWfsCell(d: WfsDownload): Promise<
+  {
+    depthAreas: number;
+    dredgedAreas: number;
+    soundings: number;
+    /** Navigation lines written, or false when the FTIA's WFS failed. */
+    lines: number | false;
+  } & Partial<RegisterCounts>
+> {
   const parts = d.parts !== undefined && d.parts.length > 0 ? d.parts : [d.bbox];
   const corridor = parts === d.parts;
   const groups = corridor ? partGroups(parts) : [parts];
@@ -508,13 +507,12 @@ export async function downloadWfsCell(d: WfsDownload): Promise<{
   const gaps = fairwayGaps(lines ?? [], swept);
   const strips = parts.flatMap((p) => areas(gaps, p));
   // The register's objects as Open Data Charts makes them (`ftia-contract.ts`).
-  const objects = contractObjects({ ...register.layers, lines: lines ?? [] });
+  const made = registerObjects({ ...register.layers, lines: lines ?? [] }, register.failed);
   const layers = {
     ...cellLayers(clipped, parts, d.now, d.catzoc),
-    ...registerLayers(objects),
+    ...registerLayers(made.objects),
     ...(strips.length > 0 && { FAIRWAYGAP: collection(strips) })
   };
   writeCell(d.dir, layers);
-  const failed = register.failed.length > 0 ? { failed: register.failed } : {};
-  return { ...counts, lines: lines ? lines.length : false, objects: objects.length, ...failed };
+  return { ...counts, lines: lines ? lines.length : false, ...made.counts };
 }

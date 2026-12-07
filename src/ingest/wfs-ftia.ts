@@ -4,7 +4,8 @@ import type { WfsDownload } from "./wfs";
 import { referenceOf } from "./fairway-gaps";
 import type { FtiaLayers, FtiaObject } from "./ftia-contract";
 import { contractObjects, FTIA_LAYERS } from "./ftia-contract";
-import type { GeoJsonFeatureCollection } from "./s57-geojson";
+import type { GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
+import { toParts } from "./s57-geojson";
 
 /**
  * What the cell takes from the Finnish Transport Infrastructure Agency's open WFS (CC BY 4.0)
@@ -106,6 +107,71 @@ export async function fetchRegister(
     }
   }
   return { layers, failed };
+}
+
+/** Features the cell left out because their geometry cannot be read, with the first reason. */
+export interface Malformed {
+  count: number;
+  first: string;
+}
+
+/** The register's objects written, its layers whose read failed, and its features left out. */
+export interface RegisterCounts {
+  objects: number;
+  failed?: string[];
+  malformed?: Malformed;
+}
+
+/** The register's layers whose features the contract places by their geometry. */
+const PLACED = ["lines", "leading", "restrictions", "signs", "bridges", "opening"] as const;
+
+/** Why the index cannot read `geometry` (`toParts`), or undefined when it can. */
+function unreadable(geometry: unknown): string | undefined {
+  try {
+    return toParts(geometry as GeoJsonGeometry | null).length > 0 ? undefined : "no geometry";
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+/**
+ * The register's objects (`contractObjects`) the cell can hold. A feature whose geometry the
+ * index cannot read (no coordinates, an empty multi-geometry, a ring of three positions, a
+ * geometry collection) is left out before the contract, and an object made of one after it,
+ * each counted in `malformed` with the first reason: written, it would fail the cell's index
+ * build and with it the box, ENC cells included. `failed` names the layers whose read failed
+ * (`failedReads`), and "objects" when the contract throws all the same: the register is then
+ * left out.
+ */
+export function registerObjects(
+  layers: FtiaLayers,
+  failedReads: readonly string[] = []
+): { objects: FtiaObject[]; counts: RegisterCounts } {
+  const failed = failedReads.length > 0 ? { failed: [...failedReads] } : {};
+  const malformed: Malformed = { count: 0, first: "" };
+  const keep = (where: string, geometry: unknown): boolean => {
+    const why = unreadable(geometry);
+    if (why !== undefined && malformed.count++ === 0) {
+      malformed.first = `${where}: ${why}`;
+    }
+    return why === undefined;
+  };
+  const readable: FtiaLayers = { ...layers };
+  for (const name of PLACED) {
+    readable[name] = layers[name]?.filter((f, i) =>
+      keep(`${name} ${String(f.id ?? i)}`, f.geometry)
+    );
+  }
+  let made: FtiaObject[];
+  try {
+    made = contractObjects(readable);
+  } catch (err) {
+    const all = [...failedReads, `objects (${(err as Error).message})`];
+    return { objects: [], counts: { objects: 0, failed: all } };
+  }
+  const objects = made.filter((o) => keep(`${o.class} ${o.id}`, o.geometry));
+  const counts = { objects: objects.length, ...failed, ...(malformed.count > 0 && { malformed }) };
+  return { objects, counts };
 }
 
 /**

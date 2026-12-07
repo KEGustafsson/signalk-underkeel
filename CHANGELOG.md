@@ -90,6 +90,12 @@ All notable changes to signalk-underkeel are documented here.
   request starts a new thread. Before, every route check and plan answered `busy` until the
   plugin restarted.
 
+- A Traficom WFS download or box build no longer fails on one malformed FTIA register feature
+  (a geometry missing, empty or of NaN positions): the feature is left out and counted in
+  `GET /status`'s `wfs` section (`malformed`, with the first reason), and the rest of the
+  register is read. A contract that throws all the same leaves the register out, named in
+  `failed`, and the depths stand.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added
