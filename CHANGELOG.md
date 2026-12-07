@@ -18,6 +18,11 @@ All notable changes to signalk-underkeel are documented here.
   finite, ends before it starts or reaches outside the session's departure..until. A reversed
   window was scored at the lower of its two ends and missed a low tide between them.
 
+- A look-ahead tick that throws publishes state `unknown` with the reason "internal error: …"
+  and the notification as `alert`, and the next tick runs; before, the state and notification
+  kept their last values. The state and notification are sent before the envelope, the escape
+  search and the pilotage watch, which each run under their own guard.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

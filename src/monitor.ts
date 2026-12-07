@@ -72,6 +72,8 @@ export class Monitor {
   private readonly unsubscribes: Unsubscribes = [];
   /** The server does not merge overlapping subscriptions: each would deliver a delta again. */
   private readonly subscribed = new Set<string>();
+  /** The last message each failing step logged; a step that runs again clean is removed. */
+  private readonly faults = new Map<string, string>();
   /** The water level service, read by the planning API for another index's datums. */
   readonly levels: WaterLevelService;
   private readonly integrity = new IntegrityMonitor();
@@ -123,7 +125,7 @@ export class Monitor {
       (heading) =>
         this.values.send([{ path: PATHS.escapeHeading, value: publishable(heading) }], clock.now())
     );
-    this.last = this.evaluate();
+    this.last = this.contained(() => this.evaluate());
     this.since = clock.now();
   }
 
@@ -181,10 +183,11 @@ export class Monitor {
   }
 
   private record(path: string, value: unknown, at: number, source: string | undefined): void {
-    this.grounding?.record(path, value, at);
+    // A watcher's or the detector's throw never keeps an input from being recorded.
+    this.guarded("grounding detector", () => this.grounding?.record(path, value, at));
     for (const w of this.watchers) {
       if (w.paths.has(path)) {
-        w.fn(path, value, at);
+        this.guarded(`watcher of ${path}`, () => w.fn(path, value, at));
       }
     }
     if (!this.levels.record(path, value, at)) {
@@ -370,48 +373,109 @@ export class Monitor {
     return at ? escapeFor(this.nav, at.inputs, this.index, at.now, this.config.lookahead) : null;
   }
 
+  /**
+   * One look-ahead tick. A throw while the state is decided publishes `unknown` with the reason
+   * "internal error: …" and the notification as `alert`, and the next tick runs as usual. The
+   * state and the notification go out before the envelope, the escape search and the watchers
+   * after the tick, each of which runs under its own guard, so none of them can hold an alarm
+   * back.
+   */
   tick(): void {
     const t0 = this.clock.now();
-    this.levels.refresh(this.nav.position?.value, t0);
-    const raw = this.evaluate();
-    const escapable = raw.escapable !== false;
-    const held = this.hysteresis.next({
-      ...raw,
-      escapeHeading: this.escape.headingFor(raw.state, escapable)
+    let evaluated: { state: LookaheadResult["state"]; escapable: boolean } | undefined;
+    const next = this.contained(() => {
+      this.levels.refresh(this.nav.position?.value, t0);
+      const raw = this.evaluate();
+      const escapable = raw.escapable !== false;
+      const held = this.hysteresis.next({
+        ...raw,
+        escapeHeading: this.escape.headingFor(raw.state, escapable)
+      });
+      evaluated = { state: raw.state, escapable };
+      // Hysteresis publishes this tick's heading, never a held one; headingFor gives null when
+      // the tick is not escapable.
+      return this.suppressed(withBoxReason(held, this.chartBox?.()));
     });
-    // Hysteresis publishes this tick's heading, never a held one; headingFor gives null when
-    // the tick is not escapable.
-    const next = this.suppressed(withBoxReason(held, this.chartBox?.()));
     if (next.state !== this.last.state) {
       this.since = this.clock.now();
     }
     this.last = next;
-    // A single footprint is the boat below low speed, where only GPS noise moves it.
-    const still = this.last.footprints.length === 1 ? ENVELOPE_DEADBAND : 0;
-    this.envelope.update(buildEnvelope(this.last, this.config.lookahead.thresholds), still);
-    const r = this.last;
-    this.values.send(
-      [
-        { path: PATHS.state, value: r.state },
-        { path: PATHS.clearance, value: publishable(r.clearance) },
-        { path: PATHS.clearanceSigma, value: publishable(r.clearanceSigma) },
-        { path: PATHS.risk, value: publishable(r.risk) },
-        { path: PATHS.timeToShoal, value: publishable(r.timeToShoal) },
-        { path: PATHS.escapeHeading, value: publishable(r.escapeHeading) },
-        { path: PATHS.envelopeRev, value: this.envelope.rev },
-        { path: PATHS.waterLevel, value: publishable(this.waterLevel().h) }
-      ],
-      this.clock.now()
+    const r = next;
+    this.guarded("state", () =>
+      this.values.send(
+        [
+          { path: PATHS.state, value: r.state },
+          { path: PATHS.clearance, value: publishable(r.clearance) },
+          { path: PATHS.clearanceSigma, value: publishable(r.clearanceSigma) },
+          { path: PATHS.risk, value: publishable(r.risk) },
+          { path: PATHS.timeToShoal, value: publishable(r.timeToShoal) },
+          { path: PATHS.escapeHeading, value: publishable(r.escapeHeading) },
+          { path: PATHS.waterLevel, value: publishable(this.waterLevel().h) }
+        ],
+        this.clock.now()
+      )
     );
-    this.notify(r);
-    if (this.integrityResult) {
-      const integrity = integrityUpdate(this.integrityResult, this.clock.now());
-      this.notifier.send(PATHS.positionIntegrity, integrity.value, integrity.repeat);
+    this.guarded("notification", () => this.notify(r));
+    this.guarded("integrity notification", () => {
+      if (this.integrityResult) {
+        const integrity = integrityUpdate(this.integrityResult, this.clock.now());
+        this.notifier.send(PATHS.positionIntegrity, integrity.value, integrity.repeat);
+      }
+    });
+    this.guarded("grounding detector", () => this.checkGrounding(r));
+    this.guarded("envelope", () => {
+      // A single footprint is the boat below low speed, where only GPS noise moves it.
+      const still = r.footprints.length === 1 ? ENVELOPE_DEADBAND : 0;
+      this.envelope.update(buildEnvelope(r, this.config.lookahead.thresholds), still);
+      this.values.send([{ path: PATHS.envelopeRev, value: this.envelope.rev }], this.clock.now());
+    });
+    this.guarded("escape search", () => {
+      if (evaluated) {
+        this.escape.after(evaluated.state, this.clock.now() - t0, evaluated.escapable);
+      }
+    });
+    this.guarded("status", () => this.report(r, this.chartBox?.().summary));
+    this.guarded("after-tick watcher", () => this.afterTick?.());
+  }
+
+  /** The result of `decide`, or `unknown` with the reason when it throws. */
+  private contained(decide: () => LookaheadResult): LookaheadResult {
+    try {
+      const r = decide();
+      this.faults.delete("look-ahead");
+      return r;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.fault("look-ahead", message);
+      return {
+        state: "unknown",
+        reason: `internal error: ${message}`,
+        clearance: null,
+        clearanceSigma: null,
+        risk: null,
+        timeToShoal: null,
+        escapeHeading: null,
+        horizon: 0,
+        footprints: []
+      };
     }
-    this.checkGrounding(r);
-    this.escape.after(raw.state, this.clock.now() - t0, escapable);
-    this.report(r, this.chartBox?.().summary);
-    this.afterTick?.();
+  }
+
+  /** Runs `step`; a throw is logged once per distinct message and the tick goes on. */
+  private guarded(what: string, step: () => void): void {
+    try {
+      step();
+      this.faults.delete(what);
+    } catch (e) {
+      this.fault(what, e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  private fault(what: string, message: string): void {
+    if (this.faults.get(what) !== message) {
+      this.faults.set(what, message);
+      this.app.error(`${what} failed: ${message}`);
+    }
   }
 
   private report(r: LookaheadResult, boxNote?: string): void {

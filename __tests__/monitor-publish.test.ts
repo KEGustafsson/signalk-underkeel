@@ -302,6 +302,57 @@ test("a position-integrity warning whose numbers drift is refreshed at most ever
   expect(warns.length).toBeLessThanOrEqual(Math.ceil((ticks * 1000) / NOTIFY_REFRESH_MS));
 });
 
+describe("a tick that throws", () => {
+  test("publishes unknown with the reason and an alert, and the next tick runs", () => {
+    const r = rig(false);
+    const errors: string[] = [];
+    (r.monitor as unknown as { app: { error(m: string): void } }).app.error = (m) => errors.push(m);
+    r.tick(approach(10, T0 + 1000));
+    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+    const vessel = r.monitor.vessel.bind(r.monitor);
+    r.monitor.vessel = () => {
+      throw new Error("boom");
+    };
+    r.deltas.length = 0;
+    r.tick(approach(9, T0 + 2000));
+    expect(r.monitor.last).toMatchObject({ state: "unknown", reason: "internal error: boom" });
+    expect(lastValue(r.deltas, "navigation.underKeel.state")).toBe("unknown");
+    expect(lastValue(r.deltas, NOTIFICATION)).toMatchObject({ state: "alert" });
+    r.tick(approach(8, T0 + 3000));
+    expect(errors).toEqual(["look-ahead failed: boom"]);
+    r.monitor.vessel = vessel;
+    r.tick(approach(7, T0 + 4000));
+    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+  });
+
+  test("a watcher that throws keeps no input from being recorded", () => {
+    const r = rig(false);
+    (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+    r.monitor.watch(["navigation.position"], () => {
+      throw new Error("watcher");
+    });
+    r.tick(approach(10, T0 + 1000));
+    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+  });
+
+  test("the state and notification go out before the envelope, whose throw holds back nothing", () => {
+    const r = rig(false);
+    (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+    r.monitor.envelope.update = () => {
+      throw new Error("envelope");
+    };
+    let after = 0;
+    r.monitor.afterTick = () => after++;
+    r.deltas.length = 0;
+    r.tick(approach(10, T0 + 1000));
+    expect(lastValue(r.deltas, NOTIFICATION)).toMatchObject({
+      state: expect.stringMatching(/^(warn|alarm)$/)
+    });
+    expect(["warn", "alarm"]).toContain(lastValue(r.deltas, "navigation.underKeel.state"));
+    expect(after).toBe(1);
+  });
+});
+
 describe("escape search after the tick", () => {
   test("runs once the tick's result is out and publishes its heading", () => {
     const r = rig(true);

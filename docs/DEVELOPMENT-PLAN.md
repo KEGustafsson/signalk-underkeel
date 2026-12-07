@@ -1290,6 +1290,17 @@ suppressing.
 raises a `notifications.navigation.underKeel` alert with the message "UKC monitoring
 degraded: position stale". It never reports `normal` on stale input.
 
+**Decision (tick containment, 2026-12-07, invariant 3).** A throw while a tick decides its state
+(evaluation, hysteresis, acknowledgements, the chart box's reason) publishes `unknown` with the
+reason "internal error: <message>", the notification as `alert`, and `app.error` once per
+distinct message; the 1 Hz interval keeps running. The state values and the notification are
+sent first; the integrity and grounding notifications, the envelope and its `rev`, the escape
+search, the plugin status and the after-tick watchers (pilotage) follow, each under its own
+guard, so display or advisory code cannot hold an alarm back. A watcher of a Signal K path
+that throws keeps no input from being recorded, and an FMI update never rejects (a throw is
+the source's error). Before, a throw left `navigation.underKeel.state` and the notification at
+their last values, possibly `normal`.
+
 ### 4.9 Optional: actual-grounding detector
 
 The plugin raises `notifications.grounding` as an emergency when all of the following hold:

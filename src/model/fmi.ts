@@ -241,9 +241,14 @@ export class FmiProvider implements WaterLevelProvider {
     if (this.controller.signal.aborted) {
       return Promise.resolve();
     }
-    this.inFlight ??= this.fetchAll(position, now).finally(() => {
-      this.inFlight = undefined;
-    });
+    // Callers fire and forget it (`void p.update(…)`), so a throw is kept as the source's error.
+    this.inFlight ??= this.fetchAll(position, now)
+      .catch((e: unknown) => {
+        this.error = `forecast update failed: ${e instanceof Error ? e.message : String(e)}`;
+      })
+      .finally(() => {
+        this.inFlight = undefined;
+      });
     return this.inFlight;
   }
 

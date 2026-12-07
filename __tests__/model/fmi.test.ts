@@ -125,6 +125,16 @@ describe("FMI provider", () => {
     expect(obs.searchParams.get("parameters")).toBe("WATLEV,WLEVN2K_PT1S_INSTANT");
   });
 
+  test("an update never rejects: a throw is kept as the source's error", async () => {
+    const p = new FmiProvider(fakeFetch(BOTH));
+    // No coordinates: building the request throws before any fetch.
+    await expect(p.update([] as unknown as LonLat, NOW)).resolves.toBeUndefined();
+    expect(p.health()).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/^forecast update failed/)
+    });
+  });
+
   test("forecast centimetres and gauge millimetres both come out in metres", async () => {
     const p = new FmiProvider(fakeFetch(BOTH));
     await p.update(HELSINKI, NOW);
