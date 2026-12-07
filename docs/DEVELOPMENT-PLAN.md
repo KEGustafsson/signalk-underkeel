@@ -1327,7 +1327,9 @@ search, the plugin status and the after-tick watchers (pilotage) follow, each un
 guard, so display or advisory code cannot hold an alarm back. A watcher of a Signal K path
 that throws keeps no input from being recorded, and an FMI update never rejects (a throw is
 the source's error). Before, a throw left `navigation.underKeel.state` and the notification at
-their last values, possibly `normal`.
+their last values, possibly `normal`. A throw while the index found at start is handed over (the
+monitor, the living chart, the WFS box) leaves the engine `off` with the reason "chart index
+failed: …"; before, it was an unhandled rejection, which ends a Node server.
 
 **Decision (clock, 2026-12-07, invariants 3 and 5).** Two clocks, `Clock.now` (wall) and
 `Clock.monotonic` (`foundation/time.ts`):

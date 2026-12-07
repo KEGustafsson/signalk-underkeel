@@ -131,9 +131,10 @@ export class Monitor {
 
   /** Swaps in a rebuilt index; hysteresis, acks and subscriptions carry over. */
   setIndex(index: ChartIndex): void {
+    // The levels first: an index they cannot take is not used.
+    this.levels.setIndex(index);
     this.index = index;
     this.indexReason = undefined;
-    this.levels.setIndex(index);
   }
 
   /** Why there is still no index: being built or read, or failed. The state stays `off`. */

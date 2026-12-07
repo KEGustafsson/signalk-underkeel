@@ -21,7 +21,9 @@ All notable changes to signalk-underkeel are documented here.
 - A look-ahead tick that throws publishes state `unknown` with the reason "internal error: …"
   and the notification as `alert`, and the next tick runs; before, the state and notification
   kept their last values. The state and notification are sent before the envelope, the escape
-  search and the pilotage watch, which each run under their own guard.
+  search and the pilotage watch, which each run under their own guard. A throw while the index
+  is handed over at start leaves the engine `off` with "chart index failed: …" instead of an
+  unhandled rejection.
 
 - A planned region whose FMI forecast point timed out twice, or whose forecast went stale, is
   at the marked fallback level (legs `unverified`), not at the level of the region's other

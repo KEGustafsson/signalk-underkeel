@@ -73,10 +73,20 @@ export function settleAtStart(
       }
     );
   };
-  void run(plan).then((load) => {
-    if (current()) {
-      handOver(s, load);
-    }
-  });
+  void run(plan)
+    .then((load) => {
+      if (current()) {
+        handOver(s, load);
+      }
+    })
+    .catch((err: unknown) => {
+      // A throw in the hand-over (the living chart, the WFS box) never goes unhandled, which
+      // would end the server: the engine stays off with the reason.
+      if (current()) {
+        const failed = failedLoad(pendingLoad(plan).indexDir, err);
+        s.state.load = failed;
+        s.monitor.noIndex(failed.reason ?? "no chart index loaded");
+      }
+    });
   return controller;
 }
