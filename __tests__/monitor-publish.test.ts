@@ -302,6 +302,26 @@ test("a position-integrity warning whose numbers drift is refreshed at most ever
   expect(warns.length).toBeLessThanOrEqual(Math.ceil((ticks * 1000) / NOTIFY_REFRESH_MS));
 });
 
+describe("wave height", () => {
+  test("queries take a stale wave height as missing, as the look-ahead does", () => {
+    const r = rig(false);
+    r.tick({
+      context: "vessels.self",
+      updates: [
+        {
+          timestamp: new Date(T0 + 1000).toISOString(),
+          values: [{ path: "environment.water.waves.significantHeight", value: 1.2 }]
+        }
+      ]
+    } as unknown as Delta);
+    expect(r.monitor.waveHeight()).toBe(1.2);
+    for (let i = 0; i < 11; i++) {
+      r.tick();
+    }
+    expect(r.monitor.waveHeight()).toBeUndefined();
+  });
+});
+
 describe("a tick that throws", () => {
   test("publishes unknown with the reason and an alert, and the next tick runs", () => {
     const r = rig(false);

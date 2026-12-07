@@ -287,6 +287,14 @@ export class Monitor {
     };
   }
 
+  /** The measured wave height while fresh; a stale one counts as missing, as in the look-ahead. */
+  waveHeight(): number | undefined {
+    const w = this.nav.waveHeight;
+    return w && this.clock.now() - w.at <= this.config.lookahead.staleAfter * 1000
+      ? w.value
+      : undefined;
+  }
+
   /** Acknowledged passages to honour from now on. */
   useAcks(store: AckStore): void {
     this.acks = store;

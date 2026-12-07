@@ -5,7 +5,8 @@ import {
   MAX_FOOTPRINTS,
   describe as explain,
   evaluateLookahead,
-  navState
+  navState,
+  WAVE_STALE
 } from "../../src/engine/lookahead";
 import { Hysteresis } from "../../src/engine/hysteresis";
 import { trackAt } from "../../src/engine/trajectory";
@@ -112,6 +113,17 @@ describe("probabilistic look-ahead on the synthetic chart", () => {
     const rough = evaluateLookahead(n, ctx(DEEP_KEEL), index, NOW);
     // 0.4 × 1 m of waves; no squat, so 6 m/s adds nothing.
     expect(rough.clearance).toBeCloseTo((calm.clearance as number) - 0.4, 2);
+  });
+
+  test("a wave height older than staleAfter is taken as missing, and the state says so", () => {
+    const calm = evaluateLookahead(nav(22.003, FAIRWAY_LAT, EAST, 1), ctx(DEEP_KEEL), index, NOW);
+    const n = nav(22.003, FAIRWAY_LAT, EAST, 1);
+    n.waveHeight = { value: 1.0, at: NOW - (DEFAULT_LOOKAHEAD.staleAfter + 1) * 1000 };
+    const old = evaluateLookahead(n, ctx(DEEP_KEEL), index, NOW);
+    expect(calm.state).toBe("normal");
+    expect(old.clearance).toBe(calm.clearance);
+    expect(old.state).toBe("normal");
+    expect(old.reason).toBe([calm.reason, WAVE_STALE].filter((r) => r !== "").join("; "));
   });
 
   test("a degraded water level is never normal", () => {

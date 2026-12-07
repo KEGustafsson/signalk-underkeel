@@ -149,7 +149,8 @@ export function apiFor(
     config: s.config ?? parseConfig({}),
     vessel: () => s.monitor?.vessel(),
     levelRegimes: () => s.monitor?.levelRegimes() ?? { inside: CHART_DATUM },
-    waveHeight: () => s.monitor?.nav.waveHeight?.value,
+    // As the look-ahead takes it: a stale wave height counts as missing.
+    waveHeight: () => s.monitor?.waveHeight(),
     tileChanges,
     tileCache
   });

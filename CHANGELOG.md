@@ -41,6 +41,10 @@ All notable changes to signalk-underkeel are documented here.
 - Conveyors and aerial cableways (`CONVYR`) are held to the boat's air height like bridges and
   overhead cables.
 
+- A measured wave height older than the look-ahead's stale limit is no longer applied: it
+  counts as missing, as when none has arrived, and a normal state says "wave height stale: no
+  wave allowance applied". Before, the last wave height held for ever.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

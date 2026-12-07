@@ -1046,6 +1046,12 @@ with plugin configuration overriding.
 Decision (configuration v2, safety invariant 2): the boat is its keel's lowest point. The wave
 allowance only adds depth and stays automatic.
 
+Decision (stale wave height, 2026-12-07, invariant 3): a measured wave height older than
+`staleAfter` is not applied as measured. It counts as missing, as before any wave height
+arrives: W = 0 with σ 0 in the look-ahead, the UKC tiles and `POST /query`. A `normal` state then
+carries the reason "wave height stale: no wave allowance applied", as it carries "low speed".
+Before, the last wave height held for ever.
+
 Decided, removing heel (settings `keel` and `heelTable` gone, their saved values ignored): heel
 was the one term that could lower the draft, and its credit assumed the boat stays heeled across
 the look-ahead, which a tack, a bear-away or dropped sails ends; upright the keel is at its

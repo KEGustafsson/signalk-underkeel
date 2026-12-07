@@ -213,6 +213,9 @@ function stale(sample: Sample<unknown> | undefined, now: number, opts: Lookahead
   return sample === undefined || now - sample.at > opts.staleAfter * 1000;
 }
 
+/** The reason a normal state carries while the measured wave height is stale. */
+export const WAVE_STALE = "wave height stale: no wave allowance applied";
+
 function degraded(state: UnderKeelState, reason: string): LookaheadResult {
   return {
     state,
@@ -351,7 +354,8 @@ function scoringFor(
 ): Scoring {
   const fresh = <T>(x: Sample<T> | undefined): T | undefined =>
     stale(x, now, opts) ? undefined : x?.value;
-  const terms = vesselTerms(vessel, { waveHeight: nav.waveHeight?.value }, inputs.dynamics);
+  // A wave height older than staleAfter is no measurement: it counts as missing, W = 0.
+  const terms = vesselTerms(vessel, { waveHeight: fresh(nav.waveHeight) }, inputs.dynamics);
   const wl = inputs.waterLevel;
   return {
     terms,
@@ -462,9 +466,13 @@ export function evaluateLookahead(
   );
   const fps = scored.footprints;
   const assessed = degrade(classify(fps, opts, scored), m, wl, fps, noticeOf(u.chart, fps));
-  const verdict = u.capped
+  const capped = u.capped
     ? uncertainPosition(assessed, s.sigmaPos, inputs.positionReason)
     : assessed;
+  const verdict =
+    capped.state === "normal" && nav.waveHeight !== undefined && stale(nav.waveHeight, now, opts)
+      ? { ...capped, reason: [capped.reason, WAVE_STALE].filter((r) => r !== "").join("; ") }
+      : capped;
   const escapable = m.moving && !u.capped;
   const searched = inputs.escape === true && escapable;
   const escape =
