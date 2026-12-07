@@ -110,21 +110,26 @@ export class GroundingDetector {
       : undefined;
   }
 
+  /** The latched alarm, cleared once the boat has moved for CLEAR_AFTER_MS. */
+  private held(latched: string[], now: number, mono: number): GroundingCheck {
+    const last = this.sog[this.sog.length - 1];
+    const moving = last !== undefined && ageOf(last.at, now) <= FRESH_MS && last.v > MIN_SPEED;
+    this.movingSince = moving ? (this.movingSince ?? mono) : undefined;
+    if (this.movingSince !== undefined && mono - this.movingSince >= CLEAR_AFTER_MS) {
+      this.latched = undefined;
+      this.movingSince = undefined;
+      return { grounded: false, reasons: [] };
+    }
+    return { grounded: true, reasons: latched };
+  }
+
   /**
    * `now` is wall time, the samples' ages are taken at; `mono` monotonic time, the gear-change
    * quiet period and the time moving again before the latch clears are measured on.
    */
   check(now: number, draft: number | undefined, riskUnder: number, mono = now): GroundingCheck {
     if (this.latched) {
-      const last = this.sog[this.sog.length - 1];
-      const moving = last !== undefined && ageOf(last.at, now) <= FRESH_MS && last.v > MIN_SPEED;
-      this.movingSince = moving ? (this.movingSince ?? mono) : undefined;
-      if (this.movingSince !== undefined && mono - this.movingSince >= CLEAR_AFTER_MS) {
-        this.latched = undefined;
-        this.movingSince = undefined;
-        return { grounded: false, reasons: [] };
-      }
-      return { grounded: true, reasons: this.latched };
+      return this.held(this.latched, now, mono);
     }
     const drop = this.dropped(now);
     const shallow = draft === undefined ? undefined : this.shallow(now, draft, riskUnder);
