@@ -9,7 +9,7 @@ import type { DepthFeature } from "../ingest/features";
 import type { RuleFeature } from "../ingest/rule-features";
 import type { CellReach } from "./build-items";
 import { DEFAULT_BUILD, edgeZoomFor } from "./build-items";
-import { loadChartIndex } from "./chart-index";
+import { loadChartIndex, savedIndexIsCurrent } from "./chart-index";
 import type { NodeColumns, NodeStore } from "./node-store";
 import type { RootRange } from "./pyramid-build";
 import { cellsReaching } from "./pyramid-regions";
@@ -153,8 +153,16 @@ export function savedBoxIndex(
 const rectsEqual = (a: Rect, b: Rect): boolean =>
   a.minX === b.minX && a.minY === b.minY && a.maxX === b.maxX && a.maxY === b.maxY;
 
-/** The index saved in `indexDir` with each cell's reach, when built at `leafZoom`. */
+/**
+ * The index saved in `indexDir` with each cell's reach, when built at `leafZoom` by this index
+ * version. One of an older version, which `loadChartIndex` still reads while the charts are away,
+ * is not reused: its cells were read under older rules or without the unit conversion, and are
+ * read again.
+ */
 function loadSaved(indexDir: string, leafZoom: number): Omit<SavedIndex, "refs"> | undefined {
+  if (!savedIndexIsCurrent(indexDir)) {
+    return undefined;
+  }
   let saved: ReturnType<typeof loadChartIndex>;
   let reach: ReturnType<typeof readReach>;
   try {
