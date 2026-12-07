@@ -7,7 +7,8 @@ import {
   odcCharts,
   odcTilesOf,
   TILES_PROPERTY,
-  watchChartTiles
+  watchChartTiles,
+  YIELD_MS
 } from "../src/charts-provider-tiles";
 import type { Bbox } from "../src/ingest/wfs";
 import { readStagedTiles, tileBbox } from "../src/ingest/odc";
@@ -141,6 +142,45 @@ describe("Open Data Charts through Charts Provider's chartTiles", () => {
       ).rejects.toThrow("staging took over 300 s");
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  test("staging yields to the event loop by time, however many tiles that is", async () => {
+    let now = 0;
+    const clock = jest.spyOn(performance, "now").mockImplementation(() => now);
+    // Tiles read since the event loop last turned, and the most of them.
+    let since = 0;
+    let most = 0;
+    let running = true;
+    const turn = (): void => {
+      since = 0;
+      if (running) {
+        setImmediate(turn);
+      }
+    };
+    setImmediate(turn);
+    try {
+      // Each read holds the thread 3 ms, as a blank check or a re-slice does.
+      const busy: ChartTilesApi = {
+        charts: () => [chart()],
+        getTile: () => {
+          now += 3;
+          most = Math.max(most, ++since);
+          return Promise.resolve(Uint8Array.from([1]));
+        }
+      };
+      const row: Bbox = [W - 0.45, S + 1e-5, E - 1e-5, N - 1e-5];
+      const tiles = odcTilesOf(() => [busy], { tileMs: 10_000, totalMs: 300_000 });
+      const count = await tiles.stage(
+        row,
+        path.join(TMP, "busy.bin"),
+        new AbortController().signal
+      );
+      expect(count).toBeGreaterThan(32);
+      expect(most).toBeLessThanOrEqual(Math.ceil(YIELD_MS / 3));
+    } finally {
+      running = false;
+      clock.mockRestore();
     }
   });
 

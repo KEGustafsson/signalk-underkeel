@@ -115,8 +115,13 @@ export function odcCharts(
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-/** How often staging yields to the event loop, in tiles. */
-const YIELD_EVERY = 32;
+/**
+ * How long staging holds the event loop before it yields, ms. By time, not by tiles: Charts
+ * Provider's `getTile` resolves at once after synchronous work (a blank-tile check unzips and
+ * decodes the tile, a missing one is re-sliced from an ancestor in 30–300 ms), so 32 tiles
+ * between yields held the loop for hundreds of milliseconds.
+ */
+export const YIELD_MS = 8;
 
 const pause = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
@@ -245,7 +250,7 @@ export function odcTilesOf(
       const fd = fs.openSync(file, "w");
       let count = 0;
       try {
-        let since = 0;
+        let since = performance.now();
         for (const chart of charts) {
           for (const t of tilesToRead(bbox, chart.covered)) {
             halt();
@@ -265,9 +270,9 @@ export function odcTilesOf(
               writeStagedTile(fd, { ...t, data });
               count++;
             }
-            if (++since >= YIELD_EVERY) {
-              since = 0;
+            if (performance.now() - since >= YIELD_MS) {
               await pause();
+              since = performance.now();
             }
           }
         }

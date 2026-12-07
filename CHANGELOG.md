@@ -108,6 +108,8 @@ All notable changes to signalk-underkeel are documented here.
 - A WFS layer paged without a count, or whose server returns one page again or fewer features
   than it said match, fails with the reason instead of being read with features repeated or
   missing.
+- Staging Open Data Charts tiles yields to the event loop every 8 ms, not every so many tiles,
+  so a run of large tiles no longer holds Signal K's deltas back.
 
 ## [0.14.0] - 2026-12-07
 
