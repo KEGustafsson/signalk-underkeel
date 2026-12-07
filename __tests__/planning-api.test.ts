@@ -322,6 +322,37 @@ describe("planning API v1", () => {
     await expect(inSession(api, (s) => s.segment([22, 60], [29.2, 60]))).rejects.toThrow(/25 km²/);
   });
 
+  test("a window that is not finite, reversed or outside departure..until is refused", async () => {
+    const asked: number[][] = [];
+    const levels = planningApi(
+      () =>
+        deps({
+          waterLevel: (start, end) => {
+            asked.push([start, end]);
+            return { h: 0, sigma: 0.3, source: "chart-datum" };
+          }
+        }),
+      "signalk-underkeel test"
+    );
+    const a: LonLat = [22.004, 60.01];
+    const b: LonLat = [22.03, 60.01];
+    const bad = [
+      { start: NOW + HOUR / 2, end: NOW },
+      { start: Number.NaN, end: Number.NaN },
+      { start: NOW - HOUR, end: NOW },
+      { start: NOW, end: NOW + 2 * HOUR }
+    ];
+    for (const w of bad) {
+      await expect(inSession(levels, (s) => s.segment(a, b, w))).rejects.toThrow(RangeError);
+      await expect(inSession(levels, (s) => s.box(a, [22.01, 60.012], w))).rejects.toThrow(
+        RangeError
+      );
+    }
+    expect(asked).toEqual([]);
+    await inSession(levels, (s) => s.segment(a, b, { start: NOW + 60_000, end: NOW + HOUR }));
+    expect(asked).toContainEqual([NOW + 60_000, NOW + HOUR]);
+  });
+
   test("an aborted request stops at its next pause", async () => {
     const ctl = new AbortController();
     const r = await api.session({ departure: NOW, until: NOW, speed: 3 }, ctl.signal, async (s) => {

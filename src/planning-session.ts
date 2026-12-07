@@ -37,6 +37,26 @@ export interface SessionSources {
 }
 
 /**
+ * The window a query asked for, or the session's `whole` when it asked for none. A RangeError
+ * when it is not finite, ends before it starts or reaches outside `whole`: over a reversed
+ * window the lowest level is the lower of its two ends, and outside the session's window the
+ * level was not planned for.
+ */
+export function windowIn(asked: Window | undefined, whole: Window): Window {
+  if (asked === undefined) {
+    return whole;
+  }
+  const { start, end } = asked;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) {
+    throw new RangeError("window must be finite epoch ms, end not before start");
+  }
+  if (start < whole.start || end > whole.end) {
+    throw new RangeError("window must lie within the session's departure..until");
+  }
+  return asked;
+}
+
+/**
  * A session over `index`; its verdicts hold for every instant in the window of `p`. `pause`
  * yields to the event loop and rejects once the request is aborted.
  */
@@ -52,7 +72,8 @@ export function sessionFor(
   let work = 0;
   return {
     halfWidth,
-    box(sw, ne, window = whole) {
+    box(sw, ne, asked) {
+      const window = windowIn(asked, whole);
       const ring = grownBox(sw, ne, halfWidth);
       if (areaKm2(ring) > MAX_BOX_KM2) {
         throw new RangeError(`box over ${MAX_BOX_KM2} km² with its buffer`);
@@ -61,7 +82,8 @@ export function sessionFor(
       work += v.work;
       return { status: v.status, risk: v.risk, flags: v.flags, worst: v.worst };
     },
-    segment(a, b, window = whole) {
+    segment(a, b, asked) {
+      const window = windowIn(asked, whole);
       // Its corridor queries run without a pause, so a leg is bounded as a box is.
       if (((haversine(a, b) + 2 * halfWidth) * 2 * halfWidth) / 1e6 > MAX_BOX_KM2) {
         throw new RangeError(`leg corridor over ${MAX_BOX_KM2} km²`);

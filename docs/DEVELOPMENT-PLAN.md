@@ -1583,7 +1583,12 @@ session whose `segment(a, b, window?)` is `checkLeg` at the window's lowest wate
 then never riskier than the box. A box over 25 km² with its buffer, or a leg whose corridor is,
 throws RangeError: their queries run without a pause and cost about their area. A session's
 speed, cross-track limit, probability and draft are held to the `/route-check` bounds before it
-starts (400), so a non-finite probability can never pass every leg. The session counts the work
+starts (400), so a non-finite probability can never pass every leg. A query's `window` throws
+RangeError when it is not finite, ends before it starts or reaches outside the session's
+departure..until (decision, 2026-12-07, invariants 2 and 3): over a reversed window the lowest
+level was the lower of its two ends, so a trough between them was missed, and outside the
+session's window the region's level was not planned for. The planner's arrival windows
+(`plan/timing.ts` `arrivalWindow`) are clamped into departure..until. The session counts the work
 its queries do. `defaults()` gives the route check's speed, cross-track limit and probability,
 the hull's half-beam (`planningBuffer`) and, while the vessel has one, the `draft` a session
 without its own takes (the configured draft, else Signal K `design.draft.maximum`), so a planner

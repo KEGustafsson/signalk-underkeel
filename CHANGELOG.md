@@ -14,6 +14,10 @@ All notable changes to signalk-underkeel are documented here.
   class test reads it as reaching every level, P(UKC < 0) of a NaN mean or σ is 1, and a
   non-finite threshold depth or σ is refused where scoring is set up.
 
+- Planning API: a session's `box` and `segment` refuse with RangeError a `window` that is not
+  finite, ends before it starts or reaches outside the session's departure..until. A reversed
+  window was scored at the lower of its two ends and missed a low tide between them.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added
