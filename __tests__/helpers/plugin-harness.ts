@@ -1,5 +1,5 @@
 import type { Delta, ServerAPI, Update } from "@signalk/server-api";
-import type { Clock } from "../../src/monitor";
+import type { Clock } from "../../src/clock";
 
 /** A fake Signal K app, router and clock for plugin-level tests. */
 
@@ -32,6 +32,7 @@ export function fakeClock(start: number): FakeClock {
   let next = 1;
   return {
     now: () => now,
+    monotonic: () => now,
     setInterval: (f) => {
       timers.set(next, f);
       return next++;
@@ -56,6 +57,7 @@ export function intervalClock(start: number): FakeClock {
   let next = 1;
   return {
     now: () => now,
+    monotonic: () => now,
     setInterval: (f, ms) => {
       timers.set(next, { f, ms, due: now + ms });
       return next++;

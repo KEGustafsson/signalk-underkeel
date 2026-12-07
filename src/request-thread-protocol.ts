@@ -3,6 +3,7 @@ import type { RouteCheckInput } from "./engine/route-check";
 import type { OwnTrack } from "./livechart/tracks";
 import type { LevelPlan } from "./model/level-plan";
 import { levelPlanOf } from "./model/level-plan";
+import { monotonic } from "./foundation/time";
 import type { PlanningApiV1, SessionParams } from "./planning-api";
 import type { IndexMount } from "./spatial/index-mount";
 import type { NodeValues } from "./spatial/node-store";
@@ -57,7 +58,7 @@ export const abortText = (signal: AbortSignal): string =>
   isA(signal.reason, Error) ? message(signal.reason) : "request aborted";
 
 /** Milliseconds on a clock both threads read alike and that never steps back. */
-export const monotonic = (): number => performance.timeOrigin + performance.now();
+export { monotonic };
 
 /** A route check as values: what `checkRouteYielding` takes, at the instant `now`. */
 export interface Described {

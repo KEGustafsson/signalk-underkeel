@@ -49,6 +49,7 @@ export class ValuePublisher {
     private readonly keepAlive: ReadonlyMap<string, number> = new Map()
   ) {}
 
+  /** `now` is monotonic ms (`Clock.monotonic`), the keep-alives are spaced on. */
   send(values: PathValue[], now: number): void {
     const out = values.filter((v) => {
       const json = JSON.stringify(v.value);
@@ -92,6 +93,7 @@ export class StatusReporter {
 
   constructor(private readonly app: Pick<ServerAPI, "setPluginStatus" | "setPluginError">) {}
 
+  /** `now` is monotonic ms (`Clock.monotonic`), repeats are spaced on; so for `error`. */
   status(text: string, now: number): void {
     if (this.due("status", text, now)) {
       this.app.setPluginStatus(text);
@@ -117,5 +119,55 @@ export class StatusReporter {
     }
     this.last = { kind, text, words, at: now };
     return true;
+  }
+}
+
+/** The units of the look-ahead's values, published once at start. */
+export function publishUnits(app: Pick<ServerAPI, "handleMessage">, pluginId: string): void {
+  app.handleMessage(pluginId, {
+    updates: [
+      {
+        meta: [
+          { path: PATHS.clearance as Path, value: { units: "m" } },
+          { path: PATHS.clearanceSigma as Path, value: { units: "m" } },
+          { path: PATHS.risk as Path, value: { units: "ratio" } },
+          { path: PATHS.timeToShoal as Path, value: { units: "s" } },
+          { path: PATHS.escapeHeading as Path, value: { units: "rad" } },
+          { path: PATHS.waterLevel as Path, value: { units: "m" } }
+        ]
+      }
+    ]
+  });
+}
+
+/**
+ * Runs the steps of a tick so that one that throws holds back none of the others. A throw is
+ * logged once per step and distinct message; a step that runs clean again is logged anew.
+ */
+export class StepGuard {
+  /** The last message each failing step logged. */
+  private readonly faults = new Map<string, string>();
+
+  constructor(private readonly log: (message: string) => void) {}
+
+  /** Runs `step`; a throw is logged and the tick goes on. */
+  run(what: string, step: () => void): void {
+    this.value(what, step, () => undefined);
+  }
+
+  /** The value of `decide`, or of `onThrow` with the message when it throws. */
+  value<T>(what: string, decide: () => T, onThrow: (message: string) => T): T {
+    try {
+      const v = decide();
+      this.faults.delete(what);
+      return v;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (this.faults.get(what) !== message) {
+        this.faults.set(what, message);
+        this.log(`${what} failed: ${message}`);
+      }
+      return onThrow(message);
+    }
   }
 }

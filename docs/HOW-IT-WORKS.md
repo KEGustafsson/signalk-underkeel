@@ -609,6 +609,13 @@ the lowest of them for depth and the highest for bridges. A trip at Helsinki pla
 at Pargas reads Helsinki's water. Where FMI has no forecast the plan is made at chart datum and
 its legs say so (`WATER_LEVEL_FALLBACK`).
 
+A forecast or tide feed gives the level for a time on the system clock. A Raspberry Pi without
+a real-time clock or time sync can boot hours off, so the plugin compares the system clock with
+GNSS time (`navigation.datetime`): while they differ by more than 60 s, an `fmi` or
+`signalk-tide` level is the fallback above, with the reason "system clock N s ahead of GNSS
+time". Data dated more than 5 s after the system clock, as after the clock is set back, is
+stale until new data arrives.
+
 `GET /plugins/signalk-underkeel/v1/status` shows the source, the level applied, the source's
 health and the datum mapping per cell.
 

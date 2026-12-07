@@ -1329,6 +1329,28 @@ that throws keeps no input from being recorded, and an FMI update never rejects 
 the source's error). Before, a throw left `navigation.underKeel.state` and the notification at
 their last values, possibly `normal`.
 
+**Decision (clock, 2026-12-07, invariants 3 and 5).** Two clocks, `Clock.now` (wall) and
+`Clock.monotonic` (`foundation/time.ts`):
+
+- Wall time dates data: Signal K timestamps, forecasts, tide readings, expiries. Every age of
+  wall-dated data goes through `ageOf`, which reads a time more than 5 s after now as infinitely
+  old: after the clock steps back, a fix, wave height, tide reading or forecast dated ahead of it
+  is stale until a new one arrives. Before, such an age was negative and counted as fresh for the
+  size of the step.
+- Monotonic time spaces what the plugin times itself: keep-alives of the published values, the
+  notification and status repeats, the escape search's spacing and tick timing, the FMI fetch
+  interval and retries, the block cache's read retry, and the pilotage route retry. Before, a
+  step back held these for the size of the step.
+- `navigation.datetime` (GNSS time) is subscribed. Its last value is carried on the monotonic
+  clock; while the system clock differs from it by more than 60 s, a timed level (FMI, a
+  planned region's FMI points, the Signal K tide) is held back (`heldBack`): the level is the
+  marked fallback with the reason "system clock N s ahead of/behind GNSS time
+  (navigation.datetime)", on the request thread too. A manual level is not timed. Before the
+  first `navigation.datetime` nothing is checked. Reason: a Raspberry Pi without a real-time
+  clock or time sync boots on a stale clock, and a forecast or tide feed then gives the level
+  of another time with no mark. A receiver with a wrong date makes the level the fallback;
+  that is the cautious side.
+
 ### 4.9 Optional: actual-grounding detector
 
 The plugin raises `notifications.grounding` as an emergency when all of the following hold:
@@ -2018,7 +2040,8 @@ On acknowledge, Freeboard POSTs to `/acks` with:
 - the current draft is no deeper than `T_ack`;
 - the water is no worse than acknowledged (below).
 
-**Decision (2026-12-07): an acknowledgement covers only the risk it acknowledged.** An
+**Decision (acknowledged risk, 2026-12-07, invariant 3).** An acknowledgement covers only the
+risk it acknowledged. An
 acknowledgement also records the tick's threshold depth (the depth at which the mean UKC is
 zero: draft, wave allowance and margin less the level) and the shallowest finite charted depth
 of its footprints, null when none had one. It covers a later tick only while that tick's

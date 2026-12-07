@@ -13,8 +13,9 @@ import { createStatus, PATHS } from "./foundation/state";
 import type { IndexPlan } from "./index-loader";
 import { cellSources, planIndex, sourceKeys } from "./index-loader";
 import { pendingLoad, settleAtStart } from "./index-startup";
-import type { Clock } from "./monitor";
-import { Monitor, SYSTEM_CLOCK } from "./monitor";
+import type { Clock } from "./clock";
+import { SYSTEM_CLOCK } from "./clock";
+import { Monitor } from "./monitor";
 import type { FetchLike } from "./model/fmi";
 import { AckStore } from "./ack-store";
 import type { PluginConfig } from "./config";
@@ -71,7 +72,7 @@ function pilotageFor(
     () => config.lookahead,
     (m) => app.error(m)
   );
-  p.attach(c.monitor, index, () => clock.now());
+  p.attach(c.monitor, index, clock);
   return p;
 }
 

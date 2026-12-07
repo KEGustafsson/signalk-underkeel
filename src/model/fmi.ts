@@ -178,6 +178,7 @@ const NO_FETCH: FetchLike = () => Promise.reject(new Error("a copied forecast is
 export class FmiProvider implements WaterLevelProvider {
   readonly id = "fmi";
   readonly reference = "series";
+  readonly timed = true;
   private forecast?: Forecast;
   private observation?: Observation;
   private error?: string;

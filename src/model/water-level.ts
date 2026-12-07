@@ -1,5 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
+import { ageOf } from "../foundation/time";
 import type { DatumUse, LevelSeries } from "../ingest/datum";
 import type { ProviderState } from "./level-plan";
 import type { WaterLevel } from "./uncertainty";
@@ -41,6 +42,11 @@ export interface WaterLevelProvider {
    * "series": samples are above a named series and need each cell's datum.
    */
   readonly reference: "chart" | "series";
+  /**
+   * True when the levels are indexed by wall time (a forecast, a tide feed), so a wrong system
+   * clock gives the level of another time; `WaterLevelService` then holds them back.
+   */
+  readonly timed?: boolean;
   /**
    * The level at `t`: an estimate, or a bound from below where the source only knows that much
    * (the Signal K tide's next low water). The look-ahead and every depth read take it.
@@ -145,6 +151,7 @@ const TIDE_LOW_HOLD_MS = 6 * 3600 * 1000;
 export class SignalKTideProvider implements WaterLevelProvider {
   readonly id = "signalk-tide";
   readonly reference = "chart";
+  readonly timed = true;
   private now?: { h: number; at: number };
   private low?: number;
   private timeLow?: number;
@@ -257,6 +264,39 @@ function read(
     : p.levelAt(position, t, series);
 }
 
+/** What a `heldBack` provider holds (`ProviderState`): the reason and the held provider's data. */
+export interface HeldState {
+  kind: "held";
+  reason: string;
+  of: ProviderState;
+}
+
+/**
+ * `p` with its data held back for `reason`: its health is never ok, so every level read through
+ * it is the marked fallback, at no more than the last level `p` gave. Its state carries the
+ * reason, so the request thread holds the data back too.
+ */
+export function heldBack(p: WaterLevelProvider, reason: string): WaterLevelProvider {
+  return {
+    id: p.id,
+    reference: p.reference,
+    timed: p.timed,
+    levelAt: (position, t, series) => p.levelAt(position, t, series),
+    ...(p.highAt && {
+      highAt: (position: LonLat | undefined, t: number, series: LevelSeries) =>
+        p.highAt?.(position, t, series)
+    }),
+    health: (now) => ({ ok: false, lastUpdate: p.health(now).lastUpdate, message: reason }),
+    ...(p.knots && { knots: (start: number, end: number) => p.knots?.(start, end) ?? [] }),
+    ...(p.reach && { reach: () => p.reach?.() }),
+    ...(p.revision && { revision: () => p.revision?.() ?? 0 }),
+    state(): HeldState | undefined {
+      const of = p.state?.();
+      return of && { kind: "held", reason, of };
+    }
+  };
+}
+
 /** Why the provider cannot be used now, or undefined when it can. */
 function unusable(p: WaterLevelProvider, now: number): string | undefined {
   const health = p.health(now);
@@ -266,7 +306,10 @@ function unusable(p: WaterLevelProvider, now: number): string | undefined {
   if (health.lastUpdate === undefined) {
     return `water level from ${p.id}: no data`;
   }
-  const age = now - health.lastUpdate;
+  const age = ageOf(health.lastUpdate, now);
+  if (age === Infinity) {
+    return `water level from ${p.id} is dated after the system clock`;
+  }
   if (age > STALE_AFTER_MS) {
     return `water level from ${p.id} is ${Math.round(age / 60000)} min old`;
   }

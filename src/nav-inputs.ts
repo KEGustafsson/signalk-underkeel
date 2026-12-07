@@ -2,6 +2,9 @@ import type { ServerAPI } from "@signalk/server-api";
 import type { NavState, Sample } from "./engine/lookahead";
 import { navState } from "./engine/lookahead";
 import type { LonLat } from "./foundation/geo";
+import type { ResolvedVessel, VesselInputs } from "./model/vessel";
+import { resolveVessel } from "./model/vessel";
+import { FUTURE_TOLERANCE_MS } from "./foundation/time";
 
 /** Reading the subscribed navigation paths into the look-ahead's NavState. */
 
@@ -36,11 +39,27 @@ const INPUTS: Record<string, { key: keyof NavState; read: (v: unknown) => unknow
 export const INPUT_PATHS = Object.keys(INPUTS);
 
 /** Signal K timestamps from the future are clock errors; trust receipt time then. */
-const FUTURE_TOLERANCE_MS = 5000;
-
 export function sampleTime(timestamp: string | undefined, now: number): number {
   const t = timestamp ? Date.parse(timestamp) : NaN;
   return Number.isFinite(t) && t <= now + FUTURE_TOLERANCE_MS ? t : now;
+}
+
+/** The vessel from configuration, then Signal K's `design.*`. */
+export function vesselOf(
+  app: Pick<ServerAPI, "getSelfPath">,
+  config: VesselInputs["config"]
+): ResolvedVessel {
+  const draft = selfValue(app, "design.draft") as { maximum?: unknown } | undefined;
+  const length = selfValue(app, "design.length") as { overall?: unknown } | undefined;
+  return resolveVessel({
+    config,
+    signalk: {
+      draft: asNumber(draft?.maximum),
+      length: asNumber(length?.overall),
+      beam: asNumber(selfValue(app, "design.beam")),
+      airHeight: asNumber(selfValue(app, "design.airHeight"))
+    }
+  });
 }
 
 /** `getSelfPath` returns the full node; the reading is under `.value`. */

@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { project, tileSize } from "../foundation/geo";
 import { geomBounds } from "../foundation/geometry";
+import { ageOf } from "../foundation/time";
 import type { UnderKeelState } from "../foundation/state";
 import type { VesselTerms, WaterLevel } from "../model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "../model/uncertainty";
@@ -215,13 +216,26 @@ export interface LookaheadInputs {
 }
 
 function stale(sample: Sample<unknown> | undefined, now: number, opts: LookaheadOptions): boolean {
-  return sample === undefined || now - sample.at > opts.staleAfter * 1000;
+  return freshValue(sample, now, opts.staleAfter * 1000) === undefined;
+}
+
+/**
+ * The sample's value while it is at most `limitMs` old at `now`; undefined when it is older,
+ * missing, or dated ahead of the clock (`ageOf`). Every age of a navigation input goes here.
+ */
+export function freshValue<T>(
+  sample: Sample<T> | undefined,
+  now: number,
+  limitMs: number
+): T | undefined {
+  return sample && ageOf(sample.at, now) <= limitMs ? sample.value : undefined;
 }
 
 /** The reason a normal state carries while the measured wave height is stale. */
 export const WAVE_STALE = "wave height stale: no wave allowance applied";
 
-function degraded(state: UnderKeelState, reason: string): LookaheadResult {
+/** A result with no reading: `state` and `reason` only. */
+export function degraded(state: UnderKeelState, reason: string): LookaheadResult {
   return {
     state,
     reason,
@@ -358,7 +372,7 @@ function scoringFor(
   opts: LookaheadOptions
 ): Scoring {
   const fresh = <T>(x: Sample<T> | undefined): T | undefined =>
-    stale(x, now, opts) ? undefined : x?.value;
+    freshValue(x, now, opts.staleAfter * 1000);
   // A wave height older than staleAfter is no measurement: it counts as missing, W = 0.
   const terms = vesselTerms(vessel, { waveHeight: fresh(nav.waveHeight) }, inputs.dynamics);
   const wl = inputs.waterLevel;

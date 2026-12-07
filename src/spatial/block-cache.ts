@@ -1,5 +1,6 @@
 import type { Rect } from "../foundation/geo";
 import { tileKey, tileRange } from "../foundation/geo";
+import { monotonic } from "../foundation/time";
 import type { BlockReader } from "./block-reader";
 import { fileLost } from "./block-reader";
 import type { BlockSource, NodeColumns, NodeValues, StandIn } from "./node-store";
@@ -349,7 +350,7 @@ export class BlockCache implements BlockSource {
     const code = (err as NodeJS.ErrnoException).code;
     this.failures++;
     if (code !== undefined && TRANSIENT.has(code)) {
-      this.retryAt.set(key, Date.now() + RETRY_MS);
+      this.retryAt.set(key, monotonic() + RETRY_MS);
     } else {
       this.failed.set(key, (err as Error).message);
       this.fileLost ||= fileLost(err);
@@ -357,7 +358,7 @@ export class BlockCache implements BlockSource {
   }
 
   private waiting(key: number): boolean {
-    return this.failed.has(key) || (this.retryAt.get(key) ?? 0) > Date.now();
+    return this.failed.has(key) || (this.retryAt.get(key) ?? 0) > monotonic();
   }
 
   private insert(e: BlockEntry, body: Buffer): Loaded {

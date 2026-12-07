@@ -8,8 +8,8 @@ import { IntervalLevels } from "./interval-levels";
 import type { LevelSource } from "./level-over";
 import { highestOver, lowestOver } from "./level-over";
 import type { WaterLevel } from "./uncertainty";
-import type { TideState, WaterLevelProvider } from "./water-level";
-import { manualProvider, SignalKTideProvider } from "./water-level";
+import type { HeldState, TideState, WaterLevelProvider } from "./water-level";
+import { heldBack, manualProvider, SignalKTideProvider } from "./water-level";
 
 /**
  * A water-level function as plain values (plan §6, the request thread). A route check takes its
@@ -27,7 +27,7 @@ export interface ManualState {
 }
 
 /** A provider's data (`WaterLevelProvider.state`). */
-export type ProviderState = ManualState | TideState | FmiState | RegionState;
+export type ProviderState = ManualState | TideState | FmiState | RegionState | HeldState;
 
 export type LevelFn = (
   start: number,
@@ -72,6 +72,8 @@ export function providerOf(state: ProviderState): WaterLevelProvider {
       return FmiProvider.of(state);
     case "region":
       return regionProvider(state.points.map(providerOf), state.pick, state.why);
+    case "held":
+      return heldBack(providerOf(state.of), state.reason);
   }
 }
 

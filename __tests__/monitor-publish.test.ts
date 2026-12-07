@@ -1,7 +1,7 @@
 import type { Delta } from "@signalk/server-api";
 import { parseConfig } from "../src/config";
 import { SLOW_TICK_MS } from "../src/escape-search";
-import type { Clock } from "../src/monitor";
+import type { Clock } from "../src/clock";
 import { Monitor } from "../src/monitor";
 import {
   KEEP_ALIVE_MS,
@@ -38,16 +38,23 @@ interface Rig {
   flush(): void;
   /** Milliseconds each vessel lookup takes, to make a tick slow. */
   lookupMs: number;
+  /** Wall time less monotonic time, ms: set it to step the system clock. */
+  skew: number;
 }
 
 /** `index` null starts the monitor without one. */
-function rig(defer: boolean, index: ChartIndex | null = fixtureIndex(), reason?: string): Rig {
+function rig(
+  defer: boolean,
+  index: ChartIndex | null = fixtureIndex(),
+  reason?: string,
+  waterLevel: object = { source: "manual", height: 0 }
+): Rig {
   let now = T0;
   const deltas: Partial<Delta>[] = [];
   const statuses: string[] = [];
   const errors: string[] = [];
   const deferred: (() => void)[] = [];
-  const r = { lookupMs: 0 } as Rig;
+  const r = { lookupMs: 0, skew: 0 } as Rig;
   const app = {
     handleMessage: (_id: string, d: Partial<Delta>) => deltas.push(d),
     setPluginStatus: (m: string) => statuses.push(m),
@@ -60,7 +67,8 @@ function rig(defer: boolean, index: ChartIndex | null = fixtureIndex(), reason?:
     }
   };
   const clock: Clock = {
-    now: () => now,
+    now: () => now + r.skew,
+    monotonic: () => now,
     setInterval: () => 1,
     clearInterval: () => undefined,
     ...(defer
@@ -70,7 +78,7 @@ function rig(defer: boolean, index: ChartIndex | null = fixtureIndex(), reason?:
         }
       : {})
   };
-  const config = parseConfig({ waterLevel: { source: "manual", height: 0 } });
+  const config = parseConfig({ waterLevel });
   const monitor = new Monitor(
     app as never,
     "signalk-underkeel",
@@ -319,6 +327,78 @@ describe("wave height", () => {
       r.tick();
     }
     expect(r.monitor.waveHeight()).toBeUndefined();
+  });
+});
+
+describe("clock", () => {
+  const datetime = (iso: number) =>
+    ({
+      updates: [{ values: [{ path: "navigation.datetime", value: new Date(iso).toISOString() }] }]
+    }) as unknown as Delta;
+  const tide = (h: number, at: number) =>
+    ({
+      updates: [
+        {
+          timestamp: new Date(at).toISOString(),
+          values: [{ path: "environment.tide.heightNow", value: h }]
+        }
+      ]
+    }) as unknown as Delta;
+  const state = (r: Rig) => lastValue(r.deltas, "navigation.underKeel.state");
+
+  test("after the clock steps back, a fix dated ahead of it is stale and the keep-alive goes on", () => {
+    const r = rig(false);
+    r.tick(navDelta(22.003, 60.0125, 0, T0 + 1000));
+    expect(state(r)).toBe("normal");
+    // GNSS or NTP sets the clock back an hour; no new fix arrives.
+    r.skew = -3600_000;
+    r.tick();
+    expect(state(r)).toBe("unknown");
+    expect(r.monitor.heading()).toBeUndefined();
+    // Unchanged, the state still goes out at its keep-alive.
+    r.deltas.length = 0;
+    for (let i = 0; i < LIVENESS_KEEP_ALIVE_MS / 1000; i++) {
+      r.tick();
+    }
+    expect(sent(r.deltas, "navigation.underKeel.state")).toBe(1);
+  });
+
+  test("a tide level is held back while the system clock is over 60 s off GNSS time", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    const level = () => {
+      const l = r.monitor.waterLevel();
+      return [l.h, l.degraded];
+    };
+    r.tick(tide(0.4, T0 + 1000));
+    expect(level()).toEqual([0.4, undefined]);
+    // GNSS time 61 s behind the system clock.
+    r.tick(datetime(T0 + 2000 - 61_000));
+    expect(r.monitor.waterLevel().degraded).toBe(
+      "water level from signalk-tide: system clock 61 s ahead of GNSS time (navigation.datetime)"
+    );
+    // The clock set to GNSS time passes at once, with no new navigation.datetime.
+    r.skew = -61_000;
+    r.tick(tide(0.4, T0 + 4000 - 61_000));
+    expect(level()).toEqual([0.4, undefined]);
+    // Within 60 s it is no reason.
+    r.tick(datetime(T0 + 5000 - 61_000 + 59_000));
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+  });
+
+  test("a level that is not timed is not held back for the clock", () => {
+    const r = rig(false);
+    r.tick(datetime(T0 + 1000 + 3600_000));
+    expect(r.monitor.waterLevel()).toEqual({ h: 0, sigma: 0.1, source: "manual" });
+  });
+
+  test("a tide level dated after the system clock is the marked fallback", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.tick(tide(0.4, T0 + 1000));
+    r.skew = -3600_000;
+    r.tick();
+    expect(r.monitor.waterLevel().degraded).toBe(
+      "water level from signalk-tide is dated after the system clock"
+    );
   });
 });
 

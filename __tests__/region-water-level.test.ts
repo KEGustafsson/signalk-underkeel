@@ -65,10 +65,17 @@ function fmi(cm: (p: LonLat) => number | undefined, asked: LonLat[] = []): Fetch
   };
 }
 
+/** The services' monotonic clock, ms; `at` moves it with the wall time a test passes. */
+let mono = NOW;
+const at = (t: number): number => (mono = t);
+beforeEach(() => {
+  mono = NOW;
+});
+
 /** A service on FMI with the vessel's forecast fetched at Pargas. */
 async function service(fetch: FetchLike, interval = 600): Promise<WaterLevelService> {
   const config = parseConfig({ waterLevel: { source: "fmi", updateInterval: interval } });
-  const s = new WaterLevelService(config, index, fetch);
+  const s = new WaterLevelService(config, index, fetch, () => mono);
   s.refresh(PARGAS, NOW);
   for (let i = 0; i < 5; i++) {
     await new Promise((r) => setImmediate(r));
@@ -220,9 +227,9 @@ describe("a planned region's water level", () => {
     );
     asked.length = 0;
     await s.area(HELSINKI, NOW);
-    await s.area(HELSINKI, NOW + 5 * 60_000);
+    await s.area(HELSINKI, at(NOW + 5 * 60_000));
     expect(asked).toHaveLength(1);
-    await s.area(HELSINKI, NOW + 11 * 60_000);
+    await s.area(HELSINKI, at(NOW + 11 * 60_000));
     expect(asked).toHaveLength(2);
   });
 
@@ -272,7 +279,7 @@ describe("a planned region's water level", () => {
     const first = await s.area(HELSINKI, NOW);
     expect(first?.over(NOW, NOW + HOUR, NOW).h).toBeCloseTo(0.1);
     cm = 50;
-    await s.area(HELSINKI, NOW + 11 * 60_000);
+    await s.area(HELSINKI, at(NOW + 11 * 60_000));
     // The same sources serve the first region: it reads the forecast as it is now.
     expect(first?.over(NOW + HOUR, NOW + 2 * HOUR, NOW + 11 * 60_000).h).toBeCloseTo(0.5);
   });

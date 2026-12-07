@@ -4,7 +4,8 @@ import type { PluginConfig } from "./config";
 import type { BuildPlan, IndexLoad, IndexPlan, ReadPlan } from "./index-loader";
 import { BUILDING_REASON, builtLoad, failedLoad, LOADING_REASON, savedLoad } from "./index-loader";
 import { startLivechart } from "./livechart-service";
-import type { Clock, Monitor } from "./monitor";
+import type { Clock } from "./clock";
+import type { Monitor } from "./monitor";
 import { loadChartIndexAsync } from "./spatial/chart-index";
 import type { IndexBuilder, WfsService } from "./wfs-service";
 

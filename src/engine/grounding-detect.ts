@@ -1,3 +1,5 @@
+import { ageOf } from "../foundation/time";
+
 /**
  * Optional actual-grounding detector (plan §4.9), off by default. It is the
  * only code path that writes `notifications.grounding` (safety invariant
@@ -79,7 +81,7 @@ export class GroundingDetector {
 
   private dropped(now: number): string | undefined {
     const last = this.sog[this.sog.length - 1];
-    if (!last || now - last.at > FRESH_MS) {
+    if (!last || ageOf(last.at, now) > FRESH_MS) {
       return undefined;
     }
     const before = this.sog.filter((s) => last.at - s.at <= DROP_WINDOW_MS && s.v >= MIN_SPEED);
@@ -90,7 +92,11 @@ export class GroundingDetector {
   }
 
   private shallow(now: number, draft: number, riskUnder: number): string | undefined {
-    if (this.depth && now - this.depth.at <= FRESH_MS && this.depth.v <= draft + DEPTH_MARGIN) {
+    if (
+      this.depth &&
+      ageOf(this.depth.at, now) <= FRESH_MS &&
+      this.depth.v <= draft + DEPTH_MARGIN
+    ) {
       return `depth ${this.depth.v.toFixed(1)} m against draft ${draft.toFixed(1)} m`;
     }
     return riskUnder >= RISK_UNDER
@@ -101,7 +107,7 @@ export class GroundingDetector {
   check(now: number, draft: number | undefined, riskUnder: number): GroundingCheck {
     if (this.latched) {
       const last = this.sog[this.sog.length - 1];
-      const moving = last !== undefined && now - last.at <= FRESH_MS && last.v > MIN_SPEED;
+      const moving = last !== undefined && ageOf(last.at, now) <= FRESH_MS && last.v > MIN_SPEED;
       this.movingSince = moving ? (this.movingSince ?? now) : undefined;
       if (this.movingSince !== undefined && now - this.movingSince >= CLEAR_AFTER_MS) {
         this.latched = undefined;
@@ -112,8 +118,8 @@ export class GroundingDetector {
     }
     const drop = this.dropped(now);
     const shallow = draft === undefined ? undefined : this.shallow(now, draft, riskUnder);
-    const quietGear = now - this.gearAt > GEAR_QUIET_MS;
-    const imu = this.opts.imuPath ? now - this.spikeAt <= FRESH_MS : true;
+    const quietGear = ageOf(this.gearAt, now) > GEAR_QUIET_MS;
+    const imu = this.opts.imuPath ? ageOf(this.spikeAt, now) <= FRESH_MS : true;
     if (drop && shallow && quietGear && imu) {
       this.latched = [drop, shallow, ...(this.opts.imuPath ? ["deceleration spike"] : [])];
       return { grounded: true, reasons: this.latched };

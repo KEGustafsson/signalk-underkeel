@@ -51,6 +51,13 @@ All notable changes to signalk-underkeel are documented here.
   covered a 1 m spot in the same polygon, a shallower living-chart sounding or a later wave
   allowance. Acknowledgements saved before this change are dropped on load; acknowledge again.
 
+- After the system clock steps back, a fix, wave height, tide reading or FMI forecast dated
+  ahead of it is stale instead of fresh for the size of the step, and keep-alives, notification
+  repeats, FMI fetches and read retries go on: they are timed on a monotonic clock.
+- `navigation.datetime` is subscribed: while the system clock differs from GNSS time by more
+  than 60 s, an FMI or Signal K tide level is the marked fallback with the reason, since it would
+  be the level of another time.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

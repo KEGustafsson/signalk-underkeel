@@ -8,7 +8,7 @@ import { legAt, offset, ON_ROUTE, pilotageVerdict } from "../../src/engine/pilot
 import type { LonLat } from "../../src/foundation/geo";
 import { PATHS } from "../../src/foundation/state";
 import type { IntegrityResult } from "../../src/model/integrity";
-import type { Clock } from "../../src/monitor";
+import type { Clock } from "../../src/clock";
 import { Monitor } from "../../src/monitor";
 import {
   PilotageService,
@@ -235,6 +235,7 @@ describe("the pilotage watch", () => {
       let now = Date.parse("2026-11-22T12:00:00Z");
       const clock: Clock = {
         now: () => now,
+        monotonic: () => now,
         setInterval: () => 1,
         clearInterval: () => undefined,
         defer: (fn) => fn,
@@ -260,7 +261,7 @@ describe("the pilotage watch", () => {
         () => config.lookahead,
         () => undefined
       );
-      s.attach(monitor, () => index, clock.now);
+      s.attach(monitor, () => index, clock);
       monitor.start();
       const hdop = (v: number) => ({
         updates: [
@@ -307,7 +308,8 @@ describe("the pilotage watch", () => {
           index,
           position: { value: p, at: t },
           hull: 1.25,
-          now: t
+          now: t,
+          mono: t
         });
       at(ON_LINE, 1, NOW);
       await flush();
@@ -329,7 +331,8 @@ describe("the pilotage watch", () => {
         index,
         position: { value: ON_LINE, at: NOW },
         hull: 1.25,
-        now: NOW + 60_000
+        now: NOW + 60_000,
+        mono: NOW + 60_000
       });
       expect(sent.slice(before).every((d) => d.value.state === "normal")).toBe(true);
       at(ON_LINE, 7, NOW + 61_000);

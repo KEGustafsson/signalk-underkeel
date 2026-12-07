@@ -1,4 +1,5 @@
 import type { LonLat } from "../foundation/geo";
+import { ageOf } from "../foundation/time";
 import type { LevelSeries } from "../ingest/datum";
 import type { ProviderState } from "./level-plan";
 import type { LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
@@ -71,6 +72,7 @@ export function regionProvider(
 ): WaterLevelProvider {
   return {
     id: "fmi",
+    timed: true,
     reference: "series",
     levelAt(_position: LonLat | undefined, t: number, series: LevelSeries) {
       let out: LevelSample | undefined;
@@ -104,9 +106,11 @@ export function regionProvider(
           message: `a point of the planned region: ${lost.message ?? "no data"}`
         };
       }
-      // As old as its oldest forecast: the region's level is stale once any of them is.
+      // As old as its oldest forecast (one dated after the clock is the oldest, `ageOf`): the
+      // region's level is stale once any of them is.
       const updates = points.map((p) => p.health(now).lastUpdate ?? -Infinity);
-      return { ok: true, lastUpdate: Math.min(...updates) };
+      const oldest = updates.reduce((a, b) => (ageOf(b, now) > ageOf(a, now) ? b : a));
+      return { ok: true, lastUpdate: oldest };
     },
     knots(start: number, end: number): number[] {
       return [...new Set(points.flatMap((p) => p.knots?.(start, end) ?? []))];

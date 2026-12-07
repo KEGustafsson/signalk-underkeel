@@ -28,7 +28,8 @@ import { reduce } from "./livechart/soundings";
 import type { NodeStore } from "./spatial/node-store";
 import { tileKey } from "./foundation/geo";
 import type { PluginConfig } from "./config";
-import type { Clock, Monitor } from "./monitor";
+import type { Clock } from "./clock";
+import type { Monitor } from "./monitor";
 import type { ChartIndex } from "./spatial/chart-index";
 
 /**

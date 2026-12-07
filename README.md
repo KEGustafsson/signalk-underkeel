@@ -260,8 +260,10 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   marked, where FMI has no forecast.
 
 A source that stops updating falls back to chart datum, or to its last level when that was
-lower, with a wider σ. While the level is a fallback the state is at least `alert` with the
-reason, and route legs are `unverified`.
+lower, with a wider σ. So does `fmi` or `signalk-tide` while the system clock differs from GNSS
+time (`navigation.datetime`) by more than 60 s, since its level would be for another time.
+While the level is a fallback the state is at least `alert` with the reason, and route legs are
+`unverified`.
 
 ## What you see
 
