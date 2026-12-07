@@ -124,11 +124,13 @@ const HEIGHT_UNITS: ReadonlyMap<number, number> = new Map([
   [1, 1],
   [2, 0.3048]
 ]);
-/**
- * Attributes in the cell's depth units. SOUACC is left as given: read in metres it is never
- * narrower than the accuracy stated in feet or fathoms.
- */
+/** Attributes in the cell's depth units. */
 const DEPTH_ATTRIBUTES = ["DRVAL1", "DRVAL2", "VALSOU", "DEPTH", "VALDCO"] as const;
+/**
+ * The sounding accuracy, also in depth units: converted from fathoms, and left as given in feet,
+ * where read as metres it is wider than stated, never narrower.
+ */
+const ACCURACY_ATTRIBUTE = "SOUACC";
 /** Attributes in the cell's height units: clearances and elevations. */
 const HEIGHT_ATTRIBUTES = ["VERCLR", "VERCCL", "VERCSA", "VERCOP", "HEIGHT", "ELEVAT"] as const;
 
@@ -149,6 +151,29 @@ export function unitsOf(props: Record<string, unknown>, name: string): Units {
     );
   }
   return { depth, height };
+}
+
+/**
+ * Throws when an `M_UNIT` area of the cell states depth or height units (`DUNITS`, `HUNITS`) other
+ * than its DSID's: the cell-wide conversion would read that area's values in the wrong units.
+ */
+export function checkLocalUnits(
+  areas: GeoJsonFeatureCollection | undefined,
+  u: Units,
+  name: string
+): void {
+  for (const f of areas?.features ?? []) {
+    const duni = numeric(f.properties?.DUNITS);
+    const huni = numeric(f.properties?.HUNITS);
+    if (
+      (duni !== undefined && DEPTH_UNITS.get(duni) !== u.depth) ||
+      (huni !== undefined && HEIGHT_UNITS.get(huni) !== u.height)
+    ) {
+      throw new Error(
+        `cell ${name}: an M_UNIT area states depth units DUNITS ${duni ?? "-"} or height units HUNITS ${huni ?? "-"} other than the DSID's; units by area are not read`
+      );
+    }
+  }
 }
 
 function scaled(v: unknown, k: number): unknown {
@@ -177,6 +202,7 @@ function inMetres(collection: GeoJsonFeatureCollection, u: Units): GeoJsonFeatur
     for (const a of DEPTH_ATTRIBUTES) {
       props[a] = scaled(props[a], u.depth);
     }
+    props[ACCURACY_ATTRIBUTE] = scaled(props[ACCURACY_ATTRIBUTE], Math.max(1, u.depth));
     for (const a of HEIGHT_ATTRIBUTES) {
       props[a] = scaled(props[a], u.height);
     }
@@ -189,6 +215,9 @@ function inMetres(collection: GeoJsonFeatureCollection, u: Units): GeoJsonFeatur
   });
   return { ...collection, features };
 }
+
+/** The meta layer of areas whose units differ from the DSID's. */
+export const UNITS_LAYER = "M_UNIT";
 
 /** A missing directory is an error, as is one without M_COVR coverage. */
 export function readCellDirectory(dir: string, cellRef: number, bandOverride?: number): ReadCell {
@@ -212,6 +241,7 @@ export function readCellLayers(
 ): ReadCell {
   const partial = cellInfoFrom(layers, fallbackName);
   const units = unitsOf(layers("DSID")?.features[0]?.properties ?? {}, partial.name);
+  checkLocalUnits(layers(UNITS_LAYER), units, partial.name);
   // Every layer read below is in metres.
   const metric: CellLayers = (layer) => {
     const read = layers(layer);

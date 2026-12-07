@@ -487,7 +487,12 @@ feature is parsed (`ingest/cell-reader.ts`): depths (`DRVAL1`, `DRVAL2`, `VALSOU
 `VALDCO` and a sounding's third coordinate) in feet (3) or fathoms and fractions (4), heights
 (`VERCLR`, `VERCCL`, `VERCSA`, `VERCOP`, `HEIGHT`, `ELEVAT`) in feet (2). A cell in fathoms and
 feet (DUNI 2), or in units S-57 does not list, is refused with the reason: read as fathoms such a
-value can be deeper than charted. `SOUACC` stays as given, never narrower than stated. An ENC
+value can be deeper than charted. `SOUACC`, in depth units too, is converted from fathoms and
+left as given in feet, where read as metres it is wider than stated. A cell with an `M_UNIT`
+area whose `DUNITS` or `HUNITS` differ from the DSID's is refused with the reason: the
+cell-wide conversion would read that area in the wrong units. A saved index of an older
+version is not reused by a build (`build-reuse.ts`), so cells saved before the conversion are
+read again. An ENC
 states metres; the cells directory takes any S-57 file, and before, a cell in feet read 3.3
 times too deep and its bridges 3.3 times too high.
 

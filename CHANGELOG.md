@@ -39,7 +39,10 @@ All notable changes to signalk-underkeel are documented here.
 
 - A cell whose DSID states depths in feet or fathoms, or heights in feet, is read in metres;
   before, a cell in feet read 3.3 times too deep. A cell in fathoms and feet, or in units S-57
-  does not list, is refused with the reason.
+  does not list, is refused with the reason, as is a cell whose `M_UNIT` areas state other
+  units than its DSID. A sounding accuracy (`SOUACC`) in fathoms is read in metres.
+- A rebuild no longer reuses cells or tiles from a saved index of an older version: their
+  depths were read before the unit conversion and their rules without conveyors.
 - Conveyors and aerial cableways (`CONVYR`) are held to the boat's air height like bridges and
   overhead cables.
 
