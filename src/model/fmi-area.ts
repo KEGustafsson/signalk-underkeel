@@ -75,7 +75,11 @@ export function regionProvider(
     levelAt(_position: LonLat | undefined, t: number, series: LevelSeries) {
       let out: LevelSample | undefined;
       for (const p of points) {
-        const s = p.levelAt(undefined, t, series);
+        // The highest takes each point's bound from above where it gives one.
+        const s =
+          pick === "high" && p.highAt
+            ? p.highAt(undefined, t, series)
+            : p.levelAt(undefined, t, series);
         if (!s) {
           return undefined;
         }

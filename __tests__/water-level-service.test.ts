@@ -138,7 +138,7 @@ describe("the level over an interval, kept by the service", () => {
 });
 
 describe("water-level service", () => {
-  test("the Signal K tide source reads heightNow, heightLow and timeLow", () => {
+  test("the Signal K tide source reads heightNow, the next low and the next high water", () => {
     const s = new WaterLevelService(
       parseConfig({ waterLevel: { source: "signalk-tide" } }),
       undefined,
@@ -147,9 +147,12 @@ describe("water-level service", () => {
     expect(s.paths()).toEqual([
       "environment.tide.heightNow",
       "environment.tide.heightLow",
-      "environment.tide.timeLow"
+      "environment.tide.timeLow",
+      "environment.tide.heightHigh",
+      "environment.tide.timeHigh"
     ]);
     expect(s.record("environment.tide.timeLow", new Date(NOW).toISOString(), NOW)).toBe(true);
+    expect(s.record("environment.tide.timeHigh", new Date(NOW).toISOString(), NOW)).toBe(true);
   });
 
   test("with no source the level is degraded on a mean-water chart, not on a low-water one", () => {

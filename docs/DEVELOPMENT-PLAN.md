@@ -923,6 +923,13 @@ and `h = 0` would then assume more water than was last observed.
   `heightLow` applies until 6 h past `timeLow`, when the next flood has turned. Without
   `timeLow` that bound ends 6 h after the reading, since the low may be due at once. Without
   `heightLow`, or past the bound, there is no level and the engine falls back.
+- What passes overhead takes a provider's bound from above (`highAt`; decision, 2026-12-07):
+  `signalk-tide` reads `heightHigh` and `timeHigh` too, and gives `heightNow` within its 5 min,
+  then the higher of `heightNow` and `heightHigh` until 6 h past `timeHigh`. Without `heightHigh`,
+  or past the bound, it gives no value, so the highest water is degraded and a clearance is held
+  to the 2 m of an unknown rise. Before, `highestWaterLevel` read `levelAt`, the lower bound, and
+  took the next low water as the highest: with heightNow 0.5 m and heightLow 0.3 m it gave 0.3 m.
+  FMI and manual levels are estimates and serve both ways.
 - Route checks take the lowest level over each leg's ETA interval at both of its ends, sampled
   every 10 minutes and at every FMI forecast point inside it. FMI answers only within 30 km of
   the point its forecast was fetched for, so a leg farther from the vessel gets the chart-datum
@@ -1637,8 +1644,8 @@ route check, a box or a leg queries, and its status can only worsen the depth st
   rise above the clearance's datum, it must be at least the air height plus the air margin
   (`vessel.airMargin`, 0.5 m unless set, 0–10 m), else `fail`
   with `AIR_DRAFT`. The datum is the object's own `VERDAT`, else its cell's vertical datum; a
-  cell with datum areas of its own gives none. The rise is 0 above HAT (VERDAT 30) or the highest
-  water level (28), 0.5 m above a mean or spring high water datum (16, 17, 18, 20, 21, 29), and on
+  cell with datum areas of its own gives none. The rise is 0 above HAT (VERDAT 30), 0.5 m above a
+  high water datum (16, 17, 18, 20, 21, 28, 29), and on
   heights on the cell's sounding datum the highest water over the window above chart datum plus
   2σ (`highestWaterLevel`, each cell datum taken on its own, rounded up in the departure window).
   A clearance with no datum stated, the object's or its cell's, is held to that same highest
@@ -1654,6 +1661,12 @@ route check, a box or a leg queries, and its status can only worsen the depth st
   not known: it is taken as 2 m, so a clearance below the air height plus the margin plus 2 m is
   `unverified` with `CLEARANCE_UNKNOWN`, as is an object with no clearance, and a higher one
   passes marked `CLEARANCE_RISE_ASSUMED`, never silently.
+  Decision (high water datums, 2026-12-07): the 0.5 m rise above a high water datum is an
+  assumption no chart states, so a leg it passes is marked `CLEARANCE_RISE_ASSUMED` too (no
+  status changes); before it was `ok` with no flag. In macrotidal water the highest tide stands
+  more than 0.5 m above MHW. VERDAT 28 is S-57's higher high water large tide, a high water
+  datum, not a highest one: it takes the 0.5 m rise and the flag, where it took 0 before. The
+  0.5 m value stays: the cells carry nothing to bound it by.
 - **Restricted areas.** `RESTRN` 7 (entry prohibited) fails with `ENTRY_PROHIBITED`; 8 and 14 are
   named (`ENTRY_RESTRICTED`, `AREA_TO_BE_AVOIDED`) and change nothing.
 - **Traffic lanes.** A leg in a `TSSLPT` whose rhumb-line course, as the chart draws it, is within

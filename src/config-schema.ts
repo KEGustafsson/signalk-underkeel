@@ -25,7 +25,7 @@ const ADVISORY =
 const FOLLOWS_STYLE = "Empty follows the warning style.";
 
 const SOURCE_DESCRIPTION =
-  "none: chart datum with σ 0.3 m. On charts whose datum is not low water (Finnish VERDAT 3, 19 and 26) the level is marked as a guess and the look-ahead is never normal; choose fmi there. manual: the height below; signalk-tide: environment.tide.heightNow, heightLow and timeLow; fmi: Finnish Meteorological Institute forecast and tide gauges (needs internet)";
+  "none: chart datum with σ 0.3 m. On charts whose datum is not low water (Finnish VERDAT 3, 19 and 26) the level is marked as a guess and the look-ahead is never normal; choose fmi there. manual: the height below; signalk-tide: environment.tide.heightNow, heightLow, timeLow, heightHigh and timeHigh; fmi: Finnish Meteorological Institute forecast and tide gauges (needs internet)";
 
 /** A boolean field `key` that adds `fields` to its object while true. */
 function whenOn(key: string, fields: Json): Json {

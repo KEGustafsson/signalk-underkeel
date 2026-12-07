@@ -27,6 +27,14 @@ All notable changes to signalk-underkeel are documented here.
   at the marked fallback level (legs `unverified`), not at the level of the region's other
   points; only a point FMI refused (no forecast there) is left out.
 
+- With the Signal K tide source, bridges and cables are held to the next high water
+  (`environment.tide.heightHigh` and `timeHigh`, now subscribed), not to the next low water;
+  without a high water the rise above a clearance is not known and the leg is marked so. Before,
+  the "highest water" was the lower of heightNow and heightLow.
+- A clearance above a high water datum (VERDAT 16, 17, 18, 20, 21, 28, 29) passes marked
+  `CLEARANCE_RISE_ASSUMED`, since its 0.5 m rise is assumed; before it passed with no flag.
+  VERDAT 28 (higher high water large tide) takes that rise; before it took none.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

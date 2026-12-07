@@ -28,11 +28,16 @@ export interface RuleVerdict {
  * default (`vessel.airMargin`, `DEFAULT_DYNAMICS`).
  */
 export const AIR_MARGIN = DEFAULT_DYNAMICS.airMargin;
-/** VERDAT codes of datums the water does not rise above: HAT, the highest water level (inland). */
-const HIGHEST_DATUMS = new Set([30, 28]);
-/** VERDAT codes of high-water datums the water can rise above, by up to `HIGH_WATER_RISE`. */
-const HIGH_WATER_DATUMS = new Set([16, 17, 18, 20, 21, 29]);
-/** How far the water may rise above a mean high water datum, metres. */
+/** VERDAT codes of datums the water does not rise above: HAT. */
+const HIGHEST_DATUMS = new Set([30]);
+/**
+ * VERDAT codes of high-water datums the water can rise above: MHW (16), MHWS (17), HW (18), HWS
+ * (20), MHHW (21), higher high water large tide (28), nearly highest high water (29). The rise
+ * is assumed to be `HIGH_WATER_RISE` and the leg is marked `CLEARANCE_RISE_ASSUMED` (decision,
+ * 2026-12-07): the highest tide stands above them by an amount no chart states.
+ */
+const HIGH_WATER_DATUMS = new Set([16, 17, 18, 20, 21, 28, 29]);
+/** How far the water is assumed to rise above a high water datum, metres. */
 const HIGH_WATER_RISE = 0.5;
 /**
  * How far the water may stand above a clearance's datum when nothing bounds it, metres: the
@@ -116,25 +121,31 @@ function clearanceDatum(f: RuleFeature, cell: CellInfo | undefined): number | un
   return cell?.datumAreas === undefined ? cell?.verticalDatum : undefined;
 }
 
+/** A rise above a clearance's datum, metres, and whether it is assumed rather than bounded. */
+interface Rise {
+  m: number;
+  assumed: boolean;
+}
+
 /**
- * How far the water may stand above `vdat`, the datum a clearance is given from, metres, or
- * undefined when it cannot be told: the level is a fallback, or on another datum than the cell's
- * depths.
+ * How far the water may stand above `vdat`, the datum a clearance is given from, or undefined
+ * when it cannot be told: the level is a fallback, or on another datum than the cell's depths.
  */
 function rise(
   vdat: number,
   cell: CellInfo | undefined,
   hw: WaterLevel | undefined
-): number | undefined {
+): Rise | undefined {
   if (HIGHEST_DATUMS.has(vdat)) {
-    return 0;
+    return { m: 0, assumed: false };
   }
   if (HIGH_WATER_DATUMS.has(vdat)) {
-    return HIGH_WATER_RISE;
+    return { m: HIGH_WATER_RISE, assumed: true };
   }
   // Heights and depths on one datum: the level above chart datum is the rise above the clearance's.
   const same = (cell?.soundingDatum ?? cell?.verticalDatum) === vdat;
-  return same ? levelRise(hw) : undefined;
+  const m = same ? levelRise(hw) : undefined;
+  return m === undefined ? undefined : { m, assumed: false };
 }
 
 /** The highest water above chart datum with 2σ, or undefined when the level is a fallback. */
@@ -174,9 +185,10 @@ function clearanceVerdict(
       ? { status: "unverified", flags: ["CLEARANCE_UNKNOWN"] }
       : { status: "ok", flags: ["CLEARANCE_RISE_ASSUMED"] };
   }
-  return f.clearance - up < needed
-    ? { status: "fail", flags: ["AIR_DRAFT"] }
-    : { status: "ok", flags: [] };
+  if (f.clearance - up.m < needed) {
+    return { status: "fail", flags: ["AIR_DRAFT"] };
+  }
+  return { status: "ok", flags: up.assumed ? ["CLEARANCE_RISE_ASSUMED"] : [] };
 }
 
 function areaVerdict(f: RuleFeature): RuleVerdict {

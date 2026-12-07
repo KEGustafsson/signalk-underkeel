@@ -1,9 +1,11 @@
 import type { CellInfo } from "../../src/ingest/cells";
 import { datumUses, DEFAULT_DATUMS, UNKNOWN_DATUM_SIGMA } from "../../src/ingest/datum";
 import type { LevelSample, WaterLevelProvider } from "../../src/model/water-level";
+import { providerOf } from "../../src/model/level-plan";
 import {
   CHART_DATUM,
   CHART_DATUM_SIGMA,
+  highestWaterLevel,
   lowestWaterLevel,
   manualProvider,
   resolveWaterLevel,
@@ -300,6 +302,32 @@ describe("Signal K tide provider", () => {
     p.record("environment.tide.heightLow", 0.5, NOW);
     expect(resolveWaterLevel(p, [], undefined, NOW + 5 * HOUR, NOW).h).toBe(0.5);
     expect(resolveWaterLevel(p, [], undefined, NOW + 7 * HOUR, NOW).degraded).toMatch(/no value/);
+  });
+
+  test("the highest water is never below heightNow, and has no value past the hold without heightHigh", () => {
+    const p = new SignalKTideProvider(0.1);
+    p.record("environment.tide.heightNow", 0.5, NOW);
+    p.record("environment.tide.heightLow", 0.3, NOW);
+    p.record("environment.tide.timeLow", new Date(NOW + HOUR).toISOString(), NOW);
+    const high = highestWaterLevel(p, [], undefined, NOW, NOW + 6 * HOUR, NOW);
+    expect(high.source).toBe("fallback");
+    expect(high.degraded).toMatch(/no value/);
+    // Within the hold heightNow bounds it from above as well as below.
+    expect(highestWaterLevel(p, [], undefined, NOW, NOW + 60000, NOW)).toMatchObject({ h: 0.5 });
+    p.record("environment.tide.heightHigh", 2.4, NOW);
+    p.record("environment.tide.timeHigh", new Date(NOW + 4 * HOUR).toISOString(), NOW);
+    expect(highestWaterLevel(p, [], undefined, NOW, NOW + 6 * HOUR, NOW)).toEqual({
+      h: 2.4,
+      sigma: 0.1,
+      source: "signalk-tide"
+    });
+    // The depth reading keeps the low water; the request thread's copy reads both alike.
+    expect(lowestWaterLevel(p, [], undefined, NOW, NOW + 6 * HOUR, NOW).h).toBe(0.3);
+    const copy = providerOf(p.state());
+    expect(highestWaterLevel(copy, [], undefined, NOW, NOW + 6 * HOUR, NOW).h).toBe(2.4);
+    // Past six hours after the next high water nothing bounds it.
+    const late = highestWaterLevel(p, [], undefined, NOW + 11 * HOUR, NOW + 12 * HOUR, NOW);
+    expect(late.degraded).toMatch(/no value/);
   });
 
   test("a stale negative reading falls back to that reading", () => {

@@ -173,6 +173,20 @@ describe("air height under a bridge", () => {
     expect(leg(mhws, input({}, 17.2))?.status).toBe("fail");
   });
 
+  test("the rise above a high-water datum is assumed, never silent; VERDAT 28 is one", () => {
+    for (const verdat of [16, 17, 18, 20, 21, 28, 29]) {
+      const high = withRules([bridge(18)], verdat);
+      expect(leg(high, input({ highWater: () => level(9) }, 17))).toMatchObject({
+        status: "ok",
+        flags: expect.arrayContaining(["CLEARANCE_RISE_ASSUMED"])
+      });
+      expect(leg(high, input({}, 17.2))?.status).toBe("fail");
+    }
+    expect(leg(withRules([bridge(18)], 30), input({}, 17))?.flags).not.toContain(
+      "CLEARANCE_RISE_ASSUMED"
+    );
+  });
+
   test("the planning API's box under the bridge fails for the mast at high water", () => {
     const ring = corridorRing([22.016, 60.01], [22.018, 60.01], 30);
     const box = (h: number) =>

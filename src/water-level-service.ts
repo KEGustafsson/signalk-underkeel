@@ -58,7 +58,9 @@ export interface RegionLevels {
 export const TIDE_PATHS = [
   "environment.tide.heightNow",
   "environment.tide.heightLow",
-  "environment.tide.timeLow"
+  "environment.tide.timeLow",
+  "environment.tide.heightHigh",
+  "environment.tide.timeHigh"
 ] as const;
 
 /** What `GET /status` reports about the water level. */

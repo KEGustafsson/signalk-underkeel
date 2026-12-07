@@ -246,7 +246,9 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   the source to set: `fmi` in Finnish waters, otherwise `signalk-tide` or `manual`.
 - `manual`: a fixed height above chart datum with its σ.
 - `signalk-tide`: `environment.tide.heightNow` for 5 minutes after each reading, then the
-  lower of it and `heightLow` until 6 h past `timeLow`.
+  lower of it and `heightLow` until 6 h past `timeLow`. Bridges and cables are held to the
+  higher of `heightNow` and `heightHigh` until 6 h past `timeHigh`; without `heightHigh` the
+  rise above a clearance is not known (2 m, `CLEARANCE_RISE_ASSUMED` or `CLEARANCE_UNKNOWN`).
 - `fmi`: the Finnish Meteorological Institute sea-level forecast at the vessel, anchored to the
   nearest tide gauge. FMI reports above theoretical mean water and above N2000. S-57 vertical
   datum codes 3, 19 and 26 map to mean water by default; cells on N2000 need an entry under
@@ -528,7 +530,8 @@ With no air height set in either place no bridge or cable is checked; the setup 
 no datum is held to the highest water above chart datum, and one whose stated datum the water
 level cannot be related to, or with no water level known, to a rise of 2 m: too low at that, or
 not charted at all, it leaves the leg `unverified` (`CLEARANCE_UNKNOWN`); a higher one
-passes marked `CLEARANCE_RISE_ASSUMED`. A restricted area with entry
+passes marked `CLEARANCE_RISE_ASSUMED`. A clearance above a high water datum (MHW, MHWS and
+the like) is held to a rise of 0.5 m and also passes marked `CLEARANCE_RISE_ASSUMED`. A restricted area with entry
 prohibited fails it (`ENTRY_PROHIBITED`), and a traffic separation lane fails a leg that runs
 against its direction or crosses it more than 20° from a right angle (`TSS_WRONG_WAY`). Areas
 with entry restricted or to be avoided, and lanes, are named in the flags. The request and response

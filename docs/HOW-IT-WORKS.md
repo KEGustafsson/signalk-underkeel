@@ -559,12 +559,12 @@ It holds until SOG stays above 0.5 m/s for 10 s.
 
 ## 8. Water level
 
-| Source         | What it reads                                                                                                                                                   | σ                                                         |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `none`         | chart datum (0 m); a guess (at least `alert`, legs at best `unverified`) on a chart whose datum is not low water, and the reason names the source to set, below | 0.3 m                                                     |
-| `manual`       | the height you enter above chart datum                                                                                                                          | the σ you enter                                           |
-| `signalk-tide` | `environment.tide.heightNow`; from 5 min after the reading the lower of it and `heightLow`, until 6 h past `timeLow` (or the reading)                           | the σ you enter                                           |
-| `fmi`          | Finnish Meteorological Institute sea-level forecast, anchored to the nearest gauge                                                                              | grows with lead time and gauge distance, plus the datum σ |
+| Source         | What it reads                                                                                                                                                                                                              | σ                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `none`         | chart datum (0 m); a guess (at least `alert`, legs at best `unverified`) on a chart whose datum is not low water, and the reason names the source to set, below                                                            | 0.3 m                                                     |
+| `manual`       | the height you enter above chart datum                                                                                                                                                                                     | the σ you enter                                           |
+| `signalk-tide` | `environment.tide.heightNow`; from 5 min after the reading the lower of it and `heightLow`, until 6 h past `timeLow` (or the reading); for bridges and cables the higher of it and `heightHigh`, until 6 h past `timeHigh` | the σ you enter                                           |
+| `fmi`          | Finnish Meteorological Institute sea-level forecast, anchored to the nearest gauge                                                                                                                                         | grows with lead time and gauge distance, plus the datum σ |
 
 ```mermaid
 flowchart TD
@@ -742,7 +742,8 @@ on the Traficom WFS and Open Data Charts, is held to the highest water above cha
 One whose stated datum the water level cannot be related to, or measured against no
 water-level source, is held to 2 m of rise. Too low at that, each leaves the leg `unverified`;
 a higher one passes, marked
-`CLEARANCE_RISE_ASSUMED`. A restricted area with entry prohibited fails the leg, and so does a traffic
+`CLEARANCE_RISE_ASSUMED`. One above a high water datum (MHW, MHWS and the like) is held to a
+rise of 0.5 m and passes marked the same. A restricted area with entry prohibited fails the leg, and so does a traffic
 separation lane sailed against its direction or crossed at a shallow angle. Over the Traficom
 WFS or Open Data Charts a leg is `unverified` already, and with an air height its reason adds
 "air height checked only against the bridges and overhead cables these charts show, which may
