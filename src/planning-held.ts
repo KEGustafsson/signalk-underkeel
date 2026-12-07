@@ -26,6 +26,8 @@ export class Held implements HeldBox {
   live = true;
   usedAt: number;
   private active = 0;
+  /** Prepared handles given out over this index and not yet released (`claim`). */
+  private handles = 0;
   private waiters: (() => void)[] = [];
   constructor(
     readonly region: Bbox,
@@ -50,6 +52,24 @@ export class Held implements HeldBox {
     if (this.active === 0) {
       this.waiters.splice(0).forEach((w) => w());
     }
+  }
+
+  /**
+   * A handle of one `prepare` over this index. Its release counts once however often it is
+   * called, and answers whether it was the last handle out: only then is the index released,
+   * so one plan letting go never releases the box another still plans on.
+   */
+  claim(): () => boolean {
+    this.handles++;
+    let out = false;
+    return () => {
+      if (out) {
+        return false;
+      }
+      out = true;
+      this.handles--;
+      return this.handles === 0;
+    };
   }
 
   isIdle(): boolean {

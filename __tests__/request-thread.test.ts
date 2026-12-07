@@ -1,6 +1,8 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import v8 from "v8";
+import vm from "vm";
 import { parseConfig } from "../src/config";
 import { OUTSIDE_BOX_REASON } from "../src/engine/chart-box";
 import type { LonLat } from "../src/foundation/geo";
@@ -184,6 +186,38 @@ describe("work in the request thread", () => {
     await routeCheck(route(FAIRWAY), { ...w.deps, index: indexes[0] });
     const again = w.loops[0]?.sent.at(-1);
     expect(again?.t === "run" && again.index.mount !== undefined).toBe(true);
+  });
+
+  test("an index its owner let go is dropped there at once, and one collected at the next offer", async () => {
+    const w = fresh();
+    const [a, b, c] = [0, 1, 2].map(() => ({ ...fixtureIndex() }));
+    expect((await routeCheck(route(FAIRWAY), { ...w.deps, index: a })).status).toBe(200);
+    const loop = w.loops[0] as Loopback;
+    const first = loop.sent.at(-1);
+    w.thread.forget(a as ChartIndex);
+    expect(loop.sent.at(-1)).toEqual({ t: "drop", ids: [first?.t === "run" && first.index.id] });
+    // Offered again under a new number, with its copy.
+    await routeCheck(route(FAIRWAY), { ...w.deps, index: a });
+    const again = loop.sent.at(-1);
+    expect(again?.t === "run" && again.index.mount !== undefined).toBe(true);
+    // An index no owner holds any more is let go with the next offer, though no one said so.
+    const goneRef = await (async () => {
+      await routeCheck(route(FAIRWAY), { ...w.deps, index: { ...fixtureIndex() } });
+      return loop.sent.at(-1);
+    })();
+    v8.setFlagsFromString("--expose-gc");
+    const collect = vm.runInNewContext("gc") as () => void;
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => setImmediate(r));
+      collect();
+    }
+    await routeCheck(route(FAIRWAY), { ...w.deps, index: b });
+    const next = loop.sent.at(-1);
+    expect(next?.t === "run" && next.index.drop).toEqual([
+      goneRef?.t === "run" && goneRef.index.id
+    ]);
+    await routeCheck(route(FAIRWAY), { ...w.deps, index: c });
+    expect((await routeCheck(route(FAIRWAY), { ...w.deps, index: a })).status).toBe(200);
   });
 
   test("a job that cannot be posted leaves the record of what the thread holds as it was", async () => {

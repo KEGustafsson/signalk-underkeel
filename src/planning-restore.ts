@@ -7,6 +7,7 @@ import { DEFAULT_DREDGED, ODC_READING } from "./ingest/odc";
 import type { Bbox } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { readBox } from "./spatial/build-box";
+import { transientReadError } from "./spatial/block-cache";
 import { savedIndexIsCurrent } from "./spatial/chart-index";
 
 /**
@@ -124,6 +125,23 @@ export function writeHold(indexDir: string, hold: SavedHold): void {
 /** Removes the record: the index it describes is about to be replaced. */
 export function dropHold(indexDir: string): void {
   fs.rmSync(holdFile(indexDir), { force: true });
+}
+
+/**
+ * Drops the record of the index in `indexDir`, which failed to load with `err`, so it is neither
+ * tried again nor kept by the build that follows, and throws `err`. A read error that may pass
+ * (EMFILE, ENOMEM) keeps it. A record that cannot be removed stays: it fails its load again, no
+ * worse than now.
+ */
+export function dropDamagedHold(indexDir: string, err: unknown): never {
+  if (!transientReadError(err)) {
+    try {
+      dropHold(indexDir);
+    } catch {
+      // As above.
+    }
+  }
+  throw err;
 }
 
 /** What a planning build of `deps` reads now, for the record kept beside its index. */

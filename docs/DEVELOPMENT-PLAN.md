@@ -1806,7 +1806,11 @@ over it (`features` lists `prepare`):
 The box around the vessel comes first (invariant 3 needs it current): a planning build waits while
 a chart box builds, is stopped when one starts (the chart box warmer's `beforeBuild`), and starts
 again after it; two builds never run at once. One planning box is held at a time and released
-after 10 minutes unused; its files stay, so the next build reuses their tiles.
+after 10 minutes unused; its files stay, so the next build reuses their tiles. Each `prepare`
+over a held box takes a handle on it; `Prepared.release`, and a `prepare` refused because its
+request was aborted while the region's levels were fetched, give the handle back, and the box is
+released when the last handle is back (2026-12-07): before, one plan's release, or one aborted
+`prepare`, released the box another plan was using.
 
 A planning index saved on disk is read back instead of built while it still serves
 (`src/planning-restore.ts`). A build that commits records beside the index directory
@@ -1819,7 +1823,13 @@ at most 7 days old (`RESTORE_MAX_AGE_MS`) and the index in the directory written
 in the box recorded, loads the index (0.3 s for 1.8 M nodes on a Jetson Orin) where the build it
 stands in for downloads and indexes the region again; so a planning box released after its 10
 minutes, or lost to a restart, costs a second, not minutes. A build drops the record before it
-replaces the files, so a failed one leaves none, and refuses to build (503) when it cannot. The
+replaces the files, so a failed one leaves none, and refuses to build (503) when it cannot. It
+drops the record only once the index has been kept, after the wait for readers of the released
+index (2026-12-07): dropped first, a build aborted or given way to the chart box during that wait
+left the files unchanged but no longer readable back, and a WFS region could not be downloaded
+again offline. An index that fails to load when read back loses its record (a read error that
+may pass, such as EMFILE, keeps it), so it is neither tried again nor kept by the build that
+follows. The
 cells' stamps are taken as the build begins to read them; a build that finds them changed once it
 has committed records nothing, so an index read back never holds a cell older than its stamp.
 The WFS depths read back are those downloaded then: 7 days bounds their age, where the box around
@@ -2618,7 +2628,12 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
     (inode, size, mtime), which the thread opens with a 32 MB block cache of its own; a
     pyramid held in memory copied as its columns. At most three indexes, the least recently
     used let go. The server's thread records an index as held, and another as let go, once
-    the message saying so was posted: one that could not be posted changes nothing;
+    the message saying so was posted: one that could not be posted changes nothing. An index
+    its owner lets go (a chart box replaced in use, a planning box released once no job reads
+    it) is dropped there at once (`RequestThread.forget`, a `drop` message), and one the
+    server's side no longer holds at all (a `WeakRef` per index) goes with the next offer
+    (2026-12-07): before, two of the three were often indexes no one could ask about again,
+    each with its block cache and kept rasters;
   - the water levels as plans (`model/level-plan.ts`): the provider's data (the manual
     height, the Signal K tide readings, the FMI forecast and observation, a region's
     forecasts), the datum uses, and which of the lowest and the highest is asked. The thread
@@ -2683,8 +2698,16 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   still waiting in the queue leave it; those running give their turn back then and stop at
   their next pause, so the next request can start while such a session is in an await that
   is not a pause. Abort is cooperative, as on the server's thread: `offload` answers when the
-  job's function settles, so one that awaits neither its signal nor a pause keeps its answer,
-  and its session the queue's turn, until then. The answer is 503 all the same, never 501.
+  job's function settles. One that has not settled 30 s after its abort or stop
+  (`STOP_GRACE_MS`) is given up with its worker (decision, 2026-12-07): the worker is
+  terminated, every job in it ends as lost (503), its sessions give their turns back, and the
+  next request starts a new worker. Before, a job that awaited neither its signal nor a pause
+  kept its session's turn, and every route check and plan answered `busy`, until the plugin
+  restarted. Such a loss is logged and not counted toward the three deaths that leave the
+  thread off: counted, a job that never stops would, on the fourth try, run on the server's
+  thread, which nothing could then free. 30 s is well over the longest step without a pause (a
+  25 km² box query, a 2^20-cell raster) on a Raspberry Pi 4. The answer is 503 all the same,
+  never 501.
   `stop()` terminates the worker. An index, and the soundings, sent with a session's admission are
   taken by the thread also when the session was cancelled on the way, since the server's
   thread counts them as held there.

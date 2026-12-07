@@ -319,6 +319,9 @@ const JOBS = {
     return host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
   },
   idles: (): string => "idle",
+  /** A session whose job never settles and reads neither its signal nor a pause. */
+  hangs: (host: Host) =>
+    host.api.session(PARAMS, host.signal, () => new Promise<never>(() => undefined)),
   /** A value that cannot be copied between threads. */
   handsBack: (): (() => number) => () => 1,
   fails(): never {
@@ -430,7 +433,7 @@ afterEach(() => {
   worlds = [];
 });
 
-function world(over: Partial<RouteServiceDeps> = {}): World {
+function world(over: Partial<RouteServiceDeps> = {}, stopGraceMs?: number): World {
   const index = fixtureIndex();
   const levels = new WaterLevelService(
     parseConfig({ waterLevel: { source: "manual", height: 0.2, sigma: 0.05 } }),
@@ -438,11 +441,15 @@ function world(over: Partial<RouteServiceDeps> = {}): World {
     () => Promise.reject(new Error("offline"))
   );
   const loops: Loopback[] = [];
-  const thread = new RequestThread(() => {
-    const l = loopbackThread({ load: () => JOBS });
-    loops.push(l);
-    return l;
-  });
+  const thread = new RequestThread(
+    () => {
+      const l = loopbackThread({ load: () => JOBS });
+      loops.push(l);
+      return l;
+    },
+    undefined,
+    stopGraceMs
+  );
   const base: RouteServiceDeps = {
     index,
     indexReason: undefined,
@@ -924,6 +931,19 @@ describe("a hosted job", () => {
     expect(w.loops[0]?.sent.filter((m) => m.t === "stop")).toHaveLength(1);
   });
 
+  test("that does not stop after its abort is given up with its worker, and the queue is free", async () => {
+    const w = world({}, 200);
+    const client = new AbortController();
+    const pending = w.api.offload?.(job("hangs"), client.signal);
+    await sessionHeld(w, pending);
+    client.abort(new Error("client went away"));
+    expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
+    expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
+    // A new worker took the next request; the one given up is not counted as a death.
+    expect(w.loops).toHaveLength(2);
+    expect(w.thread.state()).toBe("running");
+  });
+
   test("that ends with a session queued leaves the queue free, and the session never runs", async () => {
     const w = world();
     let turnsTaken = 0;
@@ -1381,7 +1401,8 @@ describe("a hosted job", () => {
           return box.live;
         },
         begin: () => (box.live ? ++box.read > 0 : ++box.refused < 0),
-        end: () => undefined
+        end: () => undefined,
+        claim: () => () => true
       };
       const boxes = {
         prepare: () => Promise.resolve({ ok: true, held }),

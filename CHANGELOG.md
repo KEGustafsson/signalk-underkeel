@@ -75,6 +75,21 @@ All notable changes to signalk-underkeel are documented here.
   (`Z_MEM_ERROR`) is tried again after 5 s; before, the block read as no coverage until the
   index was loaded again.
 
+- A planning box build aborted, or given way to the chart box, while it waited for a reader of
+  the box it replaces no longer loses the saved index: its record is dropped only once the index
+  has been kept. A saved planning index that fails to load loses its record and is not kept.
+- `Prepared.release` releases a planning box only when the last plan that prepared it lets go,
+  and a `prepare` aborted while its region's water levels were fetched no longer releases the
+  box another plan is using.
+- The request thread drops its copy of a chart index the plugin let go (a chart box replaced, a
+  planning box released) at once, and of one no longer held anywhere at the next request;
+  before, it held up to two such indexes, each with its block cache and kept rasters, until a
+  fourth index came.
+- A planner's job in the request thread that has not stopped 30 s after its request was
+  aborted is given up with the thread: its sessions give their queue turns back and the next
+  request starts a new thread. Before, every route check and plan answered `busy` until the
+  plugin restarted.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

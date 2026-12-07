@@ -432,7 +432,8 @@ const noop = (): void => undefined;
 
 /**
  * `over` prepared for `region`, held to the region's own water levels (`inRegion`); refused,
- * and released, when the request was aborted while they were fetched.
+ * and its handle released, when the request was aborted while they were fetched: the box
+ * itself goes only when no other prepared handle holds it.
  */
 async function preparedIn(
   base: PlanningApiV1,
@@ -511,8 +512,9 @@ function prepareOver(
       return got;
     }
     const { held } = got;
+    const last = held.claim();
     const release = (): void => {
-      if (b.current() === held) {
+      if (last() && b.current() === held) {
         b.release();
       }
     };

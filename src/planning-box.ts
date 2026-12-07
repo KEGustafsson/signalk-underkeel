@@ -15,7 +15,7 @@ import type { OdcSource } from "./odc-box";
 import { OdcBox } from "./odc-box";
 import { keep, readable } from "./planning-kept";
 import type { SavedHold } from "./planning-restore";
-import { dropHold, holdInputsOf, restorable } from "./planning-restore";
+import { dropDamagedHold, dropHold, holdInputsOf, restorable } from "./planning-restore";
 import { buildPlanningIndex } from "./planning-build";
 import {
   bboxKm2,
@@ -69,6 +69,8 @@ export interface HeldBox {
    */
   begin(): boolean;
   end(): void;
+  /** A prepared handle over the index; its release answers whether it was the last one out. */
+  claim(): () => boolean;
 }
 
 export type PrepareOutcome =
@@ -111,6 +113,8 @@ export interface PlanningBoxDeps {
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Reads a saved planning index back; `loadChartIndexAsync` when absent. */
   load?: (indexDir: string) => Promise<ChartIndex>;
+  /** Told of an index released once no job reads it: the request thread drops its copy. */
+  forget?: (index: ChartIndex) => void;
   debug?: (message: string) => void;
 }
 
@@ -235,7 +239,8 @@ export class PlanningBoxes {
         // The index held takes no new job, and its jobs end before another is held.
         this.release();
         await untilAborted(this.drained(), stop);
-        const index = await (this.deps.load ?? loadChartIndexAsync)(dir);
+        const load = this.deps.load ?? loadChartIndexAsync;
+        const index = await load(dir).catch((err: unknown) => dropDamagedHold(dir, err));
         if (stop.aborted) {
           return "again";
         }
@@ -404,10 +409,11 @@ export class PlanningBoxes {
     // Kept only while a job still reads it, so a released index is not held in memory.
     if (!h.isIdle()) {
       this.draining.push(h);
-      void h.idle().then(() => {
-        this.draining = this.draining.filter((x) => x !== h);
-      });
     }
+    void h.idle().then(() => {
+      this.draining = this.draining.filter((x) => x !== h);
+      this.deps.forget?.(h.index);
+    });
   }
 
   /** Released indexes a job still reads; a new build waits for them. */
@@ -484,8 +490,6 @@ export class PlanningBoxes {
     let prior: SavedHold | undefined;
     try {
       prior = restorable(holdInputsOf(this.deps), this.deps.clock.now());
-      // Left in place, the record would describe the files the build replaces.
-      dropHold(this.deps.indexDir);
     } catch (err) {
       const why = (err as Error).message;
       return Promise.resolve({ ok: false, status: 503, error: `planning box: ${why}` });
@@ -500,8 +504,12 @@ export class PlanningBoxes {
         // A job still reading a released index ends before its files are replaced. The wait
         // gives way to the chart box, an abort or a stop; the next build waits for it again.
         await untilAborted(this.drained(), stop);
-        // The index this build replaces stays readable, for a plan back in its region.
+        // The index this build replaces stays readable, for a plan back in its region. Its
+        // record goes only once it is kept: a build aborted or given way before this point
+        // leaves the index in place readable as it was.
         await keep(this.deps.indexDir, prior, started);
+        // Left in place, the record would describe the files the build replaces.
+        dropHold(this.deps.indexDir);
         fs.mkdirSync(this.deps.dir, { recursive: true });
         run.resume = await this.deps.pauseWarming?.();
         const { dir, indexDir, refresh, debug, odc: odcSource } = this.deps;

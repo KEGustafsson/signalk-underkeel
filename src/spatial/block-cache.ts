@@ -51,6 +51,12 @@ const TRANSIENT = new Set([
   "EACCES"
 ]);
 
+/** Whether `err` is a read error that may pass (TRANSIENT), not one of the file's bytes. */
+export function transientReadError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code !== undefined && TRANSIENT.has(code);
+}
+
 /** How long a block the system could not read waits before it is tried again, ms. */
 export const RETRY_MS = 5000;
 
@@ -352,9 +358,8 @@ export class BlockCache implements BlockSource {
    * RETRY_MS, so a passing EMFILE or EBUSY leaves no lasting gap.
    */
   private fail(key: number, err: unknown): void {
-    const code = (err as NodeJS.ErrnoException).code;
     this.failures++;
-    if (code !== undefined && TRANSIENT.has(code)) {
+    if (transientReadError(err)) {
       this.retryAt.set(key, monotonic() + RETRY_MS);
     } else {
       this.failed.set(key, (err as Error).message);

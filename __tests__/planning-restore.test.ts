@@ -241,6 +241,45 @@ describe("a planning index read back", () => {
     });
   });
 
+  test("a build aborted while it waits for a reader leaves the saved index readable", async () => {
+    const c = counting();
+    const b = boxes(c.refresh);
+    const got = await b.prepare(REGION, NEVER);
+    if (!got.ok) {
+      throw new Error(got.error);
+    }
+    expect(got.held.begin()).toBe(true);
+    const controller = new AbortController();
+    const other = b.prepare(FAR, controller.signal);
+    await new Promise((r) => setTimeout(r, 50));
+    controller.abort(new Error("gave up"));
+    expect(await other).toMatchObject({ ok: false, status: 503 });
+    got.held.end();
+    b.stop();
+    const again = boxes(c.refresh);
+    expect((await again.heldFor(REGION, NEVER)).ok).toBe(true);
+    expect(c.builds()).toBe(1);
+    again.stop();
+  });
+
+  test("a saved index that fails to load loses its record and is not kept by the build", async () => {
+    const indexDir = path.join(dir, "planning-index");
+    const c = counting();
+    await boxes(c.refresh).prepare(REGION, NEVER);
+    const corrupt = () => Promise.reject(new Error("pyramid file is corrupt (Z_DATA_ERROR)"));
+    const b = boxes(c.refresh, { load: corrupt });
+    expect((await b.heldFor(REGION, NEVER)).ok).toBe(false);
+    expect(readHold(indexDir)).toBeUndefined();
+    expect((await b.prepare(REGION, NEVER)).ok).toBe(true);
+    expect(c.builds()).toBe(2);
+    expect(fs.existsSync(`${indexDir}.kept`) ? fs.readdirSync(`${indexDir}.kept`) : []).toEqual([]);
+    // One the system could not read just now keeps its record.
+    const busy = () => Promise.reject(Object.assign(new Error("EMFILE"), { code: "EMFILE" }));
+    expect((await boxes(c.refresh, { load: busy }).heldFor(REGION, NEVER)).ok).toBe(false);
+    expect(readHold(indexDir)).toBeDefined();
+    b.stop();
+  });
+
   test("a build that fails leaves no record of the index it was replacing", async () => {
     const indexDir = path.join(dir, "planning-index");
     await boxes(counting().refresh).prepare(INSIDE, NEVER);

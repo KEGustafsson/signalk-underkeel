@@ -93,6 +93,9 @@ async function useIndex(w: WfsWiring, index: ChartIndex, changed?: Bbox[]): Prom
   }
   apply();
   w.state.load = { index, indexDir: load.indexDir, built: true };
+  if (load.index && load.index !== index) {
+    w.state.thread?.forget(load.index);
+  }
   monitor.setIndex(index);
   if (!lc) {
     w.state.livechart = startLivechart(w.app, w.clock, w.config, index, monitor);
@@ -387,6 +390,7 @@ export function startPlanningBoxes(
     boxBusy: () => box.view().rebuilding,
     ...(warmer && { pauseWarming: () => warmer.pause() }),
     clock: w.clock,
+    forget: (index) => w.state.thread?.forget(index),
     debug: (m) => w.app.debug(m)
   });
 }
