@@ -385,6 +385,22 @@ describe("clock", () => {
     expect(r.monitor.waterLevel().degraded).toBeUndefined();
   });
 
+  test("a navigation.datetime replayed from a receiver that stopped is no clock fault", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.tick(tide(0.4, T0 + 1000));
+    // The server's last value, stamped two minutes ago when it was GNSS time.
+    const old = T0 - 120_000;
+    r.tick({
+      updates: [
+        {
+          timestamp: new Date(old).toISOString(),
+          values: [{ path: "navigation.datetime", value: new Date(old).toISOString() }]
+        }
+      ]
+    } as unknown as Delta);
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+  });
+
   test("a level that is not timed is not held back for the clock", () => {
     const r = rig(false);
     r.tick(datetime(T0 + 1000 + 3600_000));

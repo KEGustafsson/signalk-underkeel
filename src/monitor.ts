@@ -197,7 +197,7 @@ export class Monitor {
         this.guarded(`watcher of ${path}`, () => w.fn(path, value, at));
       }
     }
-    if (!this.clockCheck.record(path, value) && !this.levels.record(path, value, at)) {
+    if (!this.clockCheck.record(path, value, at) && !this.levels.record(path, value, at)) {
       this.inputs.record(path, value, at, source);
     }
   }
