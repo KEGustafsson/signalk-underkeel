@@ -523,7 +523,7 @@ how well the chart places it.
 A leg is also held to what the charts say besides depth. With an air height (`vessel.airHeight`,
 **Air height** in the setup steps and under the expert boat settings, or Signal K
 `design.airHeight`), a bridge or an
-overhead cable or pipe whose clearance, less the water's rise above its datum at the highest
+overhead cable, pipe, conveyor or cableway whose clearance, less the water's rise above its datum at the highest
 water while the boat is there, is below the air height plus the air margin (**Air margin** in the
 setup steps and under the expert boat settings, 0.5 m unless set) fails the leg (`AIR_DRAFT`).
 With no air height set in either place no bridge or cable is checked; the setup check says so. A clearance that states

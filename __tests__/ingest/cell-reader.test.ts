@@ -1,7 +1,14 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { cellInfoFromDsid, readCellDirectory } from "../../src/ingest/cell-reader";
+import type { CellLayers } from "../../src/ingest/cell-reader";
+import {
+  cellInfoFromDsid,
+  directoryLayers,
+  readCellDirectory,
+  readCellLayers
+} from "../../src/ingest/cell-reader";
+import type { GeoJsonFeatureCollection } from "../../src/ingest/s57-geojson";
 import {
   parseCatalogue,
   usageBandFromName,
@@ -83,6 +90,62 @@ describe("S-57 GeoJSON ingest", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("depth and height units", () => {
+  const span = {
+    type: "LineString",
+    coordinates: [
+      [22.0, 60.0],
+      [22.01, 60.0]
+    ]
+  };
+  const overhead = (props: Record<string, unknown>): GeoJsonFeatureCollection => ({
+    type: "FeatureCollection",
+    features: [{ type: "Feature", geometry: span as never, properties: props }]
+  });
+  /** FI5SYNTH with DSID units `units` and a bridge and a cableway 33 height units clear. */
+  function synth(units: Record<string, unknown>): CellLayers {
+    const own = directoryLayers(path.join(FIXTURES, "FI5SYNTH"));
+    return (layer) => {
+      if (layer === "DSID") {
+        const dsid = own("DSID") as GeoJsonFeatureCollection;
+        const f = dsid.features[0];
+        return {
+          ...dsid,
+          features: [{ ...f, properties: { ...f?.properties, ...units } }]
+        } as never;
+      }
+      if (layer === "BRIDGE" || layer === "CONVYR") {
+        return overhead({ VERCLR: 33 });
+      }
+      return own(layer);
+    };
+  }
+  const depths = (layers: CellLayers, cls: string) =>
+    byClass(readCellLayers(layers, "FI5SYNTH", 0).features, cls).map((f) =>
+      f.role === "depth" || f.role === "swept" ? f.depth : NaN
+    );
+
+  test("depths in feet or fathoms and heights in feet are read in metres", () => {
+    const feet = synth({ DSPM_DUNI: 3, DSPM_HUNI: 2 });
+    expect(depths(feet, "DEPARE").map((d) => +d.toFixed(4))).toEqual([3.048, 0.6096]);
+    expect(depths(feet, "SOUNDG").map((d) => +d.toFixed(4))).toEqual([3.749, 0.5486]);
+    expect(depths(feet, "UWTROC").map((d) => +d.toFixed(4))).toEqual([1.0668]);
+    expect(depths(synth({ DSPM_DUNI: 4 }), "SWPARE").map((d) => +d.toFixed(4))).toEqual([14.6304]);
+    const rules = readCellLayers(feet, "FI5SYNTH", 0).rules;
+    expect(rules.map((r) => [r.objectClass, +(r.clearance ?? NaN).toFixed(4)])).toEqual([
+      ["BRIDGE", 10.0584],
+      ["CONVYR", 10.0584]
+    ]);
+    // Metres, stated or not, are read as they are.
+    expect(depths(synth({ DSPM_DUNI: 1, DSPM_HUNI: 1 }), "DEPARE")).toEqual([10, 2]);
+  });
+
+  test("a cell in fathoms and feet, or in units S-57 does not list, is refused", () => {
+    expect(() => readCellLayers(synth({ DSPM_DUNI: 2 }), "FI5SYNTH", 0)).toThrow(/DSPM_DUNI 2/);
+    expect(() => readCellLayers(synth({ DSPM_HUNI: 3 }), "FI5SYNTH", 0)).toThrow(/DSPM_HUNI 3/);
   });
 });
 

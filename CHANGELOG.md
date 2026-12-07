@@ -35,6 +35,12 @@ All notable changes to signalk-underkeel are documented here.
   `CLEARANCE_RISE_ASSUMED`, since its 0.5 m rise is assumed; before it passed with no flag.
   VERDAT 28 (higher high water large tide) takes that rise; before it took none.
 
+- A cell whose DSID states depths in feet or fathoms, or heights in feet, is read in metres;
+  before, a cell in feet read 3.3 times too deep. A cell in fathoms and feet, or in units S-57
+  does not list, is refused with the reason.
+- Conveyors and aerial cableways (`CONVYR`) are held to the boat's air height like bridges and
+  overhead cables.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

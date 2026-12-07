@@ -481,6 +481,16 @@ to fill gaps. A cell's band is the third character of its name, else its `DSID_I
 carry navigational purpose 7 in both, outside 1–6; Rijkswaterstaat's, at 1:2 000, are
 berthing. A cell with none of the three is rejected (issue #50).
 
+**Units (decision, 2026-12-07, invariant 1).** A cell's depths and heights are read in the units
+its DSID states (`DSPM_DUNI`, `DSPM_HUNI`; absent, metres) and converted to metres before any
+feature is parsed (`ingest/cell-reader.ts`): depths (`DRVAL1`, `DRVAL2`, `VALSOU`, `DEPTH`,
+`VALDCO` and a sounding's third coordinate) in feet (3) or fathoms and fractions (4), heights
+(`VERCLR`, `VERCCL`, `VERCSA`, `VERCOP`, `HEIGHT`, `ELEVAT`) in feet (2). A cell in fathoms and
+feet (DUNI 2), or in units S-57 does not list, is refused with the reason: read as fathoms such a
+value can be deeper than charted. `SOUACC` stays as given, never narrower than stated. An ENC
+states metres; the cells directory takes any S-57 file, and before, a cell in feet read 3.3
+times too deep and its bridges 3.3 times too high.
+
 **Advisory rank (decision, 2026-11-27, invariant 1).** Precedence is decided by rank, not band:
 an ENC cell ranks by its band, an advisory cell (the Traficom WFS, Open Data Charts) below
 every band. Where any ENC cell covers a tile, band-1 overview cells included, the advisory
@@ -1630,7 +1640,8 @@ request thread).
 **Rules besides depth** (the planner's R4). Decision: the route check, not the planner, holds a
 leg to what passes overhead and to the hard rules of the areas it crosses, so a planner's legs
 keep their statuses from the check (its invariants 1 and 4). Each cell's `BRIDGE`, `CBLOHD`,
-`PIPOHD`, `RESARE` and `TSSLPT` objects are read beside its depth features
+`PIPOHD`, `CONVYR` (conveyors and aerial cableways, from 2026-12-07), `RESARE` and `TSSLPT`
+objects are read beside its depth features
 (`src/ingest/rule-features.ts`) and kept apart from them, in the index's `rules.json` with a grid
 lookup (`src/spatial/rules.ts`), through every build path the hazards take (survey, reuse, region
 builds, the build process's hand-over). An index saved before `rules.json` is not current and is
