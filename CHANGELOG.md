@@ -63,7 +63,11 @@ All notable changes to signalk-underkeel are documented here.
   a mast taller than its clearance. Saved indexes are rebuilt (`rules.json` version 5).
 - `navigation.datetime` is subscribed: while the system clock differs from GNSS time by more
   than 60 s, an FMI or Signal K tide level is the marked fallback with the reason, since it would
-  be the level of another time.
+  be the level of another time. A `navigation.datetime` stamped more than 60 s before it is
+  received, as the last value of a receiver that has stopped, is not taken as GNSS time.
+- With the Signal K tide source and no `timeLow` or `timeHigh`, the next low or high water
+  bounds the level for 6 h after it was read; before, each new `heightNow` extended the bound
+  of a `heightLow` or `heightHigh` that was no longer sent.
 
 ## [0.14.0] - 2026-12-07
 

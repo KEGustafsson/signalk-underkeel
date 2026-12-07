@@ -124,8 +124,12 @@ export interface TideState {
   sigma: number;
   now?: { h: number; at: number };
   low?: number;
+  /** When heightLow was read. */
+  lowRead?: number;
   timeLow?: number;
   high?: number;
+  /** When heightHigh was read. */
+  highRead?: number;
   timeHigh?: number;
 }
 
@@ -134,7 +138,8 @@ const TIDE_NOW_HOLD_MS = 5 * 60 * 1000;
 /**
  * The next low water bounds the level until the flood after it has turned:
  * about 6 h past timeLow on a semi-diurnal tide. Without timeLow the low may
- * be due at once, so the bound ends 6 h after the reading. The next high
+ * be due at once, so the bound ends 6 h after heightLow was read, however often
+ * heightNow is renewed. The next high
  * water bounds it from above for as long after timeHigh.
  */
 const TIDE_LOW_HOLD_MS = 6 * 3600 * 1000;
@@ -148,14 +153,22 @@ const TIDE_LOW_HOLD_MS = 6 * 3600 * 1000;
  * overhead (`highAt`) the higher of heightNow and heightHigh applies until six
  * hours past the next high water; without heightHigh there is no bound.
  */
+/** A next-tide height and when it was read; none without the time. */
+function readingOf(
+  h: number | undefined,
+  at: number | undefined
+): { h: number; at: number } | undefined {
+  return h === undefined || at === undefined ? undefined : { h, at };
+}
+
 export class SignalKTideProvider implements WaterLevelProvider {
   readonly id = "signalk-tide";
   readonly reference = "chart";
   readonly timed = true;
   private now?: { h: number; at: number };
-  private low?: number;
+  private low?: { h: number; at: number };
   private timeLow?: number;
-  private high?: number;
+  private high?: { h: number; at: number };
   private timeHigh?: number;
 
   constructor(private readonly sigma: number) {}
@@ -164,9 +177,9 @@ export class SignalKTideProvider implements WaterLevelProvider {
   static of(state: TideState): SignalKTideProvider {
     const p = new SignalKTideProvider(state.sigma);
     p.now = state.now && { ...state.now };
-    p.low = state.low;
+    p.low = readingOf(state.low, state.lowRead);
     p.timeLow = state.timeLow;
-    p.high = state.high;
+    p.high = readingOf(state.high, state.highRead);
     p.timeHigh = state.timeHigh;
     return p;
   }
@@ -176,9 +189,9 @@ export class SignalKTideProvider implements WaterLevelProvider {
       kind: "signalk-tide",
       sigma: this.sigma,
       ...(this.now && { now: { ...this.now } }),
-      ...(this.low !== undefined && { low: this.low }),
+      ...(this.low && { low: this.low.h, lowRead: this.low.at }),
       ...(this.timeLow !== undefined && { timeLow: this.timeLow }),
-      ...(this.high !== undefined && { high: this.high }),
+      ...(this.high && { high: this.high.h, highRead: this.high.at }),
       ...(this.timeHigh !== undefined && { timeHigh: this.timeHigh })
     };
   }
@@ -191,7 +204,7 @@ export class SignalKTideProvider implements WaterLevelProvider {
       return true;
     }
     if (path === "environment.tide.heightLow") {
-      this.low = h;
+      this.low = h === undefined ? undefined : { h, at };
       return true;
     }
     if (path === "environment.tide.timeLow") {
@@ -199,7 +212,7 @@ export class SignalKTideProvider implements WaterLevelProvider {
       return true;
     }
     if (path === "environment.tide.heightHigh") {
-      this.high = h;
+      this.high = h === undefined ? undefined : { h, at };
       return true;
     }
     if (path === "environment.tide.timeHigh") {
@@ -217,10 +230,13 @@ export class SignalKTideProvider implements WaterLevelProvider {
     return this.bound(t, this.high, this.timeHigh, Math.max);
   }
 
-  /** heightNow within the hold, then `pick` of it and the next tide `h` until 6 h past `at`. */
+  /**
+   * heightNow within the hold, then `pick` of it and the next tide until 6 h past its time `at`,
+   * or past when it was read.
+   */
   private bound(
     t: number,
-    h: number | undefined,
+    next: { h: number; at: number } | undefined,
     at: number | undefined,
     pick: (a: number, b: number) => number
   ): LevelSample | undefined {
@@ -230,11 +246,10 @@ export class SignalKTideProvider implements WaterLevelProvider {
     if (t - this.now.at <= TIDE_NOW_HOLD_MS) {
       return { h: this.now.h, sigma: this.sigma, source: "signalk-tide" };
     }
-    const until = (at ?? this.now.at) + TIDE_LOW_HOLD_MS;
-    if (h === undefined || t > until) {
+    if (!next || t > (at ?? next.at) + TIDE_LOW_HOLD_MS) {
       return undefined;
     }
-    return { h: pick(this.now.h, h), sigma: this.sigma, source: "signalk-tide" };
+    return { h: pick(this.now.h, next.h), sigma: this.sigma, source: "signalk-tide" };
   }
 
   health(): ProviderHealth {

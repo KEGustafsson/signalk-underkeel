@@ -931,11 +931,13 @@ and `h = 0` would then assume more water than was last observed.
 - `signalk-tide` reads `heightNow`, `heightLow` and `timeLow`. `heightNow` applies for 5 min
   after the reading; after that the tide may be falling, so the lower of `heightNow` and
   `heightLow` applies until 6 h past `timeLow`, when the next flood has turned. Without
-  `timeLow` that bound ends 6 h after the reading, since the low may be due at once. Without
+  `timeLow` that bound ends 6 h after `heightLow` was read, since the low may be due at once;
+  a renewed `heightNow` does not extend it. Without
   `heightLow`, or past the bound, there is no level and the engine falls back.
 - What passes overhead takes a provider's bound from above (`highAt`; decision, 2026-12-07):
   `signalk-tide` reads `heightHigh` and `timeHigh` too, and gives `heightNow` within its 5 min,
-  then the higher of `heightNow` and `heightHigh` until 6 h past `timeHigh`. Without `heightHigh`,
+  then the higher of `heightNow` and `heightHigh` until 6 h past `timeHigh`, or without `timeHigh`
+  6 h after `heightHigh` was read. Without `heightHigh`,
   or past the bound, it gives no value, so the highest water is degraded and a clearance is held
   to the 2 m of an unknown rise. Before, `highestWaterLevel` read `levelAt`, the lower bound, and
   took the next low water as the highest: with heightNow 0.5 m and heightLow 0.3 m it gave 0.3 m.
@@ -1353,7 +1355,9 @@ and a queued search dropped.
   planned region's FMI points, the Signal K tide) is held back (`heldBack`): the level is the
   marked fallback with the reason "system clock N s ahead of/behind GNSS time
   (navigation.datetime)", on the request thread too. A manual level is not timed. Before the
-  first `navigation.datetime` nothing is checked. Reason: a Raspberry Pi without a real-time
+  first `navigation.datetime` nothing is checked. A value stamped more than 60 s before its
+  receipt is not taken: the server replays its last value on subscribe, and from a receiver
+  that has stopped that value is old, not GNSS time now. Reason: a Raspberry Pi without a real-time
   clock or time sync boots on a stale clock, and a forecast or tide feed then gives the level
   of another time with no mark. A receiver with a wrong date makes the level the fallback;
   that is the cautious side.
