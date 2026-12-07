@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 import type { ReadCell } from "../ingest/cell-reader";
 import type { CellInfo } from "../ingest/cells";
 import { isEncFile } from "../ingest/cell-source";
@@ -114,16 +115,16 @@ export async function survey(
     if (saved && info && j !== undefined) {
       out.infos.push(info);
       const hazards = saved.hazards.get(j) ?? [];
-      out.hazards.push(...(j === i ? hazards : hazards.map((f) => ({ ...f, cellRef: i }))));
+      append(out.hazards, j === i ? hazards : hazards.map((f) => ({ ...f, cellRef: i })));
       const rules = saved.rules.get(j) ?? [];
-      out.rules.push(...(j === i ? rules : rules.map((f) => ({ ...f, cellRef: i }))));
+      append(out.rules, j === i ? rules : rules.map((f) => ({ ...f, cellRef: i })));
       out.reaches.push(saved.reaches[j] as CellReach);
       continue;
     }
     const cell = reads.cell(dir, i);
     out.infos.push(cell.info);
-    out.hazards.push(...cell.features.filter(isNamedHazard));
-    out.rules.push(...cell.rules);
+    append(out.hazards, cell.features.filter(isNamedHazard));
+    append(out.rules, cell.rules);
     out.reaches.push(cellReach(cell.features, opts));
     out.changed.push(i);
   }

@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { ageOf } from "../foundation/time";
@@ -358,7 +359,7 @@ function sampleAt(
       return noValue(p, position, t, use.series);
     }
     if (!use.known) {
-      unknown.push(...use.cells);
+      append(unknown, use.cells);
     }
     const sigma = Math.hypot(s.sigma, use.sigma);
     out = out

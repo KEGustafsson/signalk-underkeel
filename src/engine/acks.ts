@@ -1,3 +1,4 @@
+import { append, minOf } from "../foundation/arrays";
 import type { LonLat } from "../foundation/geo";
 import { reaches } from "../foundation/stats";
 import type { WaterLevel } from "../model/uncertainty";
@@ -95,7 +96,7 @@ function noWorse(ack: Ack, result: LookaheadResult, ctx: SuppressionContext): bo
   if (charted.length === 0) {
     return true;
   }
-  return ack.charted !== null && Math.min(...charted) >= ack.charted - ACK_DEPTH_TOLERANCE;
+  return ack.charted !== null && minOf(charted) >= ack.charted - ACK_DEPTH_TOLERANCE;
 }
 
 /** Even-odd test in the lon/lat plane, which is enough at passage scale. */
@@ -190,7 +191,7 @@ function pieceMiddles(ring: readonly LonLat[], polygon: readonly LonLat[]): LonL
     const b = ring[(i + 1) % ring.length] as LonLat;
     const cuts = [0, 1];
     for (let j = 0, l = polygon.length - 1; j < polygon.length; l = j++) {
-      cuts.push(...contacts(a, b, polygon[l] as LonLat, polygon[j] as LonLat));
+      append(cuts, contacts(a, b, polygon[l] as LonLat, polygon[j] as LonLat));
     }
     cuts.sort((x, y) => x - y);
     for (let k = 1; k < cuts.length; k++) {

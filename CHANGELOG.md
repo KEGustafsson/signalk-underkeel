@@ -65,6 +65,16 @@ All notable changes to signalk-underkeel are documented here.
   than 60 s, an FMI or Signal K tide level is the marked fallback with the reason, since it would
   be the level of another time.
 
+- A chart cell with more than about 125 000 features of one class (soundings, depth areas), a
+  box with that many named hazards, or a large fairway grid is read and built; before, the build
+  failed with "Maximum call stack size exceeded". Lists are appended by a loop
+  (`src/foundation/arrays.ts`), and ESLint refuses a spread into `push`, `unshift`, `splice`,
+  `Math.min` or `Math.max` in `src/`.
+- A depth block whose read off the event loop fails while it is inserted is set aside, as one
+  read on the spot is, instead of an unhandled rejection. An inflate short of memory
+  (`Z_MEM_ERROR`) is tried again after 5 s; before, the block read as no coverage until the
+  index was loaded again.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

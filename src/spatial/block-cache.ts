@@ -34,8 +34,13 @@ export interface CacheOptions {
  */
 export const DEFAULT_CACHE: CacheOptions = { budgetBytes: 32 * 2 ** 20, syncBytes: 256 * 2 ** 10 };
 
-/** Read errors that may pass: too many open files, a file busy on Windows, an interrupted read. */
+/**
+ * Read errors that may pass: too many open files, a file busy on Windows, an interrupted read,
+ * memory short for an inflate.
+ */
 const TRANSIENT = new Set([
+  "ENOMEM",
+  "Z_MEM_ERROR",
   "EMFILE",
   "ENFILE",
   "EBUSY",
@@ -400,20 +405,19 @@ export class BlockCache implements BlockSource {
       p = this.reader
         .read(e.offset, e.bytes)
         .then((buf) => this.inflate(e, buf))
-        .then(
-          (body) => {
-            if (!this.loaded.has(key)) {
-              this.insert(e, body);
-            }
-          },
-          (err: unknown) => {
-            // A query read it on the spot meanwhile: the block is loaded, and nothing is set
-            // aside for a read it no longer needs.
-            if (!this.loaded.has(key)) {
-              this.fail(key, err);
-            }
+        .then((body) => {
+          if (!this.loaded.has(key)) {
+            this.insert(e, body);
           }
-        )
+        })
+        // A read, inflate or insert that throws sets the block aside, as on the sync path.
+        // When a query read it on the spot meanwhile, the block is loaded and nothing is set
+        // aside for a read it no longer needs.
+        .catch((err: unknown) => {
+          if (!this.loaded.has(key)) {
+            this.fail(key, err);
+          }
+        })
         .finally(() => this.pending.delete(key));
       this.pending.set(key, p);
     }

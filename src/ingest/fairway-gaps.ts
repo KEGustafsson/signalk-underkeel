@@ -1,3 +1,4 @@
+import { append, maxOf, minOf } from "../foundation/arrays";
 import { pointSegmentDistance } from "../foundation/geometry";
 import type { WfsFeature } from "./wfs-fetch";
 import { num } from "./wfs-fetch";
@@ -140,7 +141,7 @@ function samplesOf(line: XY[], areas: Area[]): Sample[] {
         p,
         t,
         areas: holding,
-        depth: Math.min(...holding.map((k) => (areas[k] as Area).depth)),
+        depth: minOf(holding.map((k) => (areas[k] as Area).depth)),
         along: along + s
       });
     }
@@ -262,7 +263,7 @@ export function fairwayGaps(
         part.map((p) => plane.to(p)),
         areas
       );
-      out.push(...gapsAlong(samples, areas, { kept, reference }, plane.from));
+      append(out, gapsAlong(samples, areas, { kept, reference }, plane.from));
     }
   }
   return out;
@@ -302,7 +303,7 @@ function runAround(samples: Sample[], i: number, j: number): Sample[] {
 function boundsOf(ring: XY[]): Bounds {
   const xs = ring.map((p) => p[0]);
   const ys = ring.map((p) => p[1]);
-  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  return [minOf(xs), minOf(ys), maxOf(xs), maxOf(ys)];
 }
 
 /** The edges of a ring, the last vertex joined to the first. */
@@ -312,7 +313,7 @@ function edgesOf(ring: XY[]): [XY, XY][] {
 
 /** The distance from `p` to the nearest edge of `ring`. */
 function toRing(p: XY, ring: XY[]): number {
-  return Math.min(...edgesOf(ring).map(([a, b]) => pointSegmentDistance(p, a, b)));
+  return minOf(edgesOf(ring).map(([a, b]) => pointSegmentDistance(p, a, b)));
 }
 
 /** How far `r` lies left of the line through a and b, negative right of it. */
@@ -436,8 +437,8 @@ function halvesAlong(
     }
     const own = s.areas.map((k) => halves(s, areas[k] as Area));
     return [
-      Math.min(half[0], Math.max(...own.map((h) => h[0]))),
-      Math.min(half[1], Math.max(...own.map((h) => h[1])))
+      Math.min(half[0], maxOf(own.map((h) => h[0]))),
+      Math.min(half[1], maxOf(own.map((h) => h[1])))
     ];
   });
 }
@@ -513,7 +514,7 @@ function stripOver(
   return {
     ring,
     properties: {
-      DRVAL1: Math.min(line.kept, ...reached.map((k) => (areas[k] as Area).depth)),
+      DRVAL1: Math.min(line.kept, minOf(reached.map((k) => (areas[k] as Area).depth))),
       IDENTIFIER: `FTIA-GAP-${(areas[ka] as Area).id}-${(areas[kb] as Area).id}`
     }
   };

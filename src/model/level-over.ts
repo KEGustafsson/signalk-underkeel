@@ -1,3 +1,4 @@
+import { maxOf, minOf } from "../foundation/arrays";
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { DatumUse } from "../ingest/datum";
@@ -62,8 +63,8 @@ function mayMeet(ring: readonly LonLat[], centre: LonLat, metres: number): boole
   }
   const lons = ring.map((p) => p[0]);
   const lats = ring.map((p) => p[1]);
-  const sw: LonLat = [Math.min(...lons), Math.min(...lats)];
-  const ne: LonLat = [Math.max(...lons), Math.max(...lats)];
+  const sw: LonLat = [minOf(lons), minOf(lats)];
+  const ne: LonLat = [maxOf(lons), maxOf(lats)];
   const q: LonLat = [
     Math.min(Math.max(centre[0], sw[0]), ne[0]),
     Math.min(Math.max(centre[1], sw[1]), ne[1])

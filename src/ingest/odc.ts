@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 import fs from "fs";
 import type { Bbox } from "./wfs-fetch";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
@@ -392,7 +393,7 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged
         const clipped = clipFeature(f, box, reach);
         if (clipped) {
           if (AS_DEPTH_AREA.has(name) && clipped.geometry?.type === "MultiPolygon") {
-            fairways.push(...(clipped.geometry.coordinates as number[][][][]));
+            append(fairways, clipped.geometry.coordinates as number[][][][]);
           }
           const layer = cellLayer(name, f, dredged);
           const out = byLayer.get(layer);

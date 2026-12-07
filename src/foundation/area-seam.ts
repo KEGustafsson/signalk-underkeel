@@ -1,3 +1,4 @@
+import { maxOf, minOf } from "./arrays";
 import type { CoverAreas } from "./area-cover";
 import type { Rect, XY } from "./geo";
 
@@ -129,7 +130,7 @@ function statedSeams(areas: CoverAreas): number[] {
 /** The widest seam any of the areas states, or undefined when none states one. */
 export function widestStated(areas: CoverAreas): number | undefined {
   const seams = statedSeams(areas);
-  return seams.length > 0 ? Math.max(...seams) : undefined;
+  return seams.length > 0 ? maxOf(seams) : undefined;
 }
 
 /** The widest gap beside any of the areas read as a seam (`seamAt`). */
@@ -271,10 +272,10 @@ function bandOf(
   const out = (x: number, y: number): number => (x - e.a[0]) * n[0] + (y - e.a[1]) * n[1];
   const corners = [at(t0, -BESIDE), at(t1, -BESIDE), at(t0, reach), at(t1, reach)];
   const box: Rect = {
-    minX: Math.min(...corners.map((p) => p[0])),
-    minY: Math.min(...corners.map((p) => p[1])),
-    maxX: Math.max(...corners.map((p) => p[0])),
-    maxY: Math.max(...corners.map((p) => p[1]))
+    minX: minOf(corners.map((p) => p[0])),
+    minY: minOf(corners.map((p) => p[1])),
+    maxX: maxOf(corners.map((p) => p[0])),
+    maxY: maxOf(corners.map((p) => p[1]))
   };
   // Only an edge reaching into the band: not wholly behind the edge, past `reach`, or beside
   // the stretch.

@@ -272,13 +272,20 @@ const inflateOptions = (bytes: number) => ({
   chunkSize: Math.max(constants.Z_MIN_CHUNK, bytes + 64)
 });
 
-/** A short member ends the stream early; a changed byte fails the CRC or the data. */
+/**
+ * A short member ends the stream early; a changed byte fails the CRC or the data. An
+ * allocation that fails (Z_MEM_ERROR) says nothing of the file. The error keeps zlib's
+ * `code`, by which the block cache tells a block to retry from one to refuse.
+ */
 function inflateError(err: unknown): Error {
   const code = (err as NodeJS.ErrnoException).code;
-  return new Error(
-    code === "Z_BUF_ERROR" ? "pyramid file is truncated" : `pyramid file is corrupt (${code})`,
-    { cause: err }
-  );
+  const message =
+    code === "Z_BUF_ERROR"
+      ? "pyramid file is truncated"
+      : code === "Z_MEM_ERROR"
+        ? "not enough memory to inflate a pyramid block (Z_MEM_ERROR)"
+        : `pyramid file is corrupt (${code})`;
+  return Object.assign(new Error(message, { cause: err }), { code });
 }
 
 function sized(out: Buffer, bytes: number): Buffer {

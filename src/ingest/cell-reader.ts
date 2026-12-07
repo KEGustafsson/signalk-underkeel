@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 import fs from "fs";
 import path from "path";
 import type { CellInfo } from "./cells";
@@ -238,8 +239,9 @@ export function readCellLayers(
     if (collection) {
       const ctx = { cellRef, band, advisory, topoSigma, ...(seam !== undefined && { seam }) };
       const scale = info.compilationScale;
-      features.push(
-        ...parseLayer(layer, collection, scale === undefined ? ctx : { ...ctx, scale })
+      append(
+        features,
+        parseLayer(layer, collection, scale === undefined ? ctx : { ...ctx, scale })
       );
     }
   }

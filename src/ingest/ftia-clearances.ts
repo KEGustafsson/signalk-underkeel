@@ -1,3 +1,4 @@
+import { minOf } from "../foundation/arrays";
 import type { FtiaFeature, FtiaGeometry, FtiaObject, Position } from "./ftia-common";
 import {
   compare,
@@ -231,7 +232,7 @@ function polygonDistance(point: [number, number], g: FtiaGeometry): number {
   return best;
 }
 
-const lowest = (group: readonly Clearance[]): number => Math.min(...group.map((c) => c.clearance));
+const lowest = (group: readonly Clearance[]): number => minOf(group.map((c) => c.clearance));
 
 function vesselLimits(p: Record<string, unknown>): string | undefined {
   const length = positive(p.aluspituus);
@@ -290,7 +291,7 @@ export function clearanceObjects(
       group.some((c) => polygonDistance(c.point, g) <= SAME_BRIDGE_M) ? [k] : []
     );
     if (near.length > 0) {
-      attrs.VERCCL = tidy(Math.min(...near.map((k) => lowest(groups[k] as Clearance[]))));
+      attrs.VERCCL = tidy(minOf(near.map((k) => lowest(groups[k] as Clearance[]))));
       near.forEach((k) => used.add(k));
     }
     const height = positive(p.aluskorkeus);

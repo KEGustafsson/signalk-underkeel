@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { Geom } from "../foundation/geometry";
@@ -459,8 +460,11 @@ export async function repairRoute(
       await pause();
     }
     const waypoints = repair?.waypoints ?? [];
-    coordinates.push(...waypoints, leg.to);
-    speeds.push(...[...waypoints, leg.to].map(() => input.speeds[i] as number));
+    append(coordinates, [...waypoints, leg.to]);
+    append(
+      speeds,
+      [...waypoints, leg.to].map(() => input.speeds[i] as number)
+    );
     t = Date.parse((waypoints.length > 0 ? repair?.legs.at(-1) : leg)?.eta.end as string);
   }
   const repaired = { ...input, coordinates, speeds };

@@ -1,3 +1,4 @@
+import { maxOf } from "../foundation/arrays";
 import { ageOf } from "../foundation/time";
 
 /**
@@ -85,7 +86,7 @@ export class GroundingDetector {
       return undefined;
     }
     const before = this.sog.filter((s) => last.at - s.at <= DROP_WINDOW_MS && s.v >= MIN_SPEED);
-    const peak = Math.max(0, ...before.map((s) => s.v));
+    const peak = Math.max(0, maxOf(before.map((s) => s.v)));
     return peak >= MIN_SPEED && last.v <= DROP_RATIO * peak
       ? `SOG fell from ${peak.toFixed(1)} to ${last.v.toFixed(1)} m/s`
       : undefined;

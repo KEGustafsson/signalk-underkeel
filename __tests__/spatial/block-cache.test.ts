@@ -2,7 +2,7 @@ import fc from "fast-check";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { gunzipSync } from "zlib";
+import zlib, { gunzipSync } from "zlib";
 import type { LonLat } from "../../src/foundation/geo";
 import { fromMercator, tileKey, tileRect } from "../../src/foundation/geo";
 import { readCellDirectory } from "../../src/ingest/cell-reader";
@@ -14,7 +14,7 @@ import {
   saveChartIndex
 } from "../../src/spatial/chart-index";
 import { reachersOf } from "../../src/spatial/chart-position";
-import type { NodeStore } from "../../src/spatial/node-store";
+import { NodeStore } from "../../src/spatial/node-store";
 import type { BlockLayout } from "../../src/spatial/pyramid-blocks";
 import {
   BYTES_PER_NODE,
@@ -348,6 +348,39 @@ describe("the block cache", () => {
     expect(minDepthOver(store, geom)).toEqual(minDepthOver(built, geom));
     expect(cold.flags & 2).toBe(2);
     expect(cold.dMin).toBeLessThanOrEqual(minDepthOver(built, geom).dMin);
+  });
+
+  test("a block whose read off the event loop fails to insert is set aside, with no rejection", async () => {
+    const store = pyramidFromBuffer(file(), { budgetBytes: Infinity, syncBytes: -1 });
+    const cache = cacheOf(store);
+    const key = cache?.keys()[0] as number;
+    const order = jest.spyOn(NodeStore, "fromColumns").mockImplementationOnce(() => {
+      throw new Error("nodes out of zoom order");
+    });
+    try {
+      await expect(cache?.load(key)).resolves.toBeUndefined();
+    } finally {
+      order.mockRestore();
+    }
+    expect(cache?.count).toBe(0);
+    expect(cache?.failed.get(key)).toMatch(/zoom order/);
+  });
+
+  test("an inflate short of memory is tried again after the pause, not refused for good", async () => {
+    const store = pyramidFromBuffer(file(), { budgetBytes: Infinity, syncBytes: Infinity });
+    const cache = cacheOf(store);
+    const key = cache?.keys()[0] as number;
+    const short = jest.spyOn(zlib, "gunzipSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("Cannot allocate memory"), { code: "Z_MEM_ERROR" });
+    });
+    try {
+      await cache?.load(key);
+    } finally {
+      short.mockRestore();
+    }
+    expect(cache?.count).toBe(0);
+    expect(cache?.failed.has(key)).toBe(false);
+    expect(cache?.failures).toBe(1);
   });
 
   test("a tile coarser than the cut zoom reaches a block not loaded under it", () => {

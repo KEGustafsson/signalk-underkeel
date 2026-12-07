@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 import fs from "fs";
 import os from "os";
 import v8 from "v8";
@@ -186,7 +187,7 @@ async function buildRegions(
       ks.forEach((k, j) => {
         const r = results[j] as RegionResult;
         built.set(k, r.cols);
-        digests.push(...r.digests);
+        append(digests, r.digests);
         nodesCopied += r.copied;
       });
       reportProgress({ phase: "roots", done: built.size, total: build.length });

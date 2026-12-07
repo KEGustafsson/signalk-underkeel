@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 import type { Rect } from "../foundation/geo";
 import { rectGap, tileRect, tileSize } from "../foundation/geo";
 import { chartReach, flagReach, reachersOf } from "../spatial/chart-position";
@@ -253,7 +254,7 @@ function edges(list: Gathered[]): Gathered[] {
   }
   const out: Gathered[] = [];
   for (const group of groups.values()) {
-    out.push(...(group.length < 9 ? group : edgesOf(group)));
+    append(out, group.length < 9 ? group : edgesOf(group));
   }
   return out;
 }

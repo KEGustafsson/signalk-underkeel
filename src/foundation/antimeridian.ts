@@ -1,3 +1,4 @@
+import { maxOf, minOf } from "./arrays";
 import type { LonLat } from "./geo";
 
 /**
@@ -81,8 +82,8 @@ function area(ring: readonly LonLat[]): number {
  */
 export function splitRing(ring: readonly LonLat[]): LonLat[][] {
   const worlds = ring.map((p) => worldOf(p[0]));
-  const lo = Math.min(...worlds);
-  const hi = Math.max(...worlds);
+  const lo = minOf(worlds);
+  const hi = maxOf(worlds);
   const parts: LonLat[][] = [];
   for (let w = lo; w <= hi; w++) {
     const west = -180 + 360 * w;
