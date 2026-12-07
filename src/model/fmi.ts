@@ -231,6 +231,14 @@ export class FmiProvider implements WaterLevelProvider {
     return this.noAnswer;
   }
 
+  /**
+   * FMI answered the last request and holds no forecast for the point (inland, outside its
+   * model): an answer, unlike a timeout, a throw or a request never made.
+   */
+  refused(): boolean {
+    return !this.noAnswer && this.forecast === undefined && this.error !== undefined;
+  }
+
   /** The update in flight, if any; never rejects. */
   pending(): Promise<void> | undefined {
     return this.inFlight;
@@ -244,6 +252,8 @@ export class FmiProvider implements WaterLevelProvider {
     // Callers fire and forget it (`void p.update(…)`), so a throw is kept as the source's error.
     this.inFlight ??= this.fetchAll(position, now)
       .catch((e: unknown) => {
+        // Not FMI's answer: the point is not refused.
+        this.noAnswer = true;
         this.error = `forecast update failed: ${e instanceof Error ? e.message : String(e)}`;
       })
       .finally(() => {

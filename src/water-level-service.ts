@@ -19,8 +19,7 @@ import {
   manualProvider,
   resolveWaterLevel,
   SignalKTideProvider,
-  STALE_AFTER_MS,
-  usable
+  STALE_AFTER_MS
 } from "./model/water-level";
 import type { ChartIndex } from "./spatial/chart-index";
 
@@ -157,9 +156,11 @@ export class WaterLevelService {
    * The levels of `region` itself, for a plan over it (plan §4.5): a planned route takes the
    * level of the water it crosses, not the vessel's. With FMI, its forecast is asked at the
    * points of `areaPoints(region)`, those held and fresh not again, and the region's level is
-   * the lowest of them for depth and the highest for clearances, at every position. Points FMI
-   * has no forecast for are left out; with none, or a region too large to ask, the level is the
-   * fallback at chart datum, marked, never the vessel's. Resolves once the forecasts are in,
+   * the lowest of them for depth and the highest for clearances, at every position. Only points
+   * FMI refused (it has no forecast there) are left out: a point it did not answer, or whose
+   * forecast is stale, keeps the region on the fallback, marked, never on the other points'
+   * level. With no point left, or a region too large to ask, the level is the fallback at chart
+   * datum, marked, never the vessel's. Resolves once the forecasts are in,
    * each within the request's timeout. Undefined for a source whose level does not depend on
    * position: its levels serve the region as they are.
    */
@@ -169,7 +170,7 @@ export class WaterLevelService {
     }
     const points = areaPoints(region);
     const sources = points === undefined || this.stopped ? [] : await this.forecastsAt(points, now);
-    const held = sources.filter((s) => usable(s, now));
+    const held = sources.filter((s) => !s.refused());
     const why =
       points === undefined
         ? "the planned region is too large for the water-level forecast"

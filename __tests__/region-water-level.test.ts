@@ -159,6 +159,42 @@ describe("a planned region's water level", () => {
     expect(low?.degraded).toBeUndefined();
   });
 
+  test("a point FMI does not answer twice is the marked fallback, not the other points' level", async () => {
+    const answering = fmi((p) => (p[1] < 60.3 ? 10 : 30));
+    // The northern point's requests time out; the southern one answers.
+    const north: FetchLike = (url, init) => {
+      const p = askedAt(url);
+      return p && p[1] > 60.3
+        ? Promise.reject(new DOMException("The operation timed out", "TimeoutError"))
+        : answering(url, init);
+    };
+    const s = await service(north);
+    const levels = await s.area([24.9, 60.2, 25.1, 60.4], NOW);
+    const low = levels?.over(NOW, NOW + HOUR, NOW);
+    expect(low).toMatchObject({ h: 0, source: "fallback" });
+    expect(low?.degraded).toMatch(/a point of the planned region/);
+    expect(levels?.highest(NOW, NOW + HOUR, NOW).degraded).toBeDefined();
+  });
+
+  test("a point whose forecast went stale is the marked fallback, not the other points' level", async () => {
+    let lost = false;
+    const answering = fmi((p) => (p[1] < 60.3 ? 10 : 30));
+    const later: FetchLike = (url, init) => {
+      const p = askedAt(url);
+      return lost && p && p[1] > 60.3
+        ? Promise.reject(new DOMException("The operation timed out", "TimeoutError"))
+        : answering(url, init);
+    };
+    const s = await service(later);
+    const region: [number, number, number, number] = [24.9, 60.2, 25.1, 60.4];
+    expect((await s.area(region, NOW))?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
+    lost = true;
+    const t = NOW + 40 * 60_000;
+    const low = (await s.area(region, t))?.over(t, t + HOUR, t);
+    expect(low).toMatchObject({ h: 0, source: "fallback" });
+    expect(low?.degraded).toMatch(/min old/);
+  });
+
   test("with no forecast in the region is chart datum, marked, never the vessel's level", async () => {
     // The vessel's water stands 40 cm under mean water; Helsinki has no forecast.
     const s = await service(fmi((p) => (west(p) ? -40 : undefined)));

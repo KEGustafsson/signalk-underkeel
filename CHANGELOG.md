@@ -23,6 +23,10 @@ All notable changes to signalk-underkeel are documented here.
   kept their last values. The state and notification are sent before the envelope, the escape
   search and the pilotage watch, which each run under their own guard.
 
+- A planned region whose FMI forecast point timed out twice, or whose forecast went stale, is
+  at the marked fallback level (legs `unverified`), not at the level of the region's other
+  points; only a point FMI refused (no forecast there) is left out.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

@@ -8,8 +8,9 @@ import type { LevelSample, ProviderHealth, WaterLevelProvider } from "./water-le
  * of the water it crosses, never the vessel's: FMI's forecast is asked at points across the
  * region, and the region's level is the lowest of them for depth and the highest for what
  * passes overhead, the same at every position in it. A point FMI has no forecast for (inland,
- * or outside its model) is left out; with none answering the region has no level and the
- * engine falls back to chart datum, marked.
+ * or outside its model) is left out; one it did not answer, or whose forecast is stale, leaves
+ * the region with no level (decision, 2026-12-07). With no level the engine falls back to
+ * chart datum, marked.
  */
 
 /** [west, south, east, north], degrees. */
@@ -90,6 +91,14 @@ export function regionProvider(
     health(now: number): ProviderHealth {
       if (points.length === 0) {
         return { ok: false, message: why };
+      }
+      // A point with no forecast (FMI did not answer there) leaves the region with no level.
+      const lost = points.map((p) => p.health(now)).find((h) => !h.ok);
+      if (lost) {
+        return {
+          ok: false,
+          message: `a point of the planned region: ${lost.message ?? "no data"}`
+        };
       }
       // As old as its oldest forecast: the region's level is stale once any of them is.
       const updates = points.map((p) => p.health(now).lastUpdate ?? -Infinity);
