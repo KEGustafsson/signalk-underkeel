@@ -634,7 +634,8 @@ tracks, anchorages, with the Traficom WFS or Open Data Charts in Finland the FTI
 navigation lines (CC BY 4.0), and the boat's own tracks where the water is no lower than when it
 sailed them. A navigation line states the draft it is laid out for (`designDraft`, absent where
 the FTIA states none), the depth it is swept to (`depth`), its fairway's `name` and whether it is
-of a boating route (`boatRoute`, the FTIA's classes VL4–VL6); a line both the WFS cell and the
+of a boating route (`boatRoute`, the FTIA's classes VL4–VL6, read only on the FTIA register's
+own objects: another chart's `FAIRWAY_CLASS` leaves it absent); a line both the WFS cell and the
 charts hold is listed once. A session's `airHeight` holds its boxes and legs to the bridges at
 the window's highest water; `defaults()` gives the `airHeight` a session without one takes, absent
 while the vessel has none, and the `airMargin` kept above it, so a planner can show both; a route check with an air height says, on each leg over data not for

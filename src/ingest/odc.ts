@@ -77,7 +77,8 @@ export const gridStep = (z: number, extent: number): number =>
  * aerial cableways (`CONVYR`) among the overhead objects. 9: a feature that repeats another
  * (`repeats.ts`) is written once, a point on a tile's edge is kept when the tile beside it is
  * not read, and a tile of version 1, on fewer than 1024 units or with a polygon that begins
- * with an interior ring is refused (`mvt-decode.ts`).
+ * with an interior ring is refused (`mvt-decode.ts`). The rewrite also rebuilds the indexes
+ * that read every track's FAIRWAY_CLASS on the FTIA's scale, now read on its own objects alone.
  */
 export const ODC_READING = 9;
 

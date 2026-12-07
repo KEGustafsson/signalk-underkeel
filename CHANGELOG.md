@@ -110,6 +110,9 @@ All notable changes to signalk-underkeel are documented here.
   missing.
 - Staging Open Data Charts tiles yields to the event loop every 8 ms, not every so many tiles,
   so a run of large tiles no longer holds Signal K's deltas back.
+- A track or navigation line is read as a boating route by `FAIRWAY_CLASS` only when it is the
+  FTIA register's own object (LNAM `ftia-…`); another chart's `FAIRWAY_CLASS`, on its own
+  scale, leaves `boatRoute` absent. In Finland nothing changes.
 
 ## [0.14.0] - 2026-12-07
 

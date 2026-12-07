@@ -3,6 +3,7 @@ import type { LonLat } from "./foundation/geo";
 import { fromMercator, toMercator, wrapLon } from "./foundation/geo";
 import type { OwnTrack } from "./livechart/tracks";
 import type { WaterLevel } from "./model/uncertainty";
+import { fromRegister } from "./ingest/ftia-contract";
 import { FAIRWAY_GAP } from "./ingest/rule-features";
 import type { ChartIndex } from "./spatial/chart-index";
 
@@ -44,7 +45,7 @@ export interface ChartObject {
  */
 export function objectKey(f: { objectClass: string; lnam?: string }): string | undefined {
   const lnam = f.lnam?.replace(/-e-?\d+n-?\d+$/, "");
-  return lnam?.startsWith("ftia-") ? `${f.objectClass}:${lnam}` : undefined;
+  return fromRegister(lnam) ? `${f.objectClass}:${lnam}` : undefined;
 }
 
 const lonLat = (p: readonly number[]): LonLat => {

@@ -2,7 +2,7 @@ import fc from "fast-check";
 import fs from "fs";
 import path from "path";
 import type { FtiaLayers, FtiaObject } from "../../src/ingest/ftia-contract";
-import { contractObjects, halfUp } from "../../src/ingest/ftia-contract";
+import { contractObjects, fromRegister, halfUp } from "../../src/ingest/ftia-contract";
 import { RULE_LAYERS, parseRuleLayer } from "../../src/ingest/rule-features";
 import { registerLayers, registerObjects } from "../../src/ingest/wfs-ftia";
 
@@ -42,6 +42,10 @@ describe("the FTIA contract with Open Data Charts", () => {
     expect(made.map((o) => [o.class, o.id, o.properties])).toEqual(
       contract.objects.map((o) => [o.class, o.id, o.properties])
     );
+  });
+
+  test("every object is named the register's, so its classes are read on the FTIA's scale", () => {
+    expect(made.filter((o) => !fromRegister(o.id)).map((o) => o.id)).toEqual([]);
   });
 
   test("the same geometry", () => {

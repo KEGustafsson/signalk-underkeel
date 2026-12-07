@@ -28,7 +28,7 @@ import {
 import { clearanceObjects } from "./ftia-clearances";
 
 export type { FtiaFeature, FtiaLayers, FtiaObject } from "./ftia-common";
-export { FTIA_LAYERS, halfUp } from "./ftia-common";
+export { FTIA_LAYERS, fromRegister, halfUp } from "./ftia-common";
 export { REACH_M } from "./ftia-clearances";
 
 const TWO_WAY = 4;

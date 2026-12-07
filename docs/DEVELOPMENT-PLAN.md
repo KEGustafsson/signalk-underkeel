@@ -1792,7 +1792,12 @@ the WFS cell's are (`ingest/odc-lines.ts`). A navigation line's design draft of 
 as the FTIA writes it: read as 0 m it had left the line out of every plan (198 lines, 438 km of
 them nationwide). A line's swept depth, name and boating route (VL4–VL6) reach the planner as
 `depth`, `name` and `boatRoute` (`rules.json` version 4); a line both cells hold is listed once,
-from the first cell holding it (`objectKey`). With an air height, a leg over data not for
+from the first cell holding it (`objectKey`). Decision 2026-12-07: `FAIRWAY_CLASS` is read on the
+FTIA's scale only on an object whose LNAM names it the register's (`ftia-`, `fromRegister`), the
+same test that merges a line two cells hold. Before, any track or line of any chart with the
+attribute was read on it, and European inland classes run the other way (IV and up the large
+waterways). In Finland every object with the attribute is the register's, so nothing there
+changes; the Open Data Charts reading 9 rebuilds the indexes that read it before. With an air height, a leg over data not for
 navigation carries `OVERHEAD_ADVISORY_REASON`: neither source charts every bridge and cable, and a
 flag would read as closed water to a planner that does not know it, while the leg is unverified
 already. The depth survey reads the FTIA's navigation lines beside the depths as its fairway
