@@ -137,6 +137,47 @@ describe("the Open Data Charts cell", () => {
     expect(layers.DEPCNT).toBeUndefined();
   });
 
+  test("a point on a tile's edge is read once, from both tiles or from the one read", () => {
+    // East of A is B; north of A nothing is read.
+    const edges = [at(A, 1, 0.5), at(A, 0.5, 1)];
+    const tiles = [A, B].map((id) => ({
+      ...id,
+      data: encodeTile(id, {
+        SOUNDG: edges.map((p) => ({ point: [p], properties: { DEPTH: 1.2, RCID: 7 } }))
+      })
+    }));
+    const one = odcCellLayers(tiles.slice(0, 1), tileBbox(A), new Date(0));
+    expect(one.layers.SOUNDG?.features).toHaveLength(2);
+    const both = odcCellLayers(tiles, box, new Date(0));
+    expect(both.layers.SOUNDG?.features.map((f) => f.geometry?.coordinates)).toEqual(
+      expect.arrayContaining(edges.map((p) => [expect.closeTo(p[0], 6), expect.closeTo(p[1], 6)]))
+    );
+    expect(both.layers.SOUNDG?.features).toHaveLength(2);
+  });
+
+  test("an object the charts write as several records is read once; records that differ stay", () => {
+    const line = [[at(A, 0.2, 0.2), at(A, 0.8, 0.6)]];
+    const area = [[square(A, 0.1, 0.1, 0.3, 0.3)]];
+    const leading = (RCID: number, ORIENT: number) => ({
+      line,
+      properties: { LNAM: "ftia-leading.1", RCID, ORIENT }
+    });
+    const tile = {
+      ...A,
+      data: encodeTile(A, {
+        NAVLNE: [leading(1, 72.6), leading(2, 72.6), leading(3, 72.6), leading(4, 74.8)],
+        DRGARE: [1, 2].map((RCID) => ({
+          polygon: area,
+          properties: { LNAM: "a", RCID, DRVAL1: 3 }
+        }))
+      })
+    };
+    const { layers, counts } = odcCellLayers([tile], tileBbox(A), new Date(0));
+    expect(layers.NAVLNE?.features.map((f) => f.properties?.ORIENT)).toEqual([72.6, 74.8]);
+    expect(layers.DRGARE?.features).toHaveLength(1);
+    expect(counts.features).toBe(3);
+  });
+
   test("it states the seam its tiles' grid gives: five steps of a tile's width over its extent", () => {
     const { layers } = odcCellLayers(staged(), box, new Date(0));
     const step = (2 * Math.PI * 6378137) / 2 ** 15 / 4096;

@@ -7,6 +7,7 @@ import { decodeTile } from "./mvt-decode";
 import { FAIRWAY_LINES } from "./fairway-centre";
 import { odcLineLayers } from "./odc-gaps";
 import { clipFeature } from "./odc-clip";
+import { Repeats } from "./repeats";
 import { chartedGaps, isFairwayLine, stitchLines, uncoveredAreas } from "./odc-lines";
 import { FAIRWAY_GAP, RULE_LAYERS } from "./rule-features";
 import { writeCell } from "./wfs";
@@ -73,9 +74,12 @@ export const gridStep = (z: number, extent: number): number =>
  * and line objects (bridges, overhead cables, restricted areas, traffic lanes, anchorages,
  * leading lines, tracks), a fairway authority's navigation lines among the tracks as `NAVLINE`
  * (`ingest/odc-lines.ts`), and centre lines derived only where none runs. 8: conveyors and
- * aerial cableways (`CONVYR`) among the overhead objects.
+ * aerial cableways (`CONVYR`) among the overhead objects. 9: a feature that repeats another
+ * (`repeats.ts`) is written once, a point on a tile's edge is kept when the tile beside it is
+ * not read, and a tile of version 1, on fewer than 1024 units or with a polygon that begins
+ * with an interior ring is refused (`mvt-decode.ts`).
  */
-export const ODC_READING = 8;
+export const ODC_READING = 9;
 
 /**
  * The S-57 layers of a tile the index uses; coverage and quality come from the box. Besides the
@@ -244,8 +248,7 @@ export function writeStagedTile(fd: number, tile: StagedTile): void {
   header.writeUInt32LE(tile.x, 1);
   header.writeUInt32LE(tile.y, 5);
   header.writeUInt32LE(tile.data.length, 9);
-  fs.writeSync(fd, header);
-  fs.writeSync(fd, tile.data);
+  fs.writevSync(fd, [header, tile.data]);
 }
 
 /** The tiles in the staging file `file`, in the order they were written. */
@@ -366,7 +369,7 @@ function decodedTile(
 
 /**
  * Each tile's features cut to the tile and `bbox`, its lines and areas SEAM_OVERLAP past the
- * tile, by layer; a tile that does not decode is left out.
+ * tile, by layer, each once (`Repeats`); a tile that does not decode is left out.
  */
 function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged) {
   const byLayer = new Map<string, GeoJsonFeature[]>();
@@ -376,6 +379,7 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged
   const fairways: number[][][][] = [];
   // The coarsest grid step of the tiles read, Mercator metres (`SEAM_STEPS`).
   let step = 0;
+  const repeats = new Repeats();
   for (const tile of tiles) {
     const box = intersect(tileBbox(tile), bbox);
     if (!box) {
@@ -391,11 +395,11 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged
     for (const [name, list] of decoded.layers) {
       for (const f of list) {
         const clipped = clipFeature(f, box, reach);
-        if (clipped) {
+        const layer = clipped && cellLayer(name, f, dredged);
+        if (clipped && layer && !repeats.repeats(layer, clipped)) {
           if (AS_DEPTH_AREA.has(name) && clipped.geometry?.type === "MultiPolygon") {
             append(fairways, clipped.geometry.coordinates as number[][][][]);
           }
-          const layer = cellLayer(name, f, dredged);
           const out = byLayer.get(layer);
           if (out) {
             out.push(clipped);

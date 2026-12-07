@@ -95,6 +95,16 @@ All notable changes to signalk-underkeel are documented here.
   `GET /status`'s `wfs` section (`malformed`, with the first reason), and the rest of the
   register is read. A contract that throws all the same leaves the register out, named in
   `failed`, and the depths stand.
+- An Open Data Charts tile of version 1, on fewer than 1024 units, with a polygon that begins
+  with an interior ring, or that unzips to more than 16 MiB is refused with the reason; before,
+  a version 1 tile's rings could be read inside out and a large tile could use all memory.
+- A point on a tile's east or north edge is kept when the tile beside it is not read; before,
+  it was dropped as the neighbour's.
+- An object Open Data Charts writes as several records (the same LNAM, attributes and geometry
+  under another record id) is read once. Before, in the Helsinki box (900 tiles) 492 of 14 007
+  features were repeats (185 dredged areas, 307 leading lines), 307 of them among the 1 794 rule
+  features; in the Turku box (2 754 tiles) 463 of 43 728, 302 of 1 357 rule features. After,
+  none. Open Data Charts boxes are rewritten (reading 9).
 
 ## [0.14.0] - 2026-12-07
 
