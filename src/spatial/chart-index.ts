@@ -8,6 +8,7 @@ import { parseCatalogue } from "../ingest/cells";
 import type { ChartFeature, DepthFeature } from "../ingest/features";
 import { isOtherHazardsVersion, readHazards, serializeHazards } from "./hazard-file";
 import { HazardIndex } from "./hazards";
+import { spanOverhead } from "./overhead-span";
 import { isCurrentRules, readRules, RuleIndex, serializeRules } from "./rules";
 import type { NodeStore } from "./node-store";
 import type { BuildOptions } from "./pyramid-build";
@@ -53,11 +54,17 @@ export function buildChartIndex(cells: ReadCell[], opts: Partial<BuildOptions> =
     }
   });
   const features = cells.flatMap((c) => c.features);
+  const pyramid = buildPyramid(features, opts);
   return countedCells({
     catalogue: { version: 1, cells: cells.map((c) => c.info) },
-    pyramid: buildPyramid(features, opts),
+    pyramid,
     hazards: new HazardIndex(features.filter(isNamedHazard)),
-    rules: new RuleIndex(cells.flatMap((c) => c.rules))
+    rules: new RuleIndex(
+      spanOverhead(
+        cells.flatMap((c) => c.rules),
+        pyramid
+      )
+    )
   });
 }
 

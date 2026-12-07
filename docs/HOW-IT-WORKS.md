@@ -745,7 +745,12 @@ Depth is not all a leg is held to. With the boat's air height set (**Air height*
 `design.airHeight`), a bridge or an overhead cable the corridor passes under must clear it by
 the air margin (**Air margin** in the setup steps and under the expert boat settings, 0.5 m
 unless you set another) at the highest water while the boat is there: a 17 m mast passes
-under an 18 m bridge at mean water and fails it (`AIR_DRAFT`) when the sea stands 1 m above. A clearance the chart does
+under an 18 m bridge at mean water and fails it (`AIR_DRAFT`) when the sea stands 1 m above.
+Some sources draw a bridge shorter than the water under it: the FTIA's are 100 m lines across the
+navigation line, or 50 m disks. When the index is built, an end of an overhead line that lies in
+water is extended to the land or the edge of the chart, at most 2 km, and a point or disk in open
+water grows to the water around it, so a leg beside the drawn line is still held to the
+clearance. A clearance the chart does
 not give leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
 on the Traficom WFS and Open Data Charts, is held to the highest water above chart datum: a
 6 m bridge passes a boat 4 m high while the forecast with its uncertainty stays under 1.5 m.

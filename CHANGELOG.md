@@ -54,6 +54,11 @@ All notable changes to signalk-underkeel are documented here.
 - After the system clock steps back, a fix, wave height, tide reading or FMI forecast dated
   ahead of it is stale instead of fresh for the size of the step, and keep-alives, notification
   repeats, FMI fetches and read retries go on: they are timed on a monotonic clock.
+- A bridge, overhead cable, pipe or conveyor drawn shorter than the water it crosses is held
+  across it: at index build, a line end in water is extended to land or the chart's edge, at
+  most 2 km, and a point or disk in open water grows to the water around it. Before, an FTIA
+  bridge, drawn as a 100 m stub across the navigation line, let a leg 60 m beside the line pass
+  a mast taller than its clearance. Saved indexes are rebuilt (`rules.json` version 5).
 - `navigation.datetime` is subscribed: while the system clock differs from GNSS time by more
   than 60 s, an FMI or Signal K tide level is the marked fallback with the reason, since it would
   be the level of another time.

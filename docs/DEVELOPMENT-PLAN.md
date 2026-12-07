@@ -1676,6 +1676,27 @@ builds, the build process's hand-over). An index saved before `rules.json` is no
 rebuilt, never read as one with no bridges. `src/engine/rule-check.ts` judges every corridor a
 route check, a box or a leg queries, and its status can only worsen the depth status:
 
+**Decision (overhead span, 2026-12-07, the planner's invariant 4).** An overhead object is held
+across the water it spans, for every chart source, at index build where land is known
+(`src/spatial/overhead-span.ts`, `RULES_VERSION` 5): an overhead line (`BRIDGE`, `CBLOHD`,
+`PIPOHD`, `CONVYR`) whose end lies in water is extended along its end segment until it reaches a
+land tile or leaves the chart coverage, at most 2 km per end. A point in water, or a polygon whose
+every vertex lies in water, becomes the water seen from its centre along 32 rays, each reaching
+land, the coverage edge or 2 km, and none shorter than the object's own extent. A line end, a
+point or a vertex on land or outside the coverage is left as drawn, so an ENC bridge that ends on
+land is unchanged. Water is a pyramid tile with a finite depth and no `NO_COVERAGE`; a tile whose
+block is not loaded is not water, so it stops a span. `checkRules` stays a plain geometry test.
+Reason: the FTIA bridge is drawn as a 100 m stub across the navigation line under it, or a 50 m
+disk off any line (`ingest/ftia-clearances.ts`, the contract both repositories test against), and
+a leg more than 50 m off the line met no clearance: on the Helsinki Open Data Charts index
+(`idx-odc-hel`) a 60 m-mast leg 60–150 m beside 4 of its 60 bridge lines met none. An unknown
+span is taken wide, toward caution. Measured on four saved Open Data Charts indexes (Helsinki,
+Turku, Nauvo, Pargas–Korpo; 113 overhead objects, duplicates included): 66 lines extended, by a
+median of 109 m (Turku, Nauvo, Pargas–Korpo) and 194 m (Helsinki), at most 802 m, none to the
+2 km limit; afterwards no leg beside a bridge line met no clearance, at a cross-track limit of 0
+or 30 m, where 4, 1 and 2 bridges had such a leg before. A long span can hold a leg in a neighbouring
+channel that the bridge does not cross; land between them stops it.
+
 - **Clearance.** Only with an air height (the vessel's, or a request's or session's; the
   configured one holds when a request gives the draft of an otherwise unresolved vessel). A
   bridge's closed clearance (`VERCCL`) when it opens, else `VERCLR`; a cable's or pipe's safe

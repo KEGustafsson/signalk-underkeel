@@ -529,7 +529,10 @@ A leg is also held to what the charts say besides depth. With an air height (`ve
 overhead cable, pipe, conveyor or cableway whose clearance, less the water's rise above its datum at the highest
 water while the boat is there, is below the air height plus the air margin (**Air margin** in the
 setup steps and under the expert boat settings, 0.5 m unless set) fails the leg (`AIR_DRAFT`).
-With no air height set in either place no bridge or cable is checked; the setup check says so. A clearance that states
+With no air height set in either place no bridge or cable is checked; the setup check says so.
+A bridge or cable the chart draws shorter than the water under it, as the FTIA's 100 m bridge
+lines and 50 m disks, is held across that water: its ends in water are extended to land or the
+chart's edge, at most 2 km. A clearance that states
 no datum is held to the highest water above chart datum, and one whose stated datum the water
 level cannot be related to, or with no water level known, to a rise of 2 m: too low at that, or
 not charted at all, it leaves the leg `unverified` (`CLEARANCE_UNKNOWN`); a higher one

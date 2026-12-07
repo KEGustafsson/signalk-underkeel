@@ -11,6 +11,8 @@ import {
   saveChartIndex,
   savedIndexIsCurrent
 } from "../../src/spatial/chart-index";
+import type { Geom } from "../../src/foundation/geometry";
+import { spanned } from "../../src/spatial/overhead-span";
 import { CHART_DATUM } from "../helpers/engine";
 
 /**
@@ -78,10 +80,16 @@ describe("rule features in the index", () => {
     const cell = readCellDirectory(cellWithRules(), 0);
     expect(cell.rules.map((r) => r.objectClass)).toEqual(["BRIDGE", "RESARE"]);
     const indexDir = path.join(tmp, "index");
-    saveChartIndex(indexDir, buildChartIndex([cell], { minZoom: 12, leafZoom: 18 }));
+    const built = buildChartIndex([cell], { minZoom: 12, leafZoom: 18 });
+    saveChartIndex(indexDir, built);
     expect(savedIndexIsCurrent(indexDir)).toBe(true);
     const index = loadChartIndex(indexDir);
-    expect(index.rules.features()).toEqual(cell.rules);
+    // Saved as built: the area as read, the bridge, whose ends lie in water, held across it.
+    expect(index.rules.features()).toEqual(built.rules.features());
+    const [bridge, area] = index.rules.features();
+    expect(area).toEqual(cell.rules[1]);
+    expect(bridge?.geom).toEqual(spanned(index.pyramid, cell.rules[0]?.geom as Geom));
+    expect(bridge?.geom).not.toEqual(cell.rules[0]?.geom);
     const fairway: LonLat[] = [
       [22.004, 60.01],
       [22.03, 60.01]

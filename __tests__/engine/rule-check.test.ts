@@ -22,6 +22,7 @@ import {
   meetsRing,
   readRules,
   RuleIndex,
+  RULES_VERSION,
   serializeRules
 } from "../../src/spatial/rules";
 import { CHART_DATUM } from "../helpers/engine";
@@ -492,9 +493,10 @@ describe("rule features", () => {
     const text = serializeRules(index);
     expect(isCurrentRules(text.slice(0, 512))).toBe(true);
     expect(readRules(text).features()).toEqual(index.features());
-    expect(() => readRules(text.replace('"version":4', '"version":5'))).toThrow();
+    const version = `"version":${RULES_VERSION}`;
+    expect(() => readRules(text.replace(version, `"version":${RULES_VERSION + 1}`))).toThrow();
     // An earlier version still loads, for an index whose cells are away, and is not current.
-    const v1 = text.replace('"version":4', '"version":1');
+    const v1 = text.replace(version, '"version":1');
     expect(readRules(v1).features()).toEqual(index.features());
     expect(isCurrentRules(v1.slice(0, 512))).toBe(false);
     expect(() => readRules(text.replace('"count":1', '"count":2'))).toThrow();
