@@ -4,6 +4,7 @@ import path from "path";
 import type { CellLayers } from "../../src/ingest/cell-reader";
 import {
   cellInfoFromDsid,
+  cellLayers,
   directoryLayers,
   readCellDirectory,
   readCellLayers
@@ -108,7 +109,7 @@ describe("depth and height units", () => {
   /** FI5SYNTH with DSID units `units` and a bridge and a cableway 33 height units clear. */
   function synth(units: Record<string, unknown>): CellLayers {
     const own = directoryLayers(path.join(FIXTURES, "FI5SYNTH"));
-    return (layer) => {
+    return cellLayers((layer) => {
       if (layer === "DSID") {
         const dsid = own("DSID") as GeoJsonFeatureCollection;
         const f = dsid.features[0];
@@ -121,7 +122,7 @@ describe("depth and height units", () => {
         return overhead({ VERCLR: 33 });
       }
       return own(layer);
-    };
+    }, own.has);
   }
   const depths = (layers: CellLayers, cls: string) =>
     byClass(readCellLayers(layers, "FI5SYNTH", 0).features, cls).map((f) =>

@@ -68,11 +68,27 @@ export function cellInfoFromDsid(
 }
 
 /** A cell's layers by S-57 name: from exported files, or read from the .000 itself. */
-export type CellLayers = (layer: string) => GeoJsonFeatureCollection | undefined;
+export interface CellLayers {
+  (layer: string): GeoJsonFeatureCollection | undefined;
+  /** Whether the cell holds `layer`, told without parsing it (QUAPOS can be the largest). */
+  has(layer: string): boolean;
+}
+
+/** The layers `read` gives, with `has` telling which the cell holds. */
+export function cellLayers(
+  read: (layer: string) => GeoJsonFeatureCollection | undefined,
+  has: (layer: string) => boolean
+): CellLayers {
+  return Object.assign((layer: string) => read(layer), { has });
+}
 
 /** The layers of an exported cell directory, one `<LAYER>.geojson` each. */
 export function directoryLayers(dir: string): CellLayers {
-  return (layer) => readCollection(path.join(dir, `${layer}.geojson`));
+  const file = (layer: string): string => path.join(dir, `${layer}.geojson`);
+  return cellLayers(
+    (layer) => readCollection(file(layer)),
+    (layer) => fs.existsSync(file(layer))
+  );
 }
 
 /** VERDAT codes of the areas in `areas` that are not `datum`. */
@@ -101,7 +117,7 @@ export function cellInfoFrom(
 ): ReturnType<typeof cellInfoFromDsid> {
   const dsid = layers("DSID");
   const dsidInfo = cellInfoFromDsid(dsid?.features[0]?.properties ?? {}, fallbackName);
-  const positioned = layers(POSITION_LAYER) !== undefined;
+  const positioned = layers.has(POSITION_LAYER);
   const info = positioned ? { ...dsidInfo, positionQuality: true } : dsidInfo;
   const areas = new Set([
     ...otherDatums(layers("M_SDAT"), info.soundingDatum),
@@ -214,7 +230,7 @@ export function readCellLayers(
   const partial = cellInfoFrom(layers, fallbackName);
   const units = unitsOf(layers("DSID")?.features[0]?.properties ?? {}, partial.name);
   // Every layer read below is in metres.
-  const metric: CellLayers = (layer) => {
+  const metric = (layer: string): GeoJsonFeatureCollection | undefined => {
     const read = layers(layer);
     return read && inMetres(read, units);
   };

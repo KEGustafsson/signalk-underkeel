@@ -2,8 +2,8 @@ import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
 import initGdalJs = require("gdal3.js/node.js");
-import type { CellLayers, ReadCell } from "./cell-reader";
-import { readCellLayers } from "./cell-reader";
+import type { ReadCell } from "./cell-reader";
+import { cellLayers, readCellLayers } from "./cell-reader";
 import type { GeoJsonFeature, GeoJsonFeatureCollection } from "./s57-geojson";
 import { RULE_LAYERS } from "./rule-features";
 import { POSITION_LAYER, S57_LAYERS } from "./s57-geojson";
@@ -443,10 +443,13 @@ export function encCell(
   bandOverride?: number
 ): ReadCell {
   const name = path.basename(file, path.extname(file));
-  const byName: CellLayers = (layer) => {
-    const bytes = layers[layer];
-    return bytes && parse(bytes);
-  };
+  const byName = cellLayers(
+    (layer) => {
+      const bytes = layers[layer];
+      return bytes && parse(bytes);
+    },
+    (layer) => layers[layer] !== undefined
+  );
   const cell = readCellLayers(byName, name, cellRef, bandOverride, file);
   const edition = cell.info.update > 0 ? baseEdition(file) : undefined;
   const stamp = layers[STAMP_LAYER];

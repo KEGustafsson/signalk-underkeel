@@ -167,7 +167,9 @@ export class LayerCache {
 
   /**
    * The cache in `dir`, made when missing, without the entries of cells not among `present`
-   * nor the temporary files of processes that ended; undefined when `dir` cannot be made.
+   * nor the temporary files of processes that ended; undefined when `dir` cannot be made. An
+   * empty `present` drops no entry: a scan that finds no cell is a store away (a drive not
+   * mounted yet), and its entries are what the next build reads; `maxBytes` bounds them.
    */
   static open(
     dir: string,
@@ -193,10 +195,13 @@ export class LayerCache {
         // Gone since it was found: its entry goes.
       }
     }
+    const scanned = keep.size > 0;
     for (const name of fs.readdirSync(this.dir)) {
       const pid = TMP.exec(name)?.[1];
       const gone =
-        pid !== undefined ? !running(Number(pid)) : name.endsWith(ENTRY) && !keep.has(name);
+        pid !== undefined
+          ? !running(Number(pid))
+          : scanned && name.endsWith(ENTRY) && !keep.has(name);
       if (gone) {
         fs.rmSync(path.join(this.dir, name), { force: true });
       }

@@ -113,6 +113,9 @@ All notable changes to signalk-underkeel are documented here.
 - A track or navigation line is read as a boating route by `FAIRWAY_CLASS` only when it is the
   FTIA register's own object (LNAM `ftia-…`); another chart's `FAIRWAY_CLASS`, on its own
   scale, leaves `boatRoute` absent. In Finland nothing changes.
+- A chart scan that finds no cell (the store not mounted yet) no longer empties the cell layer
+  cache; before, the next box build read every cell through GDAL again. A cell's positional
+  quality layer (QUAPOS) is parsed once per read, not twice.
 
 ## [0.14.0] - 2026-12-07
 
