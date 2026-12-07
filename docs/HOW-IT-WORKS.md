@@ -522,10 +522,13 @@ uses daily. `POST /acks` records an acknowledgement for the current situation:
 - the area of the current look-ahead footprints, or a polygon given in the request;
 - a heading sector, ±20° by default;
 - the current water level and draft;
+- the depth at which the mean UKC is zero (draft, wave allowance and margin less the level), and
+  the shallowest charted depth the look-ahead read;
 - an optional expiry.
 
 Later, while the footprint is inside that area, the heading inside the sector, the water level
-no more than 5 cm lower and the draft no deeper, `warn` and `alarm` are published as `alert`
+no more than 5 cm lower, the draft no deeper, that zero-UKC depth no more than 5 cm higher and
+no risky footprint over a charted depth (or land) more than 5 cm shallower, `warn` and `alarm` are published as `alert`
 with the reason "acknowledged passage". They are never published as `normal`. A negative mean
 UKC within 30 s is never suppressed: an acknowledgement covers an uncertain chart, not a charted
 depth shallower than the keel. Nor is any `warn` or `alarm` while the position uncertainty

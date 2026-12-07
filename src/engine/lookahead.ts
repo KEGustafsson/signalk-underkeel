@@ -192,6 +192,11 @@ export interface LookaheadResult {
   footprints: FootprintResult[];
   worst?: WorstPoint;
   waterLevel?: WaterLevel;
+  /**
+   * The charted depth below which the mean UKC is negative this tick (`thresholdDepth`: draft,
+   * wave allowance and margin less the water level), metres. Absent when no tick was scored.
+   */
+  threshold?: number;
 }
 
 export interface LookaheadInputs {
@@ -494,7 +499,8 @@ export function evaluateLookahead(
     horizon: times[times.length - 1] as number,
     footprints: fps,
     worst: worstOf(fps, u.chart, s, wl),
-    waterLevel: wl
+    waterLevel: wl,
+    threshold: s.threshold
   };
 }
 

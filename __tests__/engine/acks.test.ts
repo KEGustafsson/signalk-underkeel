@@ -1,5 +1,5 @@
 import type { Ack, SuppressionContext } from "../../src/engine/acks";
-import { ACK_LEVEL_TOLERANCE, suppress } from "../../src/engine/acks";
+import { ACK_DEPTH_TOLERANCE, ACK_LEVEL_TOLERANCE, suppress } from "../../src/engine/acks";
 import { Hysteresis } from "../../src/engine/hysteresis";
 import type { FootprintResult, LookaheadResult } from "../../src/engine/lookahead";
 import { DEFAULT_LOOKAHEAD } from "../../src/engine/lookahead";
@@ -42,7 +42,8 @@ function result(state: LookaheadResult["state"], fps: FootprintResult[]): Lookah
     timeToShoal: 40,
     escapeHeading: 0.3,
     horizon: 60,
-    footprints: fps
+    footprints: fps,
+    threshold: 2.5
   };
 }
 
@@ -60,7 +61,9 @@ const ACK: Ack = {
   heading: EAST,
   sector: (20 * Math.PI) / 180,
   waterLevel: 0.2,
-  draft: 1.8
+  draft: 1.8,
+  threshold: 2.5,
+  charted: 3
 };
 
 const LEVEL = { h: 0.2, sigma: 0.05, source: "manual" };
@@ -104,6 +107,32 @@ describe("acknowledged passages", () => {
     expect(suppress(WARN, ctx({ heading: EAST - (19 * Math.PI) / 180, draft: 1.5 })).state).toBe(
       "alert"
     );
+  });
+
+  test("an acknowledgement covers only while the water is no worse than acknowledged", () => {
+    const tol = ACK_DEPTH_TOLERANCE;
+    const at = (threshold: number | undefined, charted: number | null) =>
+      suppress(
+        {
+          ...WARN,
+          threshold,
+          footprints: WARN.footprints.map((f) => (f.risk > 0 ? { ...f, charted } : f))
+        },
+        ctx()
+      ).state;
+    // As acknowledged, and within the tolerance.
+    expect(at(2.5, 3)).toBe("alert");
+    expect(at(2.5 + tol - 0.01, 3 - tol + 0.01)).toBe("alert");
+    // A wave allowance or margin raises the threshold depth: the same water is worse.
+    expect(at(2.5 + tol + 0.01, 3)).toBe("warn");
+    // A shallower charted or living-chart depth, or land, in a risky footprint.
+    expect(at(2.5, 3 - tol - 0.01)).toBe("warn");
+    expect(at(2.5, -Infinity)).toBe("warn");
+    // A tick that scored nothing gives nothing to compare.
+    expect(at(undefined, 3)).toBe("warn");
+    // An unsounded risky footprint is no worse; with nothing charted acknowledged, a depth is.
+    expect(at(2.5, null)).toBe("alert");
+    expect(suppress(WARN, ctx({ acks: [{ ...ACK, charted: null }] })).state).toBe("warn");
   });
 
   test("a fallback water level never honours an acknowledgement", () => {

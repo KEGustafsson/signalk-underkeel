@@ -2015,7 +2015,21 @@ On acknowledge, Freeboard POSTs to `/acks` with:
 - the heading is inside the sector;
 - the current water level is at least `h_ack − 0.05` and is not a fallback (a fallback level
   neither honours nor records an acknowledgement);
-- the current draft is no deeper than `T_ack`.
+- the current draft is no deeper than `T_ack`;
+- the water is no worse than acknowledged (below).
+
+**Decision (2026-12-07): an acknowledgement covers only the risk it acknowledged.** An
+acknowledgement also records the tick's threshold depth (the depth at which the mean UKC is
+zero: draft, wave allowance and margin less the level) and the shallowest finite charted depth
+of its footprints, null when none had one. It covers a later tick only while that tick's
+threshold depth is at most 0.05 m higher and no risky footprint (at the alert level, or
+uncovered) has a charted depth more than 0.05 m shallower; land is always shallower, and with
+no charted depth recorded any charted depth is. A tick without a threshold depth is covered by
+none, and `POST /acks` answers 409 when the current tick has none. Reason: the level and draft
+conditions alone let an acknowledgement of a 3 m spot cover a 1 m spot, a living-chart sounding
+shallower than the chart, or a wave allowance that arrived later. An acknowledgement saved
+before this change records neither value; it is dropped on read and counted, the cautious
+choice, rather than read under the old rule.
 
 Suppression is published as `state: alert` with the message "acknowledged passage". It is
 never `normal`.

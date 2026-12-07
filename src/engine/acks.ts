@@ -28,6 +28,14 @@ export interface Ack {
   /** Water level above chart datum and draft when acknowledged, metres. */
   waterLevel: number;
   draft: number;
+  /**
+   * What was acknowledged: the depth the mean UKC was zero at (`LookaheadResult.threshold`:
+   * draft, wave allowance and margin less the level), and the shallowest finite charted depth the
+   * look-ahead read, null when it read none. The acknowledgement covers only while neither is
+   * worse (`ACK_DEPTH_TOLERANCE`).
+   */
+  threshold: number;
+  charted: number | null;
 }
 
 export interface Zone {
@@ -52,6 +60,43 @@ export interface SuppressionContext {
 
 /** The water level may fall this far below the acknowledged one (plan §4.12). */
 export const ACK_LEVEL_TOLERANCE = 0.05;
+/**
+ * The threshold depth may rise, and the shallowest charted depth in the risky footprints fall,
+ * this far past the acknowledged ones, metres.
+ */
+export const ACK_DEPTH_TOLERANCE = 0.05;
+
+/** The shallowest finite charted depth of `footprints`, or null when none has one. */
+export function acknowledgedDepth(footprints: LookaheadResult["footprints"]): number | null {
+  let out: number | null = null;
+  for (const f of footprints) {
+    if (f.charted !== null && Number.isFinite(f.charted) && (out === null || f.charted < out)) {
+      out = f.charted;
+    }
+  }
+  return out;
+}
+
+/**
+ * The risky footprints are no worse than what `ack` acknowledged: the threshold depth has not
+ * risen, and no charted depth in them (land included) lies below the acknowledged one. With
+ * nothing charted acknowledged, any charted depth is worse.
+ */
+function noWorse(ack: Ack, result: LookaheadResult, ctx: SuppressionContext): boolean {
+  if (
+    result.threshold === undefined ||
+    !(result.threshold <= ack.threshold + ACK_DEPTH_TOLERANCE)
+  ) {
+    return false;
+  }
+  const charted = result.footprints
+    .filter((f) => risky(f, ctx.thresholds) && f.charted !== null)
+    .map((f) => f.charted as number);
+  if (charted.length === 0) {
+    return true;
+  }
+  return ack.charted !== null && Math.min(...charted) >= ack.charted - ACK_DEPTH_TOLERANCE;
+}
 
 /** Even-odd test in the lon/lat plane, which is enough at passage scale. */
 function inside(p: LonLat, ring: readonly LonLat[]): boolean {
@@ -71,9 +116,11 @@ function inside(p: LonLat, ring: readonly LonLat[]): boolean {
 
 /** The rings of every footprint at or above the alert level, the ones that set the state. */
 function riskyRings(result: LookaheadResult, th: Thresholds): LonLat[][] {
-  return result.footprints
-    .filter((f) => reaches(f.risk, th.alert) || f.uncovered)
-    .map((f) => f.ring);
+  return result.footprints.filter((f) => risky(f, th)).map((f) => f.ring);
+}
+
+function risky(f: LookaheadResult["footprints"][number], th: Thresholds): boolean {
+  return reaches(f.risk, th.alert) || f.uncovered;
 }
 
 function orient(p: LonLat, q: LonLat, r: LonLat): number {
@@ -201,14 +248,23 @@ function angleBetween(a: number, b: number): number {
   return d > Math.PI ? 2 * Math.PI - d : d;
 }
 
-/** Whether `ack` covers the result under the current heading, level and draft. */
-export function ackCovers(ack: Ack, rings: LonLat[][], ctx: SuppressionContext): boolean {
+/**
+ * Whether `ack` covers `result`, whose risky footprints' rings are `rings`, under the current
+ * heading, level and draft, while the water is no worse than acknowledged.
+ */
+export function ackCovers(
+  ack: Ack,
+  result: LookaheadResult,
+  rings: LonLat[][],
+  ctx: SuppressionContext
+): boolean {
   return (
     (ack.expires === undefined || Date.parse(ack.expires) > ctx.now) &&
     angleBetween(ctx.heading, ack.heading) <= ack.sector &&
     ctx.waterLevel.degraded === undefined &&
     ctx.waterLevel.h >= ack.waterLevel - ACK_LEVEL_TOLERANCE &&
     ctx.draft <= ack.draft &&
+    noWorse(ack, result, ctx) &&
     within(rings, ack.polygon)
   );
 }
@@ -242,7 +298,7 @@ export function suppress(result: LookaheadResult, ctx: SuppressionContext): Look
   if (zone) {
     return { ...result, state: "alert", reason: `in mooring zone ${zone.name}: ${result.reason}` };
   }
-  const ack = ctx.acks.find((a) => ackCovers(a, rings, ctx));
+  const ack = ctx.acks.find((a) => ackCovers(a, result, rings, ctx));
   if (ack) {
     return { ...result, state: "alert", reason: `acknowledged passage: ${result.reason}` };
   }

@@ -45,6 +45,12 @@ All notable changes to signalk-underkeel are documented here.
   counts as missing, as when none has arrived, and a normal state says "wave height stale: no
   wave allowance applied". Before, the last wave height held for ever.
 
+- An acknowledged passage no longer covers a worse risk than the one acknowledged: an
+  acknowledgement records the threshold depth and the shallowest charted depth, and covers a
+  warning only while neither is more than 5 cm worse. Before, an acknowledgement of a 3 m spot
+  covered a 1 m spot in the same polygon, a shallower living-chart sounding or a later wave
+  allowance. Acknowledgements saved before this change are dropped on load; acknowledge again.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

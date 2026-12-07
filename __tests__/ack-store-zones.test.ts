@@ -5,6 +5,7 @@ import type { AckServiceDeps } from "../src/ack-service";
 import { addAck, MAX_ACKS } from "../src/ack-service";
 import { AckStore } from "../src/ack-store";
 import type { Ack } from "../src/engine/acks";
+import type { LookaheadResult } from "../src/engine/lookahead";
 import type { WaterLevel } from "../src/model/uncertainty";
 import { loadZones, zonesFromRegion } from "../src/zones";
 
@@ -20,8 +21,13 @@ const ACK: Ack = {
   heading: 1,
   sector: 0.3,
   waterLevel: 0.1,
-  draft: 1.8
+  draft: 1.8,
+  threshold: 2,
+  charted: 3
 };
+
+/** A scored look-ahead tick: what an acknowledgement records. */
+const SCORED = { threshold: 2 } as LookaheadResult;
 
 describe("acknowledgement store", () => {
   let dir: string;
@@ -79,7 +85,7 @@ describe("acknowledgement store", () => {
     let now = NOW;
     const deps: AckServiceDeps = {
       store,
-      current: () => undefined,
+      current: () => ({ ...SCORED, footprints: [] }),
       heading: () => 1,
       waterLevel: (): WaterLevel => ({ h: 0, sigma: 0.1, source: "manual" }),
       draft: () => 1.8,
@@ -97,6 +103,47 @@ describe("acknowledgement store", () => {
     now += 61_000;
     expect(post()).toBe(201);
     expect(store.list(now)).toHaveLength(MAX_ACKS);
+  });
+
+  test("an acknowledgement records the threshold and shallowest charted depth; one without them is dropped", () => {
+    const file = path.join(dir, "acks.json");
+    const ring = (charted: number | null) => ({
+      ring: [
+        [22, 60],
+        [22.001, 60],
+        [22.001, 60.001]
+      ],
+      charted
+    });
+    const deps = (current: LookaheadResult | undefined): AckServiceDeps => ({
+      store: new AckStore(file),
+      current: () => current,
+      heading: () => 1,
+      waterLevel: (): WaterLevel => ({ h: 0, sigma: 0.1, source: "manual" }),
+      draft: () => 1.8,
+      now: () => NOW,
+      error: () => undefined
+    });
+    const scored = {
+      threshold: 2.4,
+      footprints: [ring(3.1), ring(null), ring(-Infinity), ring(2.2)]
+    } as unknown as LookaheadResult;
+    expect(addAck({}, deps(scored))).toMatchObject({
+      status: 201,
+      body: { threshold: 2.4, charted: 2.2 }
+    });
+    // Without a scored tick there is nothing to compare a later tick with.
+    const unscored = { footprints: scored.footprints } as LookaheadResult;
+    expect(addAck({}, deps(unscored))).toEqual({
+      status: 409,
+      body: { errors: ["no look-ahead to acknowledge"] }
+    });
+    // One saved before the fields existed covers nothing: it is dropped on read.
+    const { threshold: _t, charted: _c, ...old } = ACK;
+    fs.writeFileSync(file, JSON.stringify([old, { ...ACK, id: "a2", charted: null }]));
+    const store = new AckStore(file);
+    expect(store.list(NOW).map((a) => a.id)).toEqual(["a2"]);
+    expect(store.dropped).toBe(1);
   });
 
   test("malformed entries are dropped and counted; an unreadable file starts empty with a reason", () => {

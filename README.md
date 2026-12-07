@@ -313,8 +313,9 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 
 - **Acknowledged passages.** A known shallow but passable spot can be acknowledged with
   `POST /acks`. Inside its polygon, heading within ±20°, water level at most 5 cm lower and draft
-  no deeper than when acknowledged, `warn` and `alarm` are published as `alert` with the reason
-  "acknowledged passage". A fallback water level honours none.
+  no deeper than when acknowledged, and no shallower depth or larger wave and margin allowance
+  than acknowledged, `warn` and `alarm` are published as `alert` with the reason "acknowledged
+  passage". A fallback water level honours none.
 - **Mooring zones.** Inside a listed Signal K region, `warn` and `alarm` are published as
   `alert` with the zone named.
 - **Living chart** (off by default). Depth readings that pass a quality gate (good fix, HDOP

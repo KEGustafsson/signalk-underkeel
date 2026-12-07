@@ -3,6 +3,7 @@ import type { AckStore } from "./ack-store";
 import { parseAckRequest } from "./api/ack-request";
 import type { ApiReply } from "./api/routes";
 import type { Ack } from "./engine/acks";
+import { acknowledgedDepth } from "./engine/acks";
 import { convexHull } from "./engine/footprint";
 import type { LookaheadResult } from "./engine/lookahead";
 import type { WaterLevel } from "./model/uncertainty";
@@ -63,10 +64,16 @@ export function addAck(body: unknown, deps: AckServiceDeps): ApiReply {
     // An acknowledgement records the level it holds at; a fallback level is not one.
     return { status: 409, body: { errors: [`water level degraded: ${level.degraded}`] } };
   }
-  const footprints = deps.current()?.footprints ?? [];
+  const current = deps.current();
+  const footprints = current?.footprints ?? [];
   const polygon = req.polygon ?? convexHull(footprints.flatMap((f) => f.ring));
   if (polygon.length < 3) {
     return { status: 409, body: { errors: ["no look-ahead area to acknowledge"] } };
+  }
+  // What is acknowledged is the water the look-ahead reads now: without a scored tick, nothing.
+  const threshold = current?.threshold;
+  if (threshold === undefined) {
+    return { status: 409, body: { errors: ["no look-ahead to acknowledge"] } };
   }
   const now = deps.now();
   if (deps.store.list(now).length >= MAX_ACKS) {
@@ -84,7 +91,9 @@ export function addAck(body: unknown, deps: AckServiceDeps): ApiReply {
     sector: ((req.sector ?? DEFAULT_SECTOR_DEG) * Math.PI) / 180,
     notificationId: req.notificationId,
     waterLevel: level.h,
-    draft
+    draft,
+    threshold,
+    charted: acknowledgedDepth(footprints)
   };
   return saving(deps, () => {
     deps.store.add(ack, now);
