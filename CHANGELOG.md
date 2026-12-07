@@ -2,6 +2,18 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- `POST /query` with a footprint ring that overlaps itself (a ring traced twice, a lasso) no
+  longer reads the part wound twice as outside, where it answered `clear` over a shoal: a
+  footprint holds a point by the non-zero winding rule, and `POST /query` and acknowledged
+  polygons refuse a ring that crosses, touches or runs back along itself.
+- A NaN risk, threshold or probability is never `ok`, `clear` or `normal`: every status and
+  class test reads it as reaching every level, P(UKC < 0) of a NaN mean or σ is 1, and a
+  non-finite threshold depth or σ is refused where scoring is set up.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

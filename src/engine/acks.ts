@@ -1,4 +1,5 @@
 import type { LonLat } from "../foundation/geo";
+import { reaches } from "../foundation/stats";
 import type { WaterLevel } from "../model/uncertainty";
 import type { LookaheadResult, Thresholds } from "./lookahead";
 
@@ -70,7 +71,9 @@ function inside(p: LonLat, ring: readonly LonLat[]): boolean {
 
 /** The rings of every footprint at or above the alert level, the ones that set the state. */
 function riskyRings(result: LookaheadResult, th: Thresholds): LonLat[][] {
-  return result.footprints.filter((f) => f.risk >= th.alert || f.uncovered).map((f) => f.ring);
+  return result.footprints
+    .filter((f) => reaches(f.risk, th.alert) || f.uncovered)
+    .map((f) => f.ring);
 }
 
 function orient(p: LonLat, q: LonLat, r: LonLat): number {

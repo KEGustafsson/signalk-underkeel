@@ -1,4 +1,4 @@
-import { probabilityBelowZero } from "../foundation/stats";
+import { finite, probabilityBelowZero } from "../foundation/stats";
 import type { Term } from "./allowances";
 
 /**
@@ -29,14 +29,17 @@ export interface VesselTerms {
   margin: number;
 }
 
-/** The charted depth below which the mean UKC is negative. */
+/**
+ * The charted depth below which the mean UKC is negative. Every scoring is set up through this
+ * and `sigmaExtra`, so a non-finite term throws a RangeError here instead of scoring NaN.
+ */
 export function thresholdDepth(v: VesselTerms, wl: WaterLevel): number {
-  return v.draft.value + v.wave.value + v.margin - wl.h;
+  return finite(v.draft.value + v.wave.value + v.margin - wl.h, "UKC threshold depth");
 }
 
-/** σ of every term except the charted depth. */
+/** σ of every term except the charted depth; a RangeError when it is not finite. */
 export function sigmaExtra(v: VesselTerms, wl: WaterLevel): number {
-  return Math.hypot(wl.sigma, v.draft.sigma, v.wave.sigma);
+  return finite(Math.hypot(wl.sigma, v.draft.sigma, v.wave.sigma), "UKC σ");
 }
 
 export interface Ukc {

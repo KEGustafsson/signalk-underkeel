@@ -173,12 +173,23 @@ function edgesRectDistance(
 }
 
 /**
- * The even-odd ray cast of `pointInRing` over the laid-out edges [from, to) of one ring: each
- * edge a→b is the ring's point before and the point itself, so the crossings are computed from
- * the same numbers in the same order.
+ * The ray cast of `pointInRing` over the laid-out edges [from, to) of one ring: each edge a→b is
+ * the ring's point before and the point itself, so the crossings are computed from the same
+ * numbers in the same order. Even-odd by default, as the chart's own areas are read at build;
+ * with `nonZero` a point counts as inside where the ring winds round it any number of times, so
+ * the part of a self-overlapping footprint that is wound twice is inside, not outside. For a
+ * simple ring the two rules agree.
  */
-export function inEdges(x: number, y: number, e: Float64Array, from: number, to: number): boolean {
+export function inEdges(
+  x: number,
+  y: number,
+  e: Float64Array,
+  from: number,
+  to: number,
+  nonZero = false
+): boolean {
   let inside = false;
+  let winding = 0;
   for (let o = from * EDGE; o < to * EDGE; o += EDGE) {
     const py = e[o + 3] as number;
     const qy = e[o + 1] as number;
@@ -187,10 +198,11 @@ export function inEdges(x: number, y: number, e: Float64Array, from: number, to:
       const xCross = (((e[o] as number) - px) * (y - py)) / (qy - py) + px;
       if (x < xCross) {
         inside = !inside;
+        winding += py > y ? 1 : -1;
       }
     }
   }
-  return inside;
+  return nonZero ? winding !== 0 : inside;
 }
 
 /** A polygon's outer-ring box and its edges, laid out once for many rectangles. */
@@ -205,10 +217,16 @@ export interface MeasuredPolygon {
   edges: Float64Array;
   /** The edge after each ring's last, outer ring first. */
   ends: number[];
+  /** Containment by the non-zero winding rule (a footprint), else even-odd (a chart area). */
+  nonZero: boolean;
 }
 
 /** Lays out `poly` into `into`, growing its edge array when short. */
-export function measurePolygon(poly: PolygonGeom, into: MeasuredPolygon): MeasuredPolygon {
+export function measurePolygon(
+  poly: PolygonGeom,
+  into: MeasuredPolygon,
+  nonZero = false
+): MeasuredPolygon {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -235,6 +253,7 @@ export function measurePolygon(poly: PolygonGeom, into: MeasuredPolygon): Measur
     into.ends.push(at);
   }
   into.poly = poly;
+  into.nonZero = nonZero;
   into.minY = minY;
   into.maxY = maxY;
   into.xLo = minX - m;
@@ -249,7 +268,8 @@ export const emptyPolygon = (): MeasuredPolygon => ({
   xLo: 0,
   xHi: 0,
   edges: new Float64Array(0),
-  ends: []
+  ends: [],
+  nonZero: false
 });
 
 /** The polygon's boundary distance, holes included, folded ring by ring. */

@@ -74,7 +74,7 @@ export function pilotageVerdict(
       data: { leg, room, need: null }
     };
   }
-  if (need > room) {
+  if (!(need <= room)) {
     return {
       state: "warn",
       message: `Pilotage: the position fix (±${need.toFixed(1)} m) is wider than the swept water on route leg ${leg} (±${room.toFixed(1)} m): steer by the marks and slow down`,

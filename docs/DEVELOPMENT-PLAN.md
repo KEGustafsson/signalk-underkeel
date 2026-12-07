@@ -568,6 +568,19 @@ whatever the thread count, and only one neighbourhood's features are held per th
 
 Expected cost is about 50 to 300 cell visits per look-ahead footprint.
 
+**Decision (footprint winding, 2026-12-07, invariant 1).** A footprint holds a point by the
+non-zero winding rule (`inEdges` with `nonZero`, laid out by `measureGeom`; the corners of
+`measuredRectWithin` go through the same edges). By the even-odd rule a tile wholly inside the
+part of a ring that is wound twice (a ring traced twice, a lasso whose inner loop turns the
+same way) read as outside: `POST /query` with such a ring over a 1 m shoal in a 30 m basin
+answered 30 m and P 0. For a simple ring the two rules give the same answer from the same
+crossings. The chart's own areas stay even-odd at build (`inRing`, `polygon-index.ts`,
+`geomRectDistance`), so the pyramid is unchanged. `POST /query` and acknowledged polygons
+refuse a ring that crosses, touches or runs back along itself (`ringSelfIntersects`, tested in
+Mercator, where the footprint's edges are straight). The look-ahead and the route check build
+convex rings and are not affected. Test: `__tests__/spatial/footprint-winding.property.test.ts`
+(a ring wound twice is never deeper or less risky than once).
+
 **Chart position in the query.** A charted object may lie off its drawn position by the
 accuracy of its source. Depth areas and lines are not widened when the pyramid is built, and
 neither are points in assessed water, so the look-ahead, a route check, a repair cost cell,
@@ -1057,6 +1070,14 @@ P   = Φ(−UKC / σ)                                            // P(UKC < 0)
 | `alert`  | P ≥ 1 % and TTS > 120 s                                              |
 | `warn`   | P ≥ 5 % and TTS ≤ 120 s, or `NO_COVERAGE` ahead                      |
 | `alarm`  | P ≥ 20 % and TTS ≤ 60 s, or deterministic UKC < 0 at P50 within 30 s |
+
+**Decision (NaN fails closed, 2026-12-07, invariants 2 and 3).** Every status and class test
+reads P through `reaches(risk, level)`, which is `!(risk < level)` (`foundation/stats.ts`): a
+NaN P or a NaN level is `fail`, `danger` or at least `alert`, never `ok`, `clear` or `normal`.
+P(UKC < 0) of a NaN mean or σ is 1, and `thresholdDepth` and `sigmaExtra`, through which every
+scoring is set up, throw a RangeError on a non-finite result. No input that reaches a NaN was
+found; with `risk >= level` one would have read `ok`. Test:
+`__tests__/engine/nan-classifiers.property.test.ts`.
 
 **Warning styles (configuration v2).** The thresholds, the warn and alarm windows and the
 look-ahead distance come from a warning style; each expert value set overrides its field alone.

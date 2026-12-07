@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { geomBounds } from "../foundation/geometry";
+import { reaches } from "../foundation/stats";
 import type { VesselTerms, WaterLevel } from "../model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "../model/uncertainty";
 import type { DynamicsOptions, VesselModel } from "../model/vessel";
@@ -121,13 +122,13 @@ export const UNCHECKED =
   FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NO_DEPTH | FLAGS.NOT_FOR_NAVIGATION;
 
 function statusOf(risk: number, charted: number | null, flags: number, p: number): LegStatus {
-  if (risk >= Math.min(5 * p, Math.max(p, FAIL_RISK))) {
+  if (reaches(risk, Math.min(5 * p, Math.max(p, FAIL_RISK)))) {
     return "fail";
   }
   if (charted === null || flags & UNCHECKED) {
     return "unverified";
   }
-  return risk >= p ? "marginal" : "ok";
+  return reaches(risk, p) ? "marginal" : "ok";
 }
 
 function finiteOrNull(v: number): number | null {
