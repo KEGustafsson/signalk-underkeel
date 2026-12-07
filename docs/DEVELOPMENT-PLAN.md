@@ -1329,20 +1329,25 @@ that throws keeps no input from being recorded, and an FMI update never rejects 
 the source's error). Before, a throw left `navigation.underKeel.state` and the notification at
 their last values, possibly `normal`. A throw while the index found at start is handed over (the
 monitor, the living chart, the WFS box) leaves the engine `off` with the reason "chart index
-failed: …"; before, it was an unhandled rejection, which ends a Node server.
+failed: …"; before, it was an unhandled rejection, which ends a Node server. Hysteresis and the
+escape search take a failed tick as published: hysteresis as an `unknown` gap, so a higher state
+on the next scored tick passes at once, and the escape search as idle, so its heading is cleared
+and a queued search dropped.
 
 **Decision (clock, 2026-12-07, invariants 3 and 5).** Two clocks, `Clock.now` (wall) and
 `Clock.monotonic` (`foundation/time.ts`):
 
 - Wall time dates data: Signal K timestamps, forecasts, tide readings, expiries. Every age of
   wall-dated data goes through `ageOf`, which reads a time more than 5 s after now as infinitely
-  old: after the clock steps back, a fix, wave height, tide reading or forecast dated ahead of it
-  is stale until a new one arrives. Before, such an age was negative and counted as fresh for the
-  size of the step.
+  old: after the clock steps back, a fix, wave height, tide reading or forecast held with a time
+  more than 5 s ahead of it is stale while it is, and then ages as usual. Before, such an age was
+  negative and counted as fresh for the size of the step. A Signal K timestamp more than 5 s ahead
+  of the clock is replaced by the time of receipt when the delta arrives (`sampleTime`).
 - Monotonic time spaces what the plugin times itself: keep-alives of the published values, the
   notification and status repeats, the escape search's spacing and tick timing, the FMI fetch
-  interval and retries, the block cache's read retry, and the pilotage route retry. Before, a
-  step back held these for the size of the step.
+  interval and retries, the block cache's read retry, the pilotage route retry, and the grounding
+  detector's gear-change quiet period and the time moving again before its alarm clears. Before,
+  a step back held these for the size of the step, and the gear-change quiet period ended at once.
 - `navigation.datetime` (GNSS time) is subscribed. Its last value is carried on the monotonic
   clock; while the system clock differs from it by more than 60 s, a timed level (FMI, a
   planned region's FMI points, the Signal K tide) is held back (`heldBack`): the level is the

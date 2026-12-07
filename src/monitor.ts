@@ -20,7 +20,7 @@ import type { AreaLevels } from "./model/level-regimes";
 import type { WaterLevel } from "./model/uncertainty";
 import type { VesselModel } from "./model/vessel";
 import type { ChartIndex } from "./spatial/chart-index";
-import { isPending, noIndexReason } from "./box-status";
+import { noIndexReason } from "./box-status";
 import { licenceNotes } from "./ingest/advisory";
 import type { WaterLevelStatus } from "./water-level-service";
 import { WaterLevelService } from "./water-level-service";
@@ -34,8 +34,8 @@ import {
   LIVENESS,
   publishUnits,
   StatusReporter,
-  statusReason,
   StepGuard,
+  tickStatus,
   ValuePublisher
 } from "./tick-publisher";
 
@@ -53,6 +53,9 @@ type App = Pick<
   | "setPluginError"
   | "error"
 >;
+
+/** A tick whose state was not decided: the escape search stops and drops a queued search. */
+const UNDECIDED = { state: "unknown", escapable: false } as const;
 
 export class Monitor {
   private readonly inputs = new NavInputs();
@@ -186,7 +189,9 @@ export class Monitor {
 
   private record(path: string, value: unknown, at: number, source: string | undefined): void {
     // A watcher's or the detector's throw never keeps an input from being recorded.
-    this.guarded("grounding detector", () => this.grounding?.record(path, value, at));
+    this.guarded("grounding detector", () =>
+      this.grounding?.record(path, value, at, this.clock.monotonic())
+    );
     for (const w of this.watchers) {
       if (w.paths.has(path)) {
         this.guarded(`watcher of ${path}`, () => w.fn(path, value, at));
@@ -368,20 +373,29 @@ export class Monitor {
   tick(): void {
     const now = this.clock.now();
     const t0 = this.clock.monotonic();
-    let evaluated: { state: LookaheadResult["state"]; escapable: boolean } | undefined;
-    const next = this.contained(() => {
-      this.levels.refresh(this.nav.position?.value, now);
-      const raw = this.evaluate();
-      const escapable = raw.escapable !== false;
-      const held = this.hysteresis.next({
-        ...raw,
-        escapeHeading: this.escape.headingFor(raw.state, escapable)
-      });
-      evaluated = { state: raw.state, escapable };
-      // Hysteresis publishes this tick's heading, never a held one; headingFor gives null when
-      // the tick is not escapable.
-      return this.suppressed(withBoxReason(held, this.chartBox?.()));
-    });
+    let evaluated: { state: LookaheadResult["state"]; escapable: boolean } = UNDECIDED;
+    let failed = false;
+    const next = this.contained(
+      () => {
+        this.levels.refresh(this.nav.position?.value, now);
+        const raw = this.evaluate();
+        const escapable = raw.escapable !== false;
+        const held = this.hysteresis.next({
+          ...raw,
+          escapeHeading: this.escape.headingFor(raw.state, escapable)
+        });
+        evaluated = { state: raw.state, escapable };
+        // Hysteresis publishes this tick's heading, never a held one; headingFor gives null when
+        // the tick is not escapable.
+        return this.suppressed(withBoxReason(held, this.chartBox?.()));
+      },
+      () => (failed = true)
+    );
+    if (failed) {
+      // Hysteresis and the escape search take the tick as published: a gap, with no heading.
+      evaluated = UNDECIDED;
+      this.guarded("hysteresis", () => this.hysteresis.next(next));
+    }
     if (next.state !== this.last.state) {
       this.since = this.clock.now();
     }
@@ -418,20 +432,19 @@ export class Monitor {
         this.clock.monotonic()
       );
     });
-    this.guarded("escape search", () => {
-      if (evaluated) {
-        this.escape.after(evaluated.state, this.clock.monotonic() - t0, evaluated.escapable);
-      }
-    });
-    this.guarded("status", () => this.report(r, this.chartBox?.().summary));
+    this.guarded("escape search", () =>
+      this.escape.after(evaluated.state, this.clock.monotonic() - t0, evaluated.escapable)
+    );
+    this.guarded("status", () => this.report(r));
     this.guarded("after-tick watcher", () => this.afterTick?.());
   }
 
-  /** The result of `decide`, or `unknown` with the reason when it throws. */
-  private contained(decide: () => LookaheadResult): LookaheadResult {
-    return this.steps.value("look-ahead", decide, (m) =>
-      degraded("unknown", `internal error: ${m}`)
-    );
+  /** The result of `decide`, or `unknown` with the reason, after `onThrow`, when it throws. */
+  private contained(decide: () => LookaheadResult, onThrow?: () => void): LookaheadResult {
+    return this.steps.value("look-ahead", decide, (m) => {
+      onThrow?.();
+      return degraded("unknown", `internal error: ${m}`);
+    });
   }
 
   /** Runs `step`; a throw is logged once per distinct message and the tick goes on. */
@@ -439,31 +452,17 @@ export class Monitor {
     this.steps.run(what, step);
   }
 
-  private report(r: LookaheadResult, boxNote?: string): void {
+  private report(r: LookaheadResult): void {
+    const s = tickStatus(r, {
+      indexed: this.index !== undefined,
+      indexReason: this.indexReason,
+      box: this.chartBox?.(),
+      skipped: this.escape.skipped,
+      licence: licenceNotes(this.config, this.index?.catalogue.cells, r.reason)
+    });
     // The reporter spaces out repeats: on the monotonic clock.
     const now = this.clock.monotonic();
-    if (!this.index) {
-      // The engine is off either way; a pending reason is a status, any other an error.
-      const reason = noIndexReason(this.indexReason, this.chartBox?.());
-      if (isPending(reason)) {
-        this.status.status(boxNote ? `${reason} · ${boxNote}` : reason, now);
-      } else {
-        this.status.error(reason, now);
-      }
-      return;
-    }
-    const notes = [
-      r.state === "normal"
-        ? "Monitoring: normal"
-        : `Monitoring: ${r.state} — ${statusReason(r.reason)}`,
-      // With an index, the reason only says why it was rebuilt or what was skipped.
-      this.indexReason,
-      this.escape.skipped,
-      boxNote,
-      // Neither the WFS licence nor Open Data Charts allow navigational use; say so.
-      ...licenceNotes(this.config, this.index?.catalogue.cells, r.reason)
-    ];
-    this.status.status(notes.filter((n) => n !== undefined).join(" · "), now);
+    return s.error ? this.status.error(s.text, now) : this.status.status(s.text, now);
   }
 
   /**
@@ -483,7 +482,8 @@ export class Monitor {
   private checkGrounding(r: LookaheadResult): void {
     if (this.grounding) {
       const draft = this.vessel()?.draft;
-      const g = this.grounding.check(this.clock.now(), draft, r.footprints[0]?.risk ?? 0);
+      const risk = r.footprints[0]?.risk ?? 0;
+      const g = this.grounding.check(this.clock.now(), draft, risk, this.clock.monotonic());
       if (g.grounded || this.everGrounded) {
         this.everGrounded = true;
         this.notifier.send(PATHS.grounding, groundingNotification(g));

@@ -43,12 +43,14 @@ export interface GroundingCheck {
 
 export class GroundingDetector {
   private sog: { v: number; at: number }[] = [];
+  /** When the gear last changed, on the monotonic clock: the quiet period is a duration. */
   private gearAt = -Infinity;
   /** Last gear per transmission: servers repeat unchanged values, which are no gear change. */
   private readonly gears = new Map<string, unknown>();
   private depth?: { v: number; at: number };
   private spikeAt = -Infinity;
   private latched?: string[];
+  /** Monotonic ms since the latched boat is moving again. */
   private movingSince?: number;
 
   constructor(private readonly opts: GroundingOptions = DEFAULT_GROUNDING) {}
@@ -59,7 +61,11 @@ export class GroundingDetector {
     return this.opts.imuPath ? [...out, this.opts.imuPath] : out;
   }
 
-  record(path: string, value: unknown, at: number): void {
+  /**
+   * `at` is the sample's wall time; `mono` the monotonic time it was received (`Clock`), which
+   * the gear-change quiet period is measured on.
+   */
+  record(path: string, value: unknown, at: number, mono = at): void {
     const v = typeof value === "number" && Number.isFinite(value) ? value : undefined;
     if (path === "navigation.speedOverGround" && v !== undefined) {
       this.sog = [...this.sog.filter((s) => at - s.at <= DROP_WINDOW_MS), { v, at }];
@@ -67,7 +73,7 @@ export class GroundingDetector {
       this.depth = { v, at };
     } else if (GEAR_PATH.test(path)) {
       if (!this.gears.has(path) || this.gears.get(path) !== value) {
-        this.gearAt = at;
+        this.gearAt = mono;
       }
       this.gears.set(path, value);
     } else if (
@@ -104,12 +110,16 @@ export class GroundingDetector {
       : undefined;
   }
 
-  check(now: number, draft: number | undefined, riskUnder: number): GroundingCheck {
+  /**
+   * `now` is wall time, the samples' ages are taken at; `mono` monotonic time, the gear-change
+   * quiet period and the time moving again before the latch clears are measured on.
+   */
+  check(now: number, draft: number | undefined, riskUnder: number, mono = now): GroundingCheck {
     if (this.latched) {
       const last = this.sog[this.sog.length - 1];
       const moving = last !== undefined && ageOf(last.at, now) <= FRESH_MS && last.v > MIN_SPEED;
-      this.movingSince = moving ? (this.movingSince ?? now) : undefined;
-      if (this.movingSince !== undefined && now - this.movingSince >= CLEAR_AFTER_MS) {
+      this.movingSince = moving ? (this.movingSince ?? mono) : undefined;
+      if (this.movingSince !== undefined && mono - this.movingSince >= CLEAR_AFTER_MS) {
         this.latched = undefined;
         this.movingSince = undefined;
         return { grounded: false, reasons: [] };
@@ -118,7 +128,7 @@ export class GroundingDetector {
     }
     const drop = this.dropped(now);
     const shallow = draft === undefined ? undefined : this.shallow(now, draft, riskUnder);
-    const quietGear = ageOf(this.gearAt, now) > GEAR_QUIET_MS;
+    const quietGear = mono - this.gearAt > GEAR_QUIET_MS;
     const imu = this.opts.imuPath ? ageOf(this.spikeAt, now) <= FRESH_MS : true;
     if (drop && shallow && quietGear && imu) {
       this.latched = [drop, shallow, ...(this.opts.imuPath ? ["deceleration spike"] : [])];

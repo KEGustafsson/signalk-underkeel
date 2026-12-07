@@ -425,6 +425,48 @@ describe("a tick that throws", () => {
     expect(["warn", "alarm"]).toContain(r.monitor.last.state);
   });
 
+  test("a queued escape search is dropped when the next tick fails", () => {
+    const r = rig(true);
+    (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+    r.tick(approach(40, T0 + 1000));
+    r.tick(approach(39, T0 + 2000));
+    expect(r.deferred.length).toBe(1);
+    r.monitor.vessel = () => {
+      throw new Error("boom");
+    };
+    r.deltas.length = 0;
+    r.tick(approach(38, T0 + 3000));
+    r.flush();
+    expect(lastValue(r.deltas, "navigation.underKeel.state")).toBe("unknown");
+    const headings = values(r.deltas).filter(
+      (v) => v.path === "navigation.underKeel.escapeHeading"
+    );
+    expect(headings.every((v) => v.value === null)).toBe(true);
+  });
+
+  test("after a failed tick a higher state is published at once, as after any unknown", () => {
+    const states = (fail: boolean): string[] => {
+      const r = rig(false);
+      (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+      const out: string[] = [];
+      const vessel = r.monitor.vessel.bind(r.monitor);
+      for (let k = 0; k < 4; k++) {
+        r.monitor.vessel =
+          fail && k === 2
+            ? () => {
+                throw new Error("boom");
+              }
+            : vessel;
+        r.tick(approach(k < 3 ? 400 - k : 12, T0 + (k + 1) * 1000));
+        out.push(r.monitor.last.state);
+      }
+      return out;
+    };
+    // Scored ticks raise a held normal over two ticks; after an unknown one, at once.
+    expect(states(false)).toEqual(["normal", "normal", "normal", "normal"]);
+    expect(states(true)).toEqual(["normal", "normal", "unknown", "alarm"]);
+  });
+
   test("a watcher that throws keeps no input from being recorded", () => {
     const r = rig(false);
     (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
