@@ -2023,10 +2023,13 @@ The verdict of every leg offered is still the route check's. Painted blocks are 
 dropped) under the scoring's own values and the count of failed depth-block reads, each with the
 living chart's cells that meet it, so a plan's sessions, which differ in their corridor alone,
 paint a block once. The 32 MiB is a soft limit: the block kept last stays whatever it counts, so
-one block alone can hold more. A 1024 × 1024 block (`MAX_RASTER_CELLS`) whose every cell meets a
-living-chart cell counts about 66 MiB: 2 MiB of cells and flags, 64 MiB for the cells it met. A
-block costs its walk's visits in work units, a kept one a query's fixed work. Invariants: a raster changes no verdict
-(2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
+one block alone can hold more, at most `KEPT_WORST_CASE_BYTES` (`planning-raster.ts`): its
+`MAX_RASTER_CELLS` cells and flags, and a living-chart cell everywhere it meets one, edges
+included. At a zoom 18 leaf a block 2^18 cells wide and 4 high meets 2^18 × 6 of them, 98 MiB
+in all; a 1024 × 1024 block meets at most 1026², about 66 MiB (corrected 2026-12-08: the
+66 MiB was stated as the most). A test checks the bound against every block shape at every leaf
+zoom. A block costs its walk's visits in work units, a kept one a query's fixed work.
+Invariants: a raster changes no verdict (2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
 
 **A kept block and the living chart** (decision, 2026-12-07; touches invariant 5). The key held
 the adjustments' revision, so a sounding anywhere dropped every kept block of the index, while

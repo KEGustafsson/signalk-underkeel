@@ -9,11 +9,11 @@ import { PREFERENCE_CLASSES } from "./ingest/rule-features";
 import type { WaterLevel } from "./model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "./model/uncertainty";
 import { vesselTerms } from "./model/vessel";
-import { adjustmentsMeeting, keepRaster, keptRaster } from "./planning-raster-kept";
+import { adjustmentsMeeting, keepRaster, keptRaster, MEET_BYTES } from "./planning-raster-kept";
 import type { ChartIndex } from "./spatial/chart-index";
 import { chartReach, chartSigma } from "./spatial/chart-position";
 import type { NodeStore } from "./spatial/node-store";
-import { FLAGS, flagNames, NO_DATA } from "./spatial/node-store";
+import { ADJUST_ZOOM, FLAGS, flagNames, NO_DATA } from "./spatial/node-store";
 
 /**
  * A planning session's raster (planning API feature "raster"): the status every cell of a block
@@ -79,6 +79,19 @@ export interface Raster {
 
 /** A block holds at most this many cells: its walk runs without a pause. */
 export const MAX_RASTER_CELLS = 2 ** 20;
+
+/**
+ * The most bytes one kept block counts (`keptBytes`, planning-raster-kept.ts), which the block
+ * kept last holds whatever KEPT_BYTES says: MAX_RASTER_CELLS cells at a byte each and a byte of
+ * flags, and a living-chart cell met wherever one can be. A raster cell is no larger than a
+ * living-chart cell (`NodeStore.adjustZoom` is at most the leaf zoom), and n of them in a row
+ * meet at most n + 2 living-chart cells, those touching the ends included. So the most are met
+ * at the leaf zoom ADJUST_ZOOM, by a block the grid's full width, 2^ADJUST_ZOOM cells, and
+ * MAX_RASTER_CELLS / 2^ADJUST_ZOOM rows: 2^ADJUST_ZOOM × (rows + 2) of them. Checked against
+ * every block shape at every leaf zoom in `planning-raster-kept.test.ts`.
+ */
+export const KEPT_WORST_CASE_BYTES =
+  2 * MAX_RASTER_CELLS + 2 ** ADJUST_ZOOM * (MAX_RASTER_CELLS / 2 ** ADJUST_ZOOM + 2) * MEET_BYTES;
 
 /** The most flag sets a block names; a block with more answers ASK where the others lie. */
 const MAX_FLAG_SETS = 255;

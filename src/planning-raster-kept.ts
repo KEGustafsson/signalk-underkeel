@@ -77,8 +77,8 @@ const KEPT_BLOCKS = 160;
  * the chart box and a planning box held, 64 MiB on the server's thread, of the 1 GB a Cerbo GX
  * has, and as much again for those indexes in the request thread, which holds at most
  * MAX_MOUNTS and drops one its owner let go (`RequestThread.forget`). A soft limit: the block
- * kept last stays whatever it counts, up to about 66 MiB for the largest block meeting a
- * living-chart cell at each of its cells.
+ * kept last stays whatever it counts, up to KEPT_WORST_CASE_BYTES (`planning-raster.ts`),
+ * 98 MiB.
  */
 export const KEPT_BYTES = 32 * 2 ** 20;
 
