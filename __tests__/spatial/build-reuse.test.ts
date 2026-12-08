@@ -8,6 +8,7 @@ import type { BuildJob } from "../../src/spatial/build-worker";
 import { runBuild } from "../../src/spatial/build-worker";
 import { REACH_FILE } from "../../src/spatial/build-reuse";
 import { commitChartIndex, loadChartIndex } from "../../src/spatial/chart-index";
+import { RULES_VERSION } from "../../src/spatial/rules";
 import { rootColumns } from "../../src/spatial/tile-reuse";
 import { pyramidColumns } from "../../src/spatial/store";
 import { spreadCells } from "../helpers/shifted-cells";
@@ -180,7 +181,19 @@ describe("WFS refresh reusing the saved index's roots", () => {
         fs.writeFileSync(file, JSON.stringify({ ...c, cells: c.cells.slice(0, -1) }));
       }
     ],
-    ["a torn pyramid", (s: Scenario) => fs.truncateSync(path.join(s.indexDir, "pyramid.bin"), 40)]
+    ["a torn pyramid", (s: Scenario) => fs.truncateSync(path.join(s.indexDir, "pyramid.bin"), 40)],
+    ["no pyramid", (s: Scenario) => fs.rmSync(path.join(s.indexDir, "pyramid.bin"))],
+    [
+      // Read before the rules or units changed: its cells are parsed again, not copied.
+      "rules of an older version",
+      (s: Scenario) => {
+        const file = path.join(s.indexDir, "rules.json");
+        const text = fs.readFileSync(file, "utf8");
+        const old = text.replace(`"version":${RULES_VERSION},`, `"version":${RULES_VERSION - 1},`);
+        expect(old).not.toBe(text);
+        fs.writeFileSync(file, old);
+      }
+    ]
   ])("with %s the saved index is not reused and every root is built", async (name, spoil) => {
     const s = await saved(`spoilt-${name.replace(/\W+/g, "-")}`, [22.65, 60.15], 14);
     spoil(s);

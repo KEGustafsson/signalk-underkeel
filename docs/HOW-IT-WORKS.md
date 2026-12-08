@@ -131,7 +131,8 @@ cut during a save can leave them; the reason then names the read error.
 
 A charts provider store that is gone, or holds no cell while the saved index holds S-57
 cells, most likely sits on a drive that is not mounted: the saved index stays in use, and the
-reason says so. A Traficom WFS refresh then keeps that index too, rather than replace its
+reason says so. A saved index of an older index version is not used then: the reason asks for
+the charts to be mounted so it can be rebuilt. A Traficom WFS refresh then keeps that index too, rather than replace its
 charted hazards with WFS depths alone; with an index of WFS depths alone, or none, it builds
 without ENC. The index records the source it was built from (`source.json`: the charts
 provider, wherever its store is), so this holds only for that source. A source chosen since that has no cells yet does not keep another source's index: the
@@ -562,12 +563,12 @@ It holds until SOG stays above 0.5 m/s for 10 s.
 
 ## 8. Water level
 
-| Source         | What it reads                                                                                                                                                                                                              | σ                                                         |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `none`         | chart datum (0 m); a guess (at least `alert`, legs at best `unverified`) on a chart whose datum is not low water, and the reason names the source to set, below                                                            | 0.3 m                                                     |
-| `manual`       | the height you enter above chart datum                                                                                                                                                                                     | the σ you enter                                           |
-| `signalk-tide` | `environment.tide.heightNow`; from 5 min after the reading the lower of it and `heightLow`, until 6 h past `timeLow` (or the reading); for bridges and cables the higher of it and `heightHigh`, until 6 h past `timeHigh` | the σ you enter                                           |
-| `fmi`          | Finnish Meteorological Institute sea-level forecast, anchored to the nearest gauge                                                                                                                                         | grows with lead time and gauge distance, plus the datum σ |
+| Source         | What it reads                                                                                                                                                                                                                                                        | σ                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `none`         | chart datum (0 m); a guess (at least `alert`, legs at best `unverified`) on a chart whose datum is not low water, and the reason names the source to set, below                                                                                                      | 0.3 m                                                     |
+| `manual`       | the height you enter above chart datum                                                                                                                                                                                                                               | the σ you enter                                           |
+| `signalk-tide` | `environment.tide.heightNow`; from 5 min after the reading the lower of it and `heightLow`, until 6 h past `timeLow` (or the `heightLow` reading); for bridges and cables the higher of it and `heightHigh`, until 6 h past `timeHigh` (or the `heightHigh` reading) | the σ you enter                                           |
+| `fmi`          | Finnish Meteorological Institute sea-level forecast, anchored to the nearest gauge                                                                                                                                                                                   | grows with lead time and gauge distance, plus the datum σ |
 
 ```mermaid
 flowchart TD
@@ -611,10 +612,12 @@ its legs say so (`WATER_LEVEL_FALLBACK`).
 
 A forecast or tide feed gives the level for a time on the system clock. A Raspberry Pi without
 a real-time clock or time sync can boot hours off, so the plugin compares the system clock with
-GNSS time (`navigation.datetime`): while they differ by more than 60 s, an `fmi` or
+GNSS time (`navigation.datetime`, taken once two values advance with the time between them, so
+a stopped receiver's last value is not GNSS time): while they differ by more than 60 s, an `fmi` or
 `signalk-tide` level is the fallback above, with the reason "system clock N s ahead of GNSS
-time". Data dated more than 5 s after the system clock, as after the clock is set back, is
-stale until new data arrives.
+time". Stored data dated more than 5 s after the system clock, as after the clock is set back,
+is stale until the clock passes its time again. An incoming Signal K value stamped more than 5 s
+ahead is taken with its time of receipt.
 
 `GET /plugins/signalk-underkeel/v1/status` shows the source, the level applied, the source's
 health and the datum mapping per cell.

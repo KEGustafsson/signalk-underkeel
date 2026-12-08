@@ -4,13 +4,14 @@ import { checkRoute } from "../../src/engine/route-check";
 import type { LonLat, XY } from "../../src/foundation/geo";
 import { fromMercator, haversine, toMercator } from "../../src/foundation/geo";
 import type { Geom } from "../../src/foundation/geometry";
+import { pointInPolygon } from "../../src/foundation/geometry";
 import type { ReadCell } from "../../src/ingest/cell-reader";
 import type { ChartFeature } from "../../src/ingest/features";
 import type { RuleFeature } from "../../src/ingest/rule-features";
 import { DEFAULT_DYNAMICS } from "../../src/model/vessel";
 import type { ChartIndex } from "../../src/spatial/chart-index";
 import { buildChartIndex } from "../../src/spatial/chart-index";
-import { SPAN_LIMIT_M, spanned } from "../../src/spatial/overhead-span";
+import { SPAN_LIMIT_M, spanned, spanOverhead } from "../../src/spatial/overhead-span";
 import { CHART_DATUM } from "../helpers/engine";
 import { basin, land } from "../helpers/synthetic";
 
@@ -26,9 +27,9 @@ const LAT = 60.025;
 const merc = (p: LonLat): XY => toMercator(p[0], p[1]);
 const CHANNEL = { west: 22.04, east: 22.05 };
 
-function cell(rules: RuleFeature[], features: ChartFeature[]): ReadCell {
+function cell(rules: RuleFeature[], features: ChartFeature[], name = "XX5SPAN"): ReadCell {
   return {
-    info: { name: "XX5SPAN", edition: 1, update: 0, band: 5, verticalDatum: 3, soundingDatum: 3 },
+    info: { name, edition: 1, update: 0, band: 5, verticalDatum: 3, soundingDatum: 3 },
     features,
     rules
   };
@@ -134,5 +135,66 @@ describe("overhead objects held across the water they span", () => {
     // A line out of the chart is not drawn on.
     const out: Geom = { type: "line", coords: [merc([21.5, LAT]), merc([21.6, LAT])] };
     expect(spanned(stub.pyramid, out)).toBe(out);
+  });
+
+  test("rules spanned again, as a build reusing a saved index spans them, are not extended twice", () => {
+    const open = index(STUB, [...basin([22.0, 60.0, 22.1, 60.05], 8)]);
+    const once = open.rules.features();
+    expect(length(once[0]?.geom as Geom)).toBeCloseTo(length(STUB) + 2 * SPAN_LIMIT_M, -1);
+    expect(spanOverhead(once, open.pyramid)).toEqual(once);
+    // Saved and read back as JSON, too.
+    const saved = JSON.parse(JSON.stringify(once)) as RuleFeature[];
+    expect(spanOverhead(saved, open.pyramid)).toEqual(once);
+  });
+
+  test("a long polygon in open water lies wholly inside the water it is grown to", () => {
+    // 6000 m by 20 m, its long side half-way between two rays: its far corners lie past the
+    // chord between the rays' ends when those are only as long as the polygon's own extent.
+    const c = merc([22.05, LAT]);
+    const k = 1 / Math.cos((LAT * Math.PI) / 180);
+    const a = Math.PI / 32;
+    const corner = (u: number, v: number): XY => [
+      c[0] + k * (u * Math.cos(a) - v * Math.sin(a)),
+      c[1] + k * (u * Math.sin(a) + v * Math.cos(a))
+    ];
+    const outer = [corner(-3000, -10), corner(3000, -10), corner(3000, 10), corner(-3000, 10)];
+    const long: Geom = { type: "polygon", polygons: [{ outer, holes: [] }] };
+    const sea = index(long, [...basin([21.9, 59.95, 22.2, 60.1], 8)]);
+    const [grown] = sea.rules.features();
+    expect(grown?.geom).not.toEqual(long);
+    const poly = grown?.geom.type === "polygon" ? grown.geom.polygons[0] : undefined;
+    // Each corner, and points along the far ends, 1 m inside the rectangle.
+    const inside = [-9, 0, 9].flatMap((v) => [corner(-2999, v), corner(2999, v)]);
+    expect(inside.filter((p) => !(poly && pointInPolygon(p, poly)))).toEqual([]);
+  });
+
+  test("a stub just west of 180° is held across the water east of it, cut at the meridian", () => {
+    // Water from 179.97° E across 180° to -179.99°, land east of that.
+    const west = [...basin([179.97, 60.015, 180, 60.035], 8)];
+    const east = [
+      ...basin([-180, 60.015, -179.97, 60.035], 8, { cellRef: 1 }),
+      land([-179.99, 60.015, -179.97, 60.035], { cellRef: 1 })
+    ];
+    const stub: Geom = { type: "line", coords: [merc([179.994, LAT]), merc([179.995, LAT])] };
+    const bridge: RuleFeature = { objectClass: "BRIDGE", geom: stub, cellRef: 0, clearance: 10 };
+    const i = buildChartIndex([cell([bridge], west, "XX5WEST"), cell([], east, "XX5EAST")], {
+      minZoom: 12,
+      leafZoom: 18
+    });
+    const parts = i.rules.features();
+    const lons = parts.flatMap((f) =>
+      f.geom.type === "line" ? f.geom.coords.map((p) => fromMercator(p[0], p[1])[0]) : [NaN]
+    );
+    expect(parts).toHaveLength(2);
+    // Within ±180°, to the rounding of the cut.
+    expect(lons.every((lon) => Math.abs(lon) <= 180 + 1e-9)).toBe(true);
+    // East of the meridian the span ends at the land at -179.99°, not 2 km out.
+    expect(Math.max(...lons.filter((lon) => lon < 0))).toBeCloseTo(-179.99, 3);
+    expect(under(i, -179.995)).toMatchObject({
+      status: "fail",
+      flags: expect.arrayContaining(["AIR_DRAFT"])
+    });
+    // Spanned again it gives the same parts.
+    expect(spanOverhead(parts, i.pyramid)).toEqual(parts);
   });
 });

@@ -1,4 +1,7 @@
 import type { Path, ServerAPI } from "@signalk/server-api";
+import { isPending, noIndexReason } from "./box-status";
+import type { ChartBoxView } from "./engine/chart-box";
+import type { LookaheadResult } from "./engine/lookahead";
 import { PATHS } from "./foundation/state";
 
 /**
@@ -170,4 +173,38 @@ export class StepGuard {
       return onThrow(message);
     }
   }
+}
+
+/**
+ * The plugin status of a tick. Without an index the engine is off: a pending reason is a status,
+ * any other an error. With one, the monitoring state and its notes: why the index was rebuilt or
+ * what was skipped, the escape search's note, the chart box, the licence notes.
+ */
+export function tickStatus(
+  r: LookaheadResult,
+  s: {
+    indexed: boolean;
+    indexReason?: string;
+    box?: ChartBoxView;
+    skipped?: string;
+    licence: readonly string[];
+  }
+): { error: boolean; text: string } {
+  const boxNote = s.box?.summary;
+  if (!s.indexed) {
+    const reason = noIndexReason(s.indexReason, s.box);
+    return isPending(reason)
+      ? { error: false, text: boxNote ? `${reason} · ${boxNote}` : reason }
+      : { error: true, text: reason };
+  }
+  const notes = [
+    r.state === "normal"
+      ? "Monitoring: normal"
+      : `Monitoring: ${r.state} — ${statusReason(r.reason)}`,
+    s.indexReason,
+    s.skipped,
+    boxNote,
+    ...s.licence
+  ];
+  return { error: false, text: notes.filter((n) => n !== undefined).join(" · ") };
 }

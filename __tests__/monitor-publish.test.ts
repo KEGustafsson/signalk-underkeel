@@ -371,8 +371,10 @@ describe("clock", () => {
     };
     r.tick(tide(0.4, T0 + 1000));
     expect(level()).toEqual([0.4, undefined]);
-    // GNSS time 61 s behind the system clock.
+    // GNSS time 61 s behind the system clock: one delivery is not yet a live receiver.
     r.tick(datetime(T0 + 2000 - 61_000));
+    expect(level()).toEqual([0.4, undefined]);
+    r.tick(datetime(T0 + 3000 - 61_000));
     expect(r.monitor.waterLevel().degraded).toBe(
       "water level from signalk-tide: system clock 61 s ahead of GNSS time (navigation.datetime)"
     );
@@ -381,8 +383,59 @@ describe("clock", () => {
     r.tick(tide(0.4, T0 + 4000 - 61_000));
     expect(level()).toEqual([0.4, undefined]);
     // Within 60 s it is no reason.
-    r.tick(datetime(T0 + 5000 - 61_000 + 59_000));
+    r.skew = -2000;
+    r.tick();
     expect(r.monitor.waterLevel().degraded).toBeUndefined();
+  });
+
+  /** `navigation.datetime` of `t`, stamped by its source with `t` as well. */
+  const stamped = (t: number) =>
+    ({
+      updates: [
+        {
+          timestamp: new Date(t).toISOString(),
+          values: [{ path: "navigation.datetime", value: new Date(t).toISOString() }]
+        }
+      ]
+    }) as unknown as Delta;
+
+  test("a system clock 10 min ahead of a live receiver holds the tide level back", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.skew = 600_000;
+    r.tick(tide(0.4, T0 + 1000 + 600_000));
+    // The receiver stamps its updates with GNSS time, 10 min before the system clock.
+    r.tick(stamped(T0 + 2000));
+    r.tick(stamped(T0 + 3000));
+    expect(r.monitor.waterLevel().degraded).toBe(
+      "water level from signalk-tide: system clock 600 s ahead of GNSS time (navigation.datetime)"
+    );
+  });
+
+  test("a navigation.datetime replayed from a receiver that stopped is no clock fault", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.tick(tide(0.4, T0 + 1000));
+    // The server's last value, from two minutes ago, replayed on subscribe, and again later.
+    const old = T0 - 120_000;
+    r.tick(stamped(old));
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+    r.tick(stamped(old));
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+  });
+
+  test("a live receiver after a replayed value gives GNSS time", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.tick(tide(0.4, T0 + 1000));
+    r.tick(stamped(T0 - 120_000));
+    // The receiver comes back; the system clock is right.
+    r.tick(stamped(T0 + 3000));
+    r.tick(stamped(T0 + 4000));
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+    // GNSS time is the live receiver's: a clock stepped 90 s ahead of it is off.
+    r.skew = 90_000;
+    r.tick(tide(0.4, T0 + 5000 + 90_000));
+    expect(r.monitor.waterLevel().degraded).toBe(
+      "water level from signalk-tide: system clock 90 s ahead of GNSS time (navigation.datetime)"
+    );
   });
 
   test("a level that is not timed is not held back for the clock", () => {
@@ -423,6 +476,48 @@ describe("a tick that throws", () => {
     r.monitor.vessel = vessel;
     r.tick(approach(7, T0 + 4000));
     expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+  });
+
+  test("a queued escape search is dropped when the next tick fails", () => {
+    const r = rig(true);
+    (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+    r.tick(approach(40, T0 + 1000));
+    r.tick(approach(39, T0 + 2000));
+    expect(r.deferred.length).toBe(1);
+    r.monitor.vessel = () => {
+      throw new Error("boom");
+    };
+    r.deltas.length = 0;
+    r.tick(approach(38, T0 + 3000));
+    r.flush();
+    expect(lastValue(r.deltas, "navigation.underKeel.state")).toBe("unknown");
+    const headings = values(r.deltas).filter(
+      (v) => v.path === "navigation.underKeel.escapeHeading"
+    );
+    expect(headings.every((v) => v.value === null)).toBe(true);
+  });
+
+  test("after a failed tick a higher state is published at once, as after any unknown", () => {
+    const states = (fail: boolean): string[] => {
+      const r = rig(false);
+      (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+      const out: string[] = [];
+      const vessel = r.monitor.vessel.bind(r.monitor);
+      for (let k = 0; k < 4; k++) {
+        r.monitor.vessel =
+          fail && k === 2
+            ? () => {
+                throw new Error("boom");
+              }
+            : vessel;
+        r.tick(approach(k < 3 ? 400 - k : 12, T0 + (k + 1) * 1000));
+        out.push(r.monitor.last.state);
+      }
+      return out;
+    };
+    // Scored ticks raise a held normal over two ticks; after an unknown one, at once.
+    expect(states(false)).toEqual(["normal", "normal", "normal", "normal"]);
+    expect(states(true)).toEqual(["normal", "normal", "unknown", "alarm"]);
   });
 
   test("a watcher that throws keeps no input from being recorded", () => {

@@ -232,7 +232,9 @@ export function readRules(text: string): RuleIndex {
     throw new Error("rules.json does not hold the features its header counts");
   }
   // A coordinate past any number would never let the grid stop: the file is refused, and rebuilt.
-  if (!features.every((f) => finiteGeom(f.geom))) {
+  if (
+    !features.every((f) => finiteGeom(f.geom) && (f.drawn === undefined || finiteGeom(f.drawn)))
+  ) {
     throw new Error("rules.json holds a coordinate that is not a finite number");
   }
   return new RuleIndex(features);

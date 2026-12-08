@@ -74,6 +74,13 @@ export interface RuleFeature {
    */
   boatRoute?: boolean;
   lnam?: string;
+  /**
+   * An overhead object's geometry as charted, where the index holds it across the water it
+   * spans (`spatial/overhead-span.ts`); `geom` is then the spanned one.
+   */
+  drawn?: Geom;
+  /** A part of a spanned object cut at ±180° after its first, which carries `drawn`. */
+  spanPart?: true;
 }
 
 function number(v: unknown): number | undefined {
