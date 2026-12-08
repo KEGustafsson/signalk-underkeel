@@ -29,6 +29,7 @@ All notable changes to signalk-underkeel are documented here.
   the end of the repair. A route with no leg to repair is read once instead of twice.
 - A planning raster kept for a session is painted again only when a living-chart sounding that
   meets its block changed, where any sounding anywhere on the index dropped every kept block.
+  The living-chart cells a kept block met count against the 32 MiB kept per index, 64 bytes each.
   The request thread and a planning box are sent only the soundings written since they last took
   them, not every one each time one changes.
 - `POST /query` no longer waits for a route check, repair, departure window or planner session

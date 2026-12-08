@@ -63,8 +63,9 @@ export interface KeptRaster {
 }
 
 interface Kept {
-  blocks: Map<string, KeptRaster>;
-  /** The bytes of the blocks' `cells` and `flags`. */
+  /** Each block with the bytes `keptBytes` counted for it when it was kept. */
+  blocks: Map<string, { block: KeptRaster; bytes: number }>;
+  /** The sum of the blocks' `bytes`. */
   bytes: number;
 }
 
@@ -77,19 +78,43 @@ const KEPT_BLOCKS = 160;
  * has, and as much again for those indexes in the request thread, which holds at most
  * MAX_MOUNTS and drops one its owner let go (`RequestThread.forget`).
  */
-const KEPT_BYTES = 32 * 2 ** 20;
+export const KEPT_BYTES = 32 * 2 ** 20;
 
-const bytesOf = (r: Raster): number => r.cells.byteLength + r.flags.byteLength;
+/**
+ * Bytes counted for each living-chart cell a kept block met (`KeptRaster.meets`): a Set of keys
+ * past 2^31, as zoom 18 cells' are, took 37–49 bytes an entry on Node 26.
+ */
+export const MEET_BYTES = 64;
+
+/** The bytes `k` holds: its raster's cells and flags, and the living-chart cells it met. */
+export const keptBytes = (k: KeptRaster): number =>
+  k.raster.cells.byteLength + k.raster.flags.byteLength + k.meets.size * MEET_BYTES;
+
+/** `block` kept under `key`, in place of one kept there before, counted by `keptBytes`. */
+function hold(held: Kept, key: string, block: KeptRaster): void {
+  release(held, key);
+  const bytes = keptBytes(block);
+  held.blocks.set(key, { block, bytes });
+  held.bytes += bytes;
+}
+
+/** The block kept under `key`, let go: the bytes counted for it when it was kept come off. */
+function release(held: Kept, key: string): KeptRaster | undefined {
+  const e = held.blocks.get(key);
+  if (!e) {
+    return undefined;
+  }
+  held.blocks.delete(key);
+  held.bytes -= e.bytes;
+  return e.block;
+}
 
 /** `out` kept under `key` for `index`, the least lately read let go past the bounds. */
 export function keepRaster(index: ChartIndex, key: string, out: KeptRaster): void {
   const held = keptFor(index);
-  held.blocks.set(key, out);
-  held.bytes += bytesOf(out.raster);
+  hold(held, key, out);
   while (held.blocks.size > 1 && (held.blocks.size > KEPT_BLOCKS || held.bytes > KEPT_BYTES)) {
-    const [first, r] = held.blocks.entries().next().value as [string, KeptRaster];
-    held.blocks.delete(first);
-    held.bytes -= bytesOf(r.raster);
+    release(held, held.blocks.keys().next().value as string);
   }
 }
 
@@ -109,17 +134,11 @@ function keptFor(index: ChartIndex): Kept {
  */
 export function keptRaster(index: ChartIndex, key: string, bounds: Rect): Raster | undefined {
   const held = keptFor(index);
-  const hit = held.blocks.get(key);
-  if (!hit) {
+  const hit = release(held, key);
+  if (!hit || !meetsAsBefore(index.pyramid, hit, bounds)) {
     return undefined;
   }
-  held.blocks.delete(key);
-  const store = index.pyramid;
-  if (!meetsAsBefore(store, hit, bounds)) {
-    held.bytes -= bytesOf(hit.raster);
-    return undefined;
-  }
-  hit.revision = store.adjustments.revision;
-  held.blocks.set(key, hit);
+  hit.revision = index.pyramid.adjustments.revision;
+  hold(held, key, hit);
   return { ...hit.raster, work: QUERY_WORK };
 }

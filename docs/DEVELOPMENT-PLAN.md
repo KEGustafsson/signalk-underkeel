@@ -2018,7 +2018,8 @@ With each cell's flags and the raster's `reach`, the chart position reach of the
 corridor and that reach passes, since a verdict is the worst of the tiles it counts and a cell's
 window holds any part of it; it does not where a `STUCK` cell lies in the corridor; else it asks.
 The verdict of every leg offered is still the route check's. Painted blocks are kept per index
-(160 of them and 32 MiB of cells and flags, least lately read dropped) under the scoring's own
+(160 of them and 32 MiB of cells, flags and the living-chart cells each met, least lately read
+dropped) under the scoring's own
 values and the count of failed depth-block reads, each with the living chart's cells that meet
 it, so a plan's sessions, which differ in their corridor alone, paint a block once. A block costs its walk's
 visits in work units, a kept one a query's fixed work. Invariants: a raster changes no verdict
@@ -2034,7 +2035,11 @@ latest 2 048 to 4 096 writes, emptied by `clear`), else by comparing all of them
 each block served afresh and compares, under random writes, deletes and clears in and around it
 (`planning-raster.test.ts`). The same log sends the request thread, and a planning box
 (`carryAdjustments`), the keys written since the revision it took instead of every cell; a
-thread or box that holds no revision the log reaches takes them all, in place of its own.
+thread or box that holds no revision the log reaches takes them all, in place of its own. The
+cells a kept block met count against its index's 32 MiB at 64 bytes each (`MEET_BYTES`; a Set of
+zoom 18 keys took 37–49 bytes an entry on Node 26), and a block comes off by the bytes counted when
+it was kept (2026-12-08): before, they were not counted, and `keepRaster` under a key already held
+counted both blocks.
 
 **A kept block and the depth blocks loaded** (decision, 2026-12-06; touches invariants 1, 3 and
 4). The key held the block cache's revision, which every depth block loaded or dropped bumps.
