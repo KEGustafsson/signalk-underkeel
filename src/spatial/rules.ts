@@ -13,6 +13,16 @@ import { RULE_LAYERS } from "../ingest/rule-features";
 /** Grid cell side, Mercator metres. */
 const CELL = 2000;
 
+/**
+ * A feature whose bounds meet more grid cells than this is kept apart and tested by its bounds
+ * on every lookup: filed under every cell, a 600 km restricted area took 349 160 cells, 37 MB
+ * of heap and 614 ms to index.
+ */
+const WIDE_CELLS = 64;
+
+/** Cell columns and rows from −SPAN to SPAN fit one number's key; a feature beyond is wide. */
+const SPAN = 2 ** 20;
+
 const MAGIC = "underkeel-rules";
 /**
  * 2 added the preference objects, 3 the fairway gap strips, 4 a line's swept depth, name and
@@ -23,7 +33,9 @@ const MAGIC = "underkeel-rules";
 export const RULES_VERSION = 5;
 
 export class RuleIndex {
-  private readonly grid = new Map<string, number[]>();
+  private readonly grid = new Map<number, number[]>();
+  /** The features too wide for the grid (`WIDE_CELLS`), in index order. */
+  private readonly wide: number[] = [];
   private readonly bounds: Rect[];
   /**
    * The object classes the features are of: a box or leg near none a check reads (an index of
@@ -35,12 +47,20 @@ export class RuleIndex {
     this.classes = new Set(all.map((f) => f.objectClass));
     this.bounds = all.map((f) => geomBounds(f.geom));
     this.bounds.forEach((b, i) => {
-      for (const key of keys(b)) {
-        const at = this.grid.get(key);
-        if (at) {
-          at.push(i);
-        } else {
-          this.grid.set(key, [i]);
+      const c = cellsOf(b);
+      if ((c.x1 - c.x0 + 1) * (c.y1 - c.y0 + 1) > WIDE_CELLS || !withinSpan(c)) {
+        this.wide.push(i);
+        return;
+      }
+      for (let x = c.x0; x <= c.x1; x++) {
+        for (let y = c.y0; y <= c.y1; y++) {
+          const key = keyOf(x, y);
+          const at = this.grid.get(key);
+          if (at) {
+            at.push(i);
+          } else {
+            this.grid.set(key, [i]);
+          }
         }
       }
     });
@@ -54,32 +74,49 @@ export class RuleIndex {
     return this.all;
   }
 
-  /** The features whose bounds meet `r`, each once. */
+  /** The features whose bounds meet `r`, each once, in index order. */
   near(r: Rect): RuleFeature[] {
     const seen = new Set<number>();
-    for (const key of keys(r)) {
-      for (const i of this.grid.get(key) ?? []) {
-        const b = this.bounds[i] as Rect;
-        if (b.maxX >= r.minX && b.minX <= r.maxX && b.maxY >= r.minY && b.minY <= r.maxY) {
-          seen.add(i);
-        }
+    const meets = (i: number): void => {
+      const b = this.bounds[i] as Rect;
+      if (b.maxX >= r.minX && b.minX <= r.maxX && b.maxY >= r.minY && b.minY <= r.maxY) {
+        seen.add(i);
+      }
+    };
+    // Every feature in the grid lies within ±SPAN cells, so cells beyond hold none.
+    const c = cellsOf(r);
+    for (let x = Math.max(c.x0, -SPAN); x <= Math.min(c.x1, SPAN); x++) {
+      for (let y = Math.max(c.y0, -SPAN); y <= Math.min(c.y1, SPAN); y++) {
+        this.grid.get(keyOf(x, y))?.forEach(meets);
       }
     }
+    this.wide.forEach(meets);
     return [...seen].sort((a, b) => a - b).map((i) => this.all[i] as RuleFeature);
   }
 }
 
-function* keys(r: Rect): Generator<string> {
-  const x0 = Math.floor(r.minX / CELL);
-  const x1 = Math.floor(r.maxX / CELL);
-  const y0 = Math.floor(r.minY / CELL);
-  const y1 = Math.floor(r.maxY / CELL);
-  for (let x = x0; x <= x1; x++) {
-    for (let y = y0; y <= y1; y++) {
-      yield `${x},${y}`;
-    }
-  }
+interface Cells {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
 }
+
+/** The grid cells `r` meets, as column and row ranges. */
+function cellsOf(r: Rect): Cells {
+  return {
+    x0: Math.floor(r.minX / CELL),
+    x1: Math.floor(r.maxX / CELL),
+    y0: Math.floor(r.minY / CELL),
+    y1: Math.floor(r.maxY / CELL)
+  };
+}
+
+const withinSpan = (c: Cells): boolean =>
+  c.x0 >= -SPAN && c.x1 <= SPAN && c.y0 >= -SPAN && c.y1 <= SPAN;
+
+/** Cell (x, y)'s key, for x and y within ±SPAN: below 2^43, so exact. */
+const keyOf = (x: number, y: number): number => (x + SPAN) * (2 * SPAN + 1) + (y + SPAN);
 
 function orientation(a: XY, b: XY, c: XY): number {
   return Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));

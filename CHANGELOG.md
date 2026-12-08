@@ -12,6 +12,10 @@ All notable changes to signalk-underkeel are documented here.
   node, counted in the 32 MB block budget) instead of a search, and the survey shadow reuses the
   walk's footprint layout and makes no objects per tile. On 3 000 corridor footprints over a
   synthetic chart on a Jetson Orin a walk takes 40–44 µs where it took 58–60 µs.
+- An index whose rules hold a wide area (a restricted area of an overview cell) loads without
+  holding the server's thread: an area meeting more than 64 of the rule grid's 2 km cells is
+  tested by its bounds on each lookup instead of being filed under every cell. A 600 km square
+  area took 70–120 ms and 15–20 MB of heap to index; it now takes under 1 ms and no grid.
 
 ### Fixed
 

@@ -1713,7 +1713,10 @@ keep their statuses from the check (its invariants 1 and 4). Each cell's `BRIDGE
 `PIPOHD`, `CONVYR` (conveyors and aerial cableways, from 2026-12-07), `RESARE` and `TSSLPT`
 objects are read beside its depth features
 (`src/ingest/rule-features.ts`) and kept apart from them, in the index's `rules.json` with a grid
-lookup (`src/spatial/rules.ts`), through every build path the hazards take (survey, reuse, region
+lookup (`src/spatial/rules.ts`; 2 km cells, and from 2026-12-07 a feature meeting more than 64
+of them is tested by its bounds on every lookup instead: filed under every cell, a 600 km
+restricted area took 349 160 cells, 37 MB and 614 ms on the server's thread at each load),
+through every build path the hazards take (survey, reuse, region
 builds, the build process's hand-over). An index saved before `rules.json` is not current and is
 rebuilt, never read as one with no bridges. `src/engine/rule-check.ts` judges every corridor a
 route check, a box or a leg queries, and its status can only worsen the depth status:
