@@ -89,6 +89,8 @@ export class LivechartService {
   private appended = 0;
   /** The tracks of the soundings as they last were, made again when a sounding is added. */
   private tracksMade?: { appended: number; tracks: OwnTrack[] };
+  /** The CSB export as it last was, made again when a sounding is added. */
+  private csbMade?: { appended: number; json: string };
   private readonly settler: PriorSettler;
 
   /** The boat's own passages from its accepted soundings (`livechart/tracks.ts`). */
@@ -341,11 +343,19 @@ export class LivechartService {
     });
   }
 
-  csb(): object {
-    return csbGeoJson(this.files.samples, {
-      ...this.config.csb,
-      transducerDepth: this.config.source.transducerDepth
-    });
+  /**
+   * The CSB export as JSON, made again only when a sounding was added since: up to MAX_SAMPLES
+   * features, megabytes to serialise on the event loop for each download.
+   */
+  csb(): string {
+    if (this.csbMade?.appended !== this.appended) {
+      const body = csbGeoJson(this.files.samples, {
+        ...this.config.csb,
+        transducerDepth: this.config.source.transducerDepth
+      });
+      this.csbMade = { appended: this.appended, json: JSON.stringify(body) };
+    }
+    return this.csbMade.json;
   }
 
   status(): Record<string, unknown> {

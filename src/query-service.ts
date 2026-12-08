@@ -4,7 +4,7 @@ import { parseQueryRequest } from "./api/query-request";
 import type { ApiReply, TileReply } from "./api/routes";
 import type { TileInputs, UkcTileChanges } from "./api/ukc-tile-changes";
 import type { PluginConfig } from "./config";
-import type { RequestQueue } from "./route-service";
+import type { RouteQueue } from "./request-queue";
 import { queryUkc } from "./engine/query";
 import type { UkcTileCache } from "./engine/ukc-tile-cache";
 import type { UkcRect, UkcTileInput } from "./engine/ukc-tiles";
@@ -47,7 +47,7 @@ function unavailable(deps: QueryServiceDeps): ApiReply | undefined {
 export async function query(
   body: unknown,
   deps: QueryServiceDeps,
-  queue: RequestQueue,
+  queue: RouteQueue,
   client: AbortSignal
 ): Promise<ApiReply> {
   const parsed = parseQueryRequest(body);

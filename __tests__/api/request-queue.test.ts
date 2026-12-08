@@ -7,6 +7,7 @@ import { parseConfig } from "../../src/config";
 import * as routeCheckModule from "../../src/engine/route-check";
 import type { RouteServiceDeps } from "../../src/route-service";
 import { departureWindowReply, MAX_WAITING, RequestQueue } from "../../src/route-service";
+import { REST } from "../../src/request-queue";
 import underkeel = require("../../src/index");
 import {
   CELLS,
@@ -55,6 +56,41 @@ describe("request queue", () => {
     expect(counter.max).toBe(1);
     // With the line empty again, a new job runs.
     expect(await queue.run(never(), () => Promise.resolve(OK))).toEqual(OK);
+  });
+
+  test("REST callers wait in a share of their own, two places a client: the planner's stay free", async () => {
+    const queue = new RequestQueue();
+    const counter = { now: 0, max: 0 };
+    const busy = (why: string) => ({
+      status: 503,
+      body: { errors: [`busy: ${why}; try again shortly`] },
+      headers: { "Retry-After": "2" }
+    });
+    const script = queue.for(REST, "10.0.0.9");
+    const running = gated(counter);
+    const first = queue.run(never(), running.job);
+    // A client looping long checks holds two places and is refused the third.
+    const looped = [gated(counter), gated(counter)];
+    const waiting = looped.map((j) => script.run(never(), j.job));
+    expect(await script.run(never(), running.job)).toEqual(
+      busy("2 requests of this client are waiting")
+    );
+    // Another REST client takes the share's last place; then REST callers are refused.
+    const plotter = gated(counter);
+    const plotted = queue.for(REST, "10.0.0.2").run(never(), plotter.job);
+    expect(await queue.for(REST, "10.0.0.3").run(never(), running.job)).toEqual(
+      busy("3 requests are waiting")
+    );
+    // The planner's in-process jobs still have every place of their own.
+    const planner = Array.from({ length: MAX_WAITING }, () => gated(counter));
+    const planned = planner.map((j) => queue.run(never(), j.job));
+    expect(await queue.run(never(), running.job)).toEqual(busy("4 requests are waiting"));
+    for (const j of [running, ...looped, plotter, ...planner]) {
+      j.release();
+    }
+    const all = await Promise.all([first, ...waiting, plotted, ...planned]);
+    expect(all).toEqual(all.map(() => OK));
+    expect(counter.max).toBe(1);
   });
 
   test("a waiting job whose client goes away never runs and frees its place", async () => {

@@ -24,6 +24,11 @@ import type { Work } from "./request-thread-protocol";
 import { describe } from "./request-thread-protocol";
 import type { ChartIndex } from "./spatial/chart-index";
 import type { CellInfo } from "./ingest/cells";
+import type { RouteQueue } from "./request-queue";
+import { aborted } from "./request-queue";
+
+export type { RouteQueue } from "./request-queue";
+export { MAX_WAITING, RequestQueue } from "./request-queue";
 
 /** `POST /route-check`, `/route-repair` and `/departure-window`: validation, then the work in a queue. */
 
@@ -76,9 +81,6 @@ export interface RouteServiceDeps {
    */
   thread?: () => RequestThread | undefined;
 }
-
-/** The request queue as the route services use it. */
-export type RouteQueue = Pick<RequestQueue, "run" | "stopSignal">;
 
 /**
  * The route lookup, given up when the request's signal aborts first. The provider gets no
@@ -202,105 +204,8 @@ async function prepare(
 
 const isReply = (v: unknown): v is ApiReply => typeof (v as ApiReply).status === "number";
 
-/** Requests the queue holds beside the one running; more are refused. */
-export const MAX_WAITING = 4;
-
-/**
- * One request's heavy work at a time (route check, repair, departure
- * window, query), at most MAX_WAITING more in line and the rest refused
- * with 503. Each job runs with a signal that aborts when its client goes
- * away or the plugin stops; it is checked at every pause, so an abandoned
- * request stops within one slice and never answers with a partial result.
- */
-export class RequestQueue {
-  private running = false;
-  private readonly waiting: (() => void)[] = [];
-  private stopped = new AbortController();
-
-  /**
-   * Aborts on the next `abortAll`. A request takes it before any awaited work, so a stop
-   * while it still prepares (a route fetched by reference) reaches it too.
-   */
-  get stopSignal(): AbortSignal {
-    return this.stopped.signal;
-  }
-
-  /** Aborts the running and every waiting job; later jobs run as usual. */
-  abortAll(reason: string): void {
-    this.stopped.abort(new Error(reason));
-    this.stopped = new AbortController();
-  }
-
-  async run(
-    client: AbortSignal,
-    job: (signal: AbortSignal) => Promise<ApiReply>
-  ): Promise<ApiReply> {
-    const signal = AbortSignal.any([client, this.stopped.signal]);
-    if (signal.aborted) {
-      // No abort event is left to hear, so it would wait out the line for nothing: a job that
-      // holds the turn and awaits this one would wait for itself.
-      return aborted(signal);
-    }
-    if (this.running && this.waiting.length >= MAX_WAITING) {
-      return {
-        status: 503,
-        body: { errors: [`busy: ${MAX_WAITING} requests are waiting; try again shortly`] },
-        headers: { "Retry-After": "2" }
-      };
-    }
-    if (this.running && !(await this.turn(signal))) {
-      return aborted(signal);
-    }
-    this.running = true;
-    try {
-      signal.throwIfAborted();
-      return await job(signal);
-    } catch (err) {
-      if (signal.aborted) {
-        return aborted(signal);
-      }
-      throw err;
-    } finally {
-      // The next job inherits `running`, so a request arriving now cannot run beside it.
-      const next = this.waiting.shift();
-      if (next) {
-        next();
-      } else {
-        this.running = false;
-      }
-    }
-  }
-
-  /** True when this job's turn comes, false when its signal aborts first. */
-  private turn(signal: AbortSignal): Promise<boolean> {
-    return new Promise((resolve) => {
-      const start = () => resolve(true);
-      this.waiting.push(start);
-      signal.addEventListener(
-        "abort",
-        () => {
-          const i = this.waiting.indexOf(start);
-          if (i >= 0) {
-            this.waiting.splice(i, 1);
-            resolve(false);
-          }
-        },
-        { once: true }
-      );
-    });
-  }
-}
-
-function aborted(signal: AbortSignal): ApiReply {
-  return { status: 503, body: { errors: [abortReason(signal)] } };
-}
-
 /** For callers whose work no client can abandon. */
 const NEVER = new AbortController().signal;
-
-function abortReason(signal: AbortSignal): string {
-  return signal.reason instanceof Error ? signal.reason.message : "request aborted";
-}
 
 /**
  * Lets look-ahead ticks and other requests run between the steps of a long

@@ -117,6 +117,16 @@ All notable changes to signalk-underkeel are documented here.
   cache; before, the next box build read every cell through GDAL again. A cell's positional
   quality layer (QUAPOS) is parsed once per read, not twice.
 
+- `GET /livechart/csb.geojson`, the boat's own time-stamped soundings with its identifier, needs
+  a readwrite user; before, any readonly client could download it. Its JSON is made once per
+  sounding added, not for each download.
+- A REST handler that throws answers 500 `internal error` and logs the reason; before, a GET or
+  DELETE handler's throw went to Express, which answers with the stack outside production.
+  Every route is registered through one guard.
+- One client looping route checks or queries can no longer fill the request queue: REST callers
+  wait in three places of their own, at most two per client address, and the planning API keeps
+  its four.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

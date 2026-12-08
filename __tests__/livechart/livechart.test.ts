@@ -184,7 +184,7 @@ describe("cell posterior and discrepancy", () => {
     const reloaded = new LivechartService(fresh, CONFIG, file, failOnError);
     expect(minDepthOver(fresh, footprintGeom([SHOAL])).dMin).toBeLessThan(5.3);
     expect(reloaded.discrepancies()).toHaveLength(1);
-    const csb = reloaded.csb() as {
+    const csb = JSON.parse(reloaded.csb()) as {
       features: unknown[];
       properties: { platform: { uniqueID: string } };
     };
@@ -463,7 +463,7 @@ describe("cell posterior and discrepancy", () => {
     );
     expect(errors).toEqual([expect.stringMatching(/had 8 malformed entries, skipped; moved to/)]);
     expect(svc.discrepancies()).toEqual([]);
-    expect((svc.csb() as { features: unknown[] }).features).toHaveLength(1);
+    expect((JSON.parse(svc.csb()) as { features: unknown[] }).features).toHaveLength(1);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -548,7 +548,7 @@ describe("cell posterior and discrepancy", () => {
       failOnError
     );
     svc.onSounding(raw(4.2, T0));
-    const csb = svc.csb() as {
+    const csb = JSON.parse(svc.csb()) as {
       features: { properties: { depth: number } }[];
       properties: { platform: { sensors: { draft: number }[] } };
     };

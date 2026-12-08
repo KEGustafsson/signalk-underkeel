@@ -1433,7 +1433,10 @@ All writes go through Signal K's normal authentication: the security strategy an
 admin or readwrite token.
 
 Reads and notifications are open to any readonly client, so they keep the server's directories
-and raw errors off the wire. `GET /status` reports no index directory. Its reasons
+and raw errors off the wire. The CSB export, the boat's time-stamped track with its identifier,
+is not such a read: it needs readwrite (decision 2026-12-07). Every route is registered through
+one guard (`guarded`), so a handler that throws answers 500 through `fail` and never reaches
+Express's default handler, which answers with the stack outside production. `GET /status` reports no index directory. Its reasons
 (`index.reason`, `engine.reason`, `wfs.lastError`, `chartBox.lastError`), a 5xx reply's reasons
 and every notification message go through one sanitizer, `publicReason`
 (`src/foundation/public-text.ts`): the text after `failed:` becomes "failed (see the server
@@ -1637,7 +1640,12 @@ after each corridor query (the route check and the repaired route's re-check), e
 or each departure, and route repair also every 256 cells its search expands and after each
 simplification check, so look-ahead ticks keep running during a long request. They and
 `POST /query` run through one queue after validation: one at a time, at most 4 waiting, and 503
-with `Retry-After: 2` beyond that, so concurrent requests do not interleave their slices. A
+with `Retry-After: 2` beyond that, so concurrent requests do not interleave their slices.
+Decision 2026-12-07: the waiting places are shared out (`request-queue.ts`, `QueueShare`): REST
+callers, readonly clients among them, wait in 3 places of their own, at most 2 per client
+address, and in-process callers (the planning API, signalk-route-planner's searches) in 4 others.
+Before, one readonly client re-checking long routes in a loop kept all 4 places full, and every
+plan and route check answered `busy` for as long as it ran. The order of turns is unchanged. A
 request is aborted at its next pause when its client disconnects or the plugin stops, and
 answers 503 with the reason, never a partial result. On a laptop a
 corridor over 3000 shoals costs 1–3.5 ms per km². `POST /query` is refused when its bounding

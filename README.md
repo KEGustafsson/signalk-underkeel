@@ -492,10 +492,13 @@ Rebuild and restart the server after each change.
 
 ## REST API
 
-Base path `/plugins/signalk-underkeel/v1`. Reads are open to readonly users; adding and deleting
-acknowledgements needs a readwrite user, and the settings routes an admin. Errors are
-`{ "errors": [string, …] }`; a 5xx error names no file path and no nested error text, which the
-server log keeps.
+Base path `/plugins/signalk-underkeel/v1`. Reads are open to readonly users but the CSB export,
+the boat's own time-stamped track, which needs a readwrite user, as adding and deleting
+acknowledgements do; the settings routes need an admin. Errors are `{ "errors": [string, …] }`;
+a 5xx error names no file path and no nested error text, which the server log keeps. One route
+check, repair, departure window or query runs at a time. REST callers wait in three places of
+their own, at most two of them per client address, beside the four of in-process callers (the
+planning API); a request past them is refused with 503 `busy` and `Retry-After: 2`.
 
 | Route                                         | Purpose                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
