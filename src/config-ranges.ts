@@ -13,6 +13,8 @@ export interface SettingRange {
   max: number;
   /** The minimum itself is out of range: a draft or length of 0. */
   aboveMin?: boolean;
+  /** Read to the nearest whole number, in range or replaced: a zoom level. */
+  integer?: boolean;
   /**
    * Which way the setting adds caution: "up" (a larger margin or σ), "down" (a lower risk
    * threshold), "none" where both ways are wrong (a measured position or height).
@@ -58,7 +60,7 @@ export const RANGES = {
   "wfs.radiusKm": { min: WFS_LIMITS.minRadiusKm, max: WFS_LIMITS.maxRadiusKm, caution: "none" },
   "groundingDetector.decelThreshold": { min: 0.1, max: 50, caution: "down" },
   // A coarser index keeps the shallowest depth of larger tiles: it warns more.
-  leafZoom: { min: 14, max: 22, caution: "down" },
+  leafZoom: { min: 14, max: 22, integer: true, caution: "down" },
   // A box reaches farther from the vessel; below the range is not 0, which builds every cell.
   boxRadiusKm: { min: 0, max: MAX_BOX_KM, caution: "up" },
   boxMaxRadiusKm: { min: 0, max: MAX_BOX_KM, caution: "none" },
@@ -111,41 +113,73 @@ export class Ranged {
 
   constructor(private readonly raw: Record<string, unknown>) {}
 
-  /** The number at `path`, `fallback` when unset, replaced toward caution when out of range. */
-  num(path: RangedPath, fallback: number): number;
+  /**
+   * The number at `path`, `fallback` when unset, replaced toward caution when out of range.
+   * `settle` is what the value becomes beside the other settings (a warn level held at or
+   * above the alert level); a replacement is named with the value after it, the one used.
+   */
+  num(path: RangedPath, fallback: number, settle?: (v: number) => number): number;
   num(path: RangedPath, fallback: number | undefined): number | undefined;
-  num(path: RangedPath, fallback: number | undefined): number | undefined {
-    return this.of(at(this.raw, path), path, fallback, path);
+  num(
+    path: RangedPath,
+    fallback: number | undefined,
+    settle?: (v: number) => number
+  ): number | undefined {
+    return this.of(at(this.raw, path), path, fallback, path, settle);
   }
 
   /** As `num`, for the value `v` of an array item at `where` (`waterLevel.datums[2].sigma`). */
-  of(v: unknown, path: RangedPath, fallback: number, where: string): number;
-  of(v: unknown, path: RangedPath, fallback: number | undefined, where: string): number | undefined;
+  of(
+    v: unknown,
+    path: RangedPath,
+    fallback: number,
+    where: string,
+    settle?: (v: number) => number
+  ): number;
   of(
     v: unknown,
     path: RangedPath,
     fallback: number | undefined,
-    where: string
+    where: string,
+    settle?: (v: number) => number
+  ): number | undefined;
+  of(
+    v: unknown,
+    path: RangedPath,
+    fallback: number | undefined,
+    where: string,
+    settle: (v: number) => number = (x) => x
   ): number | undefined {
-    if (v === undefined || v === null || v === "") {
-      return fallback;
-    }
     const r: SettingRange = RANGES[path];
+    const final = (x: number | undefined): number | undefined =>
+      x === undefined ? undefined : settle(r.integer ? Math.round(x) : x);
+    if (v === undefined || v === null || v === "") {
+      return final(fallback);
+    }
     if (typeof v !== "number" || !Number.isFinite(v)) {
-      this.note(where, JSON.stringify(v), "is not a number", fallback);
-      return fallback;
+      return this.note(where, JSON.stringify(v), "is not a number", final(fallback));
     }
     if (inRange(v, r)) {
-      return v;
+      return final(v);
     }
-    const used = cautious(v, r, fallback);
-    this.note(where, String(v), `is out of range (${rangeText(r)})`, used);
-    return used;
+    return this.note(
+      where,
+      String(v),
+      `is out of range (${rangeText(r)})`,
+      final(cautious(v, r, fallback))
+    );
   }
 
-  private note(where: string, value: string, why: string, used: number | undefined): void {
+  /** Names the replacement of `value` by `used`, the value in use, and returns `used`. */
+  private note(
+    where: string,
+    value: string,
+    why: string,
+    used: number | undefined
+  ): number | undefined {
     const instead = used === undefined ? "left unset" : `${used} used`;
     this.replaced.push(`${where} ${value} ${why}: ${instead}`);
+    return used;
   }
 }
 

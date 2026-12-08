@@ -2521,7 +2521,12 @@ version 2 configuration as `config-v2.json`.
   A saved value out of range now takes the nearest value in range, or the default where that
   is more cautious (a risk level of 5 the style's, not 1); a value of another type takes the
   default. Each is named (`parseConfigNoted`) in the log, the setup check, `GET /settings` and
-  `GET /status`. The manual water height's range is ±20 m, from ±10 m, since spring tides at
+  `GET /status`, with the value the engine uses (2026-12-08): a level or window put in order
+  against another (warn at least alert, certain within at most alarm within) is named after
+  that step, which `Ranged.num` runs (`settle`), and a setting marked `integer` in the table
+  (`leafZoom`) is rounded there, in range or replaced. Before, a warn level of 5 beside an alert
+  level of 0.8 was named "0.05 used" while 0.8 ran. A property test sets up to eight settings at
+  once and holds each note to the value parsed. The manual water height's range is ±20 m, from ±10 m, since spring tides at
   Saint-Malo pass 10 m above chart datum. A test walks `SCHEMA` and fails on a number field
   without a range.
 - **No default on a preset field.** The admin form writes every default into the saved
