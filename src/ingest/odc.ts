@@ -395,9 +395,9 @@ function readTiles(tiles: readonly StagedTile[], bbox: Bbox, dredged: OdcDredged
     const reach = grown(box, bbox);
     for (const [name, list] of decoded.layers) {
       for (const f of list) {
-        const clipped = clipFeature(f, box, reach);
-        const layer = clipped && cellLayer(name, f, dredged);
-        if (clipped && layer && !repeats.repeats(layer, clipped)) {
+        const layer = cellLayer(name, f, dredged);
+        const clipped = repeats.once(layer, clipFeature(f, box, reach));
+        if (clipped) {
           if (AS_DEPTH_AREA.has(name) && clipped.geometry?.type === "MultiPolygon") {
             append(fairways, clipped.geometry.coordinates as number[][][][]);
           }

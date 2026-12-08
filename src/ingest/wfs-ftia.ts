@@ -159,8 +159,17 @@ export function registerObjects(
   layers: FtiaLayers,
   failedReads: readonly string[] = []
 ): { objects: FtiaObject[]; counts: RegisterCounts } {
-  const failed = failedReads.length > 0 ? { failed: [...failedReads] } : {};
   const malformed: Malformed = { count: 0, first: "" };
+  // Every return is made here, so none drops a count: `failed` and `malformed` each present
+  // exactly when there is something in it.
+  const result = (objects: FtiaObject[], failed: readonly string[]) => ({
+    objects,
+    counts: {
+      objects: objects.length,
+      ...(failed.length > 0 && { failed: [...failed] }),
+      ...(malformed.count > 0 && { malformed })
+    }
+  });
   const keep = (where: string, why: string | undefined): boolean => {
     if (why !== undefined && malformed.count++ === 0) {
       malformed.first = `${where}: ${why}`;
@@ -177,12 +186,10 @@ export function registerObjects(
   try {
     made = contractObjects(readable);
   } catch (err) {
-    const all = [...failedReads, `objects (${(err as Error).message})`];
-    return { objects: [], counts: { objects: 0, failed: all } };
+    return result([], [...failedReads, `objects (${(err as Error).message})`]);
   }
   const objects = made.filter((o) => keep(`${o.class} ${o.id}`, unreadable(o.geometry)));
-  const counts = { objects: objects.length, ...failed, ...(malformed.count > 0 && { malformed }) };
-  return { objects, counts };
+  return result(objects, failedReads);
 }
 
 /**
