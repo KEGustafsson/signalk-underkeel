@@ -2745,7 +2745,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   thread off: counted, a job that never stops would, on the fourth try, run on the server's
   thread, which nothing could then free. 30 s is well over the longest step without a pause (a
   25 km² box query, a 2^20-cell raster) on a Raspberry Pi 4. The answer is 503 all the same,
-  never 501.
+  never 501. Every end of a job, one that could not be posted included, goes through its one
+  `settle`, which clears the timer (2026-12-08): before, a request aborted while its job was
+  copied, the copy then failing, left the timer to give up the worker and the jobs in it.
   `stop()` terminates the worker. An index, and the soundings, sent with a session's admission are
   taken by the thread also when the session was cancelled on the way, since the server's
   thread counts them as held there.

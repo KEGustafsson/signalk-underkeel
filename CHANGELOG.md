@@ -103,7 +103,9 @@ All notable changes to signalk-underkeel are documented here.
 - A planner's job in the request thread that has not stopped 30 s after its request was
   aborted is given up with the thread: its sessions give their queue turns back and the next
   request starts a new thread. Before, every route check and plan answered `busy` until the
-  plugin restarted.
+  plugin restarted. A job whose request was aborted as it was copied to the thread, and that
+  could not be copied, holds no such timer: it never gives up the thread, and the jobs in it,
+  30 s later.
 
 - A Traficom WFS download or box build no longer fails on one malformed FTIA register feature
   (a geometry missing, empty or of NaN positions): the feature is left out and counted in
