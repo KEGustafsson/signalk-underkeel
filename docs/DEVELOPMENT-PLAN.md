@@ -2129,10 +2129,12 @@ Decision (pilotage measure, 2026-12-07): a leg's room is measured over the ticks
 reaches it, each tick reading corridor pieces until `MEASURE_MS` has passed and going on from
 where the last left off (a read under way when that time passes ends first: the limit is checked
 between reads, 2026-12-08), and each swept test ends at the first corridor piece that is not
-swept. Until the room is measured the leg has no verdict and the pilotage notification stays as
-it was. A measure belongs to one leg: on any other leg it is dropped before that leg is read
-(2026-12-08), so a boat back on a leg measured wide or not swept clears the notification; before,
-the other leg's measure stayed pending there and kept an earlier warning up. Before, the first
+swept; through a fairway gap, at the first stretch or span held to the strip that is not
+(2026-12-08: the read went on past an unswept held span). Until the room is measured the leg has
+no verdict and the pilotage notification stays as it was. A measure belongs to one leg: on any
+other leg it is dropped before that leg is read (2026-12-08), so a boat back on a leg measured
+wide or not swept clears the notification; before, the other leg's measure stayed pending there
+and kept an earlier warning up. Before, the first
 tick on a leg measured all of it at once, inside the tick: about seven corridor reads per
 kilometre of swept water, for an active route of any length (a hand-drawn route meets no route
 check limit), and once more after every index swap. The room is the same; on a long swept leg its

@@ -1,12 +1,15 @@
 import { heldDepth } from "../../src/engine/gap-strips";
+import { bridgedSteps } from "../../src/engine/leg-depth";
+import { drain } from "../../src/engine/steps";
 import { heldBox } from "../../src/engine/held-box";
 import { roomOf } from "../../src/engine/room";
 import type { RouteCheckInput } from "../../src/engine/route-check";
 import { checkFootprint, checkRoute } from "../../src/engine/route-check";
 import type { LonLat } from "../../src/foundation/geo";
-import { toMercator } from "../../src/foundation/geo";
+import { tileAt, tileKey, toMercator } from "../../src/foundation/geo";
 import { DEFAULT_DYNAMICS } from "../../src/model/vessel";
 import { FLAGS } from "../../src/spatial/node-store";
+import * as pyramidModule from "../../src/spatial/pyramid";
 import { footprintGeom, minDepthOver } from "../../src/spatial/pyramid";
 import { buildPyramid } from "../../src/spatial/pyramid-build";
 import { edgeZoomFor, pluginBuild } from "../../src/spatial/build-items";
@@ -287,6 +290,38 @@ describe("through a fairway gap", () => {
     expect(read(box(mid - 0.003, mid - 0.002)).unswept).toBe(false);
     const across = read(box(mid - 0.0001, mid + 0.0001));
     expect([across.unswept, across.flags & FLAGS.SWEPT]).toEqual([true, 0]);
+  });
+
+  test("a read held to the strip ends at a span not swept all through, reading nothing past it", () => {
+    // A living-chart sounding under the bridge: the span held to the strip there is unswept.
+    const sounded = bridgedChannel();
+    const store = sounded.pyramid;
+    const [x, y] = toMercator((BRIDGE_GAP[0] + BRIDGE_GAP[1]) / 2, CHANNEL_LAT);
+    const t = tileAt(store.adjustZoom, x, y);
+    store.adjustments.set(tileKey(store.adjustZoom, t.x, t.y), {
+      dMin: 2.7,
+      sigmaD: 0.3,
+      sigmaP: 3,
+      flags: FLAGS.LIVECHART_ADJUSTED,
+      cellRef: 0
+    });
+    const [a, b] = through() as [LonLat, LonLat];
+    const reads = jest.spyOn(pyramidModule, "minDepthOver");
+    try {
+      for (const untilUnswept of [false, true]) {
+        reads.mockClear();
+        const d = drain(
+          bridgedSteps(sounded, a, b, 1.25, { threshold: 0, sigmaExtra: 1 }, untilUnswept)
+        );
+        // The stretch before the span is read swept; the span's read, which asks nothing of
+        // sweeps, is the last.
+        expect(d?.result.unswept).toBe(true);
+        expect(reads.mock.calls[0]?.[2]).toMatchObject({ sweptOnly: true });
+        expect(reads.mock.calls.at(-1)?.[2]).toEqual({});
+      }
+    } finally {
+      reads.mockRestore();
+    }
   });
 
   test("a box inside the strip is held to its depth; one reaching past it is not", () => {
