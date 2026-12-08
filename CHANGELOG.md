@@ -126,6 +126,11 @@ All notable changes to signalk-underkeel are documented here.
 - One client looping route checks or queries can no longer fill the request queue: REST callers
   wait in three places of their own, at most two per client address, and the planning API keeps
   its four.
+- A start that throws part-way releases what it had made (timers, subscriptions, the living
+  chart's saving); before, they ran on beside the next start's. Everything a start makes is
+  released by `stop` in reverse order.
+- After `stop`, `GET /settings` and `POST /settings` answer 503 `plugin not started`; before, a
+  save restarted the stopped plugin and a read gave the values from before the stop.
 
 ## [0.14.0] - 2026-12-07
 

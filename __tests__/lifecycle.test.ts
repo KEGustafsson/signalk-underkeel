@@ -10,6 +10,7 @@ import {
   ROCK,
   seedFixtureIndex
 } from "./helpers/fixture-index";
+import type { FakeClock } from "./helpers/plugin-harness";
 import { fakeApp, fakeClock, fakeRouter, lastValue, navDelta, T0 } from "./helpers/plugin-harness";
 import { chartsProviderAt } from "./helpers/charts-provider";
 
@@ -92,6 +93,75 @@ describe("after stop", () => {
       engine: { state: "off", reason: "plugin stopped" },
       index: { loaded: false }
     });
+  });
+
+  test("the settings routes answer 503 and a save restarts nothing", async () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 2.0 } } });
+    const plugin = underkeel(f.app, fakeClock(T0));
+    const { router, call, post } = fakeRouter();
+    plugin.registerWithRouter?.(router as never);
+    seedFixtureIndex(dataDir);
+    const restarts: object[] = [];
+    plugin.start({ ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18 }, (c) =>
+      restarts.push(c)
+    );
+    expect(call("/v1/settings").code).toBe(200);
+    plugin.stop();
+    expect(call("/v1/settings")).toMatchObject({
+      code: 503,
+      body: { errors: ["plugin not started"] }
+    });
+    expect(await post("/v1/settings", { vessel: { draft: 1.5 } })).toEqual({
+      code: 503,
+      body: { errors: ["plugin not started"] }
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(restarts).toEqual([]);
+  });
+
+  test("a start that throws part-way releases what it made: no timer runs, no delta is heard", () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 3.2 } } });
+    const clock = fakeClock(T0);
+    const timers = new Set<unknown>();
+    const counted: FakeClock = {
+      ...clock,
+      setInterval: (fn, ms) => {
+        const h = clock.setInterval(fn, ms);
+        timers.add(h);
+        return h;
+      },
+      clearInterval: (h) => {
+        timers.delete(h);
+        clock.clearInterval(h);
+      }
+    };
+    const plugin = underkeel(f.app, counted);
+    seedFixtureIndex(dataDir);
+    const app = f.app as unknown as { registerResourceProvider: (p: unknown) => void };
+    const register = app.registerResourceProvider;
+    // The last step of a start but one: everything else is made by then.
+    app.registerResourceProvider = () => {
+      throw new Error("provider refused");
+    };
+    const options = {
+      ...chartsProviderAt(CELLS),
+      boxRadiusKm: 0,
+      leafZoom: 18,
+      livechart: { enabled: true },
+      waterLevel: { source: "manual", height: 0.4 }
+    };
+    expect(() => plugin.start(options, () => undefined)).toThrow("provider refused");
+    expect(timers.size).toBe(0);
+    const published = f.deltas.length;
+    f.send(navDelta(ROCK[0] - 75 / M_PER_DEG_LON, ROCK[1], 3, T0));
+    counted.advance(1000);
+    expect(f.deltas.length).toBe(published);
+    // A start after it runs one set, which its stop releases.
+    app.registerResourceProvider = register;
+    plugin.start(options, () => undefined);
+    expect(timers.size).toBeGreaterThanOrEqual(2);
+    plugin.stop();
+    expect(timers.size).toBe(0);
   });
 
   test("the water level and envelope rev are cleared, not left at their last values", () => {
