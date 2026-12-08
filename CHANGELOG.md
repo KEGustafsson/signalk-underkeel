@@ -42,7 +42,9 @@ All notable changes to signalk-underkeel are documented here.
   does not list, is refused with the reason, as is a cell whose `M_UNIT` areas state other
   units than its DSID. A sounding accuracy (`SOUACC`) in fathoms is read in metres.
 - A rebuild no longer reuses cells or tiles from a saved index of an older version: their
-  depths were read before the unit conversion and their rules without conveyors.
+  depths were read before the unit conversion and their rules without conveyors. With the
+  charts away (an unmounted drive, no S-57 cell found) or no source set, such an index is not
+  loaded either; the reason names both facts and asks for the charts to be mounted.
 - Conveyors and aerial cableways (`CONVYR`) are held to the boat's air height like bridges and
   overhead cables.
 

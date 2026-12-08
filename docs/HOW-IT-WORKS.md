@@ -131,7 +131,8 @@ cut during a save can leave them; the reason then names the read error.
 
 A charts provider store that is gone, or holds no cell while the saved index holds S-57
 cells, most likely sits on a drive that is not mounted: the saved index stays in use, and the
-reason says so. A Traficom WFS refresh then keeps that index too, rather than replace its
+reason says so. A saved index of an older index version is not used then: the reason asks for
+the charts to be mounted so it can be rebuilt. A Traficom WFS refresh then keeps that index too, rather than replace its
 charted hazards with WFS depths alone; with an index of WFS depths alone, or none, it builds
 without ENC. The index records the source it was built from (`source.json`: the charts
 provider, wherever its store is), so this holds only for that source. A source chosen since that has no cells yet does not keep another source's index: the
