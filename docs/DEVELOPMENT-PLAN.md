@@ -2458,6 +2458,18 @@ version 2 configuration as `config-v2.json`.
   adds the setup checks to its description, the Signal K draft to the draft field and the
   charts' datums to the water-level source; a failure there leaves the hints out, never the
   form, since the server's error schema would be saved over the configuration.
+- **One range table** (decision 2026-12-07). `RANGES` in `src/config-ranges.ts` holds each
+  numeric setting's range and the way it adds caution; `withRanges` writes it into the schema
+  (`minimum`, `maximum`, `exclusiveMinimum`), so the admin form and `POST /settings` refuse
+  what `parseConfig` would replace, and `parseConfig` reads every number through it. Before,
+  the schema bounded a few fields and `parseConfig` replaced any out-of-range value by its
+  default, silently, while the form showed the value as saved: a margin of 12 m ran at 0 m.
+  A saved value out of range now takes the nearest value in range, or the default where that
+  is more cautious (a risk level of 5 the style's, not 1); a value of another type takes the
+  default. Each is named (`parseConfigNoted`) in the log, the setup check, `GET /settings` and
+  `GET /status`. The manual water height's range is ±20 m, from ±10 m, since spring tides at
+  Saint-Malo pass 10 m above chart datum. A test walks `SCHEMA` and fails on a number field
+  without a range.
 - **No default on a preset field.** The admin form writes every default into the saved
   configuration, where it would override the preset. The style's fields have none.
 - **Versioned configuration.** `configVersion` is saved outside the schema, which the form

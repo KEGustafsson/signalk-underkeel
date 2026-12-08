@@ -33,7 +33,7 @@ describe("plugin configuration", () => {
     expect(props?.minHorizon).toMatchObject({ minimum: 0, maximum: 600 });
   });
 
-  test("reads valid values and rejects out-of-range ones", () => {
+  test("reads valid values and replaces out-of-range ones toward caution", () => {
     const c = parseConfig({
       indexDir: "/data/index",
       cellsDir: " ",

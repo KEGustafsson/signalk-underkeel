@@ -1,4 +1,4 @@
-import { LOOKAHEAD_LIMITS } from "./engine/lookahead";
+import { withRanges } from "./config-ranges";
 import type { ProviderChoices } from "./config-charts";
 import { chartFields } from "./config-charts";
 import { flatten } from "./config-schema-flatten";
@@ -70,9 +70,7 @@ const VESSEL_EXPERT = {
       title: "Air margin (m)",
       description:
         "Room kept between the air height and a bridge or overhead cable, at the highest water expected while passing under it.",
-      default: 0.5,
-      minimum: 0,
-      maximum: 10
+      default: 0.5
     },
     draftSigma: { type: "number", title: "Draft uncertainty 1σ (m)", default: 0.05 },
     waveFactor: { type: "number", title: "Wave allowance factor c (W = c·Hs)", default: 0.4 }
@@ -186,9 +184,7 @@ const WFS_FIELDS = {
   radiusKm: {
     type: "number",
     title: "Box half-width around the vessel (km)",
-    default: 10,
-    minimum: 2,
-    maximum: 25
+    default: 10
   },
   url: {
     type: "string",
@@ -243,18 +239,14 @@ const LOOKAHEAD = {
     distance: {
       type: "number",
       title: "Look-ahead distance (m)",
-      description: `${FOLLOWS_STYLE} Each second the look-ahead scores footprints out to this distance, at most 400; a longer one costs more CPU per tick, which counts on a Raspberry Pi 3 or Cerbo GX.`,
-      minimum: 0,
-      maximum: LOOKAHEAD_LIMITS.distance
+      description: `${FOLLOWS_STYLE} Each second the look-ahead scores footprints out to this distance, at most 400; a longer one costs more CPU per tick, which counts on a Raspberry Pi 3 or Cerbo GX.`
     },
     minHorizon: {
       type: "number",
       title: "Minimum horizon (s)",
       description:
         "The look-ahead reaches at least this far in time at speed. A longer horizon scores more footprints each second, at most 400, so more CPU per tick.",
-      default: 60,
-      minimum: 0,
-      maximum: LOOKAHEAD_LIMITS.minHorizon
+      default: 60
     },
     positionBuffer: { type: "number", title: "Least position buffer (m)", default: 10 },
     kp: {
@@ -284,9 +276,12 @@ const LOOKAHEAD = {
 };
 
 /** A chart box half-width field, km. */
-const BOX_KM = { type: "number", minimum: 0, maximum: 50 };
-const boxKm = (title: string, def: number, description: string): Json =>
-  Object.assign({ title, description, default: def }, BOX_KM);
+const boxKm = (title: string, def: number, description: string): Json => ({
+  type: "number",
+  title,
+  description,
+  default: def
+});
 
 const CHART_INDEX = {
   indexDir: {
@@ -307,9 +302,7 @@ const CHART_INDEX = {
     title: "Index leaf zoom",
     description:
       "Size of the smallest index tile: about 19 m across at 20 and 38 m at 19 at 60° N. Each step down needs fewer tiles, so less memory, disk and build time. A tile keeps the shallowest depth inside it, so a coarser index warns more, never less. Consider 19 on a 1 GB Raspberry Pi 3 or Cerbo GX. Changing it rebuilds the index.",
-    default: 20,
-    minimum: 14,
-    maximum: 22
+    default: 20
   },
   boxRadiusKm: boxKm(
     "Index box around the vessel (km)",
@@ -346,9 +339,7 @@ const EXPERT = {
         title: "Planned significant wave height (m)",
         description:
           "The waves a route check or route plan allows for when the request gives none. The wave sensor of the moment is never used for a plan: it is read where the boat is now, and the route is sailed later and elsewhere. Underway the look-ahead uses the measured waves.",
-        default: 0,
-        minimum: 0,
-        maximum: 10
+        default: 0
       },
       ownThread: {
         type: "boolean",
@@ -384,6 +375,10 @@ function draftField(signalkDraft: number | undefined): Json {
 
 /** The form as written: the essentials, with expert settings behind a checkbox. */
 export function adminSchema(hints: SchemaHints = {}): Json {
+  return withRanges(writtenSchema(hints));
+}
+
+function writtenSchema(hints: SchemaHints): Json {
   const checks = hints.checks?.length ? ` Setup check: ${hints.checks.join(" · ")}` : "";
   return {
     type: "object",

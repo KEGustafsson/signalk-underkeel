@@ -42,6 +42,34 @@ describe("settings in the running plugin", () => {
     return { f, plugin, r, restarts };
   };
 
+  test("a saved value out of range is named in the log, the setup checks, the reply and the status", async () => {
+    const { f, r, plugin } = started({
+      ...chartsProviderAt(CELLS),
+      boxRadiusKm: 0,
+      leafZoom: 18,
+      vessel: { margin: 12 }
+    });
+    try {
+      const why = "vessel.margin 12 is out of range (0–10): 10 used";
+      expect(f.errors).toContain(`setting replaced: ${why}`);
+      const s = r.call("/v1/settings").body as Settings & { replaced: string[] };
+      expect(s.replaced).toEqual([why]);
+      expect(s.checks.find((c) => c.id === "settings")).toEqual({
+        id: "settings",
+        level: "warn",
+        text: `Replaced: ${why}`
+      });
+      expect(r.call("/v1/status").body).toMatchObject({ settings: { replaced: [why] } });
+      // The form refuses it, so a save cannot keep it.
+      expect(await r.post("/v1/settings", { vessel: { margin: 12 } })).toEqual({
+        code: 400,
+        body: { errors: ["vessel.margin must be at most 10"] }
+      });
+    } finally {
+      plugin.stop();
+    }
+  });
+
   test("a version 1 configuration is saved migrated, with a backup, and started with", () => {
     const v1 = {
       cellsDir: CELLS,

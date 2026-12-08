@@ -11,7 +11,7 @@ describe("Traficom WFS configuration", () => {
       radiusKm: 10,
       catzoc: 3
     });
-    expect(parseConfig({ wfs: { enabled: true, radiusKm: 40 } }).wfs?.radiusKm).toBe(10);
+    expect(parseConfig({ wfs: { enabled: true, radiusKm: 40 } }).wfs?.radiusKm).toBe(25);
     expect(
       parseConfig({ wfs: { enabled: true, radiusKm: 2, url: "https://x.test/wfs" } }).wfs
     ).toEqual({

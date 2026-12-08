@@ -54,6 +54,8 @@ export function statusReport(s: {
   wfs?: WfsService;
   /** The request thread (`request-thread.ts`); none when the setting turns it off. */
   thread?: RequestThread;
+  /** Each saved value the running configuration replaced (`parseConfigNoted`). */
+  replaced?: string[];
   stopped: EngineStatus;
   now: number;
   /**
@@ -66,6 +68,7 @@ export function statusReport(s: {
   const wfs = s.wfs?.status();
   return {
     ...(s.monitor ? monitorSection(s.monitor, summary) : { engine: s.stopped, vessel: [] }),
+    ...settingsSection(s.replaced),
     index: indexSection(s.load, s.monitor, summary),
     livechart: s.livechart?.status() ?? null,
     wfs: wfs && s.wfs?.downloads ? { ...wfs, lastError: publicReason(wfs.lastError) } : null,
@@ -79,6 +82,11 @@ export function statusReport(s: {
     requestThread: s.thread?.state() ?? "off",
     checkedAt: new Date(s.now).toISOString()
   };
+}
+
+/** The saved values the running configuration replaced; nothing when none was. */
+function settingsSection(replaced: string[] | undefined): object {
+  return replaced && replaced.length > 0 ? { settings: { replaced } } : {};
 }
 
 /**

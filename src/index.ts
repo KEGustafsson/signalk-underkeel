@@ -2,7 +2,7 @@ import type { Path, Plugin, PluginRouter, ServerAPI } from "@signalk/server-api"
 import { mountAssets } from "./api/assets";
 import { manifestProvider, PLUGIN_ID } from "./api/manifest";
 import { registerRoutes } from "./api/routes";
-import { parseConfig } from "./config";
+import { parseConfigNoted } from "./config";
 import { migrateConfig } from "./config-migrate";
 import { adminSchema, flatten, formsFollowDependencies, UI_SCHEMA } from "./config-schema";
 import type { SchemaHints } from "./config-schema";
@@ -109,7 +109,8 @@ function stopPlugin(
     config: undefined,
     acks: undefined,
     options: undefined,
-    restart: undefined
+    restart: undefined,
+    replaced: undefined
   });
   state.stopped = createStatus("off", "plugin stopped", new Date(clock.now()));
   app.handleMessage(PLUGIN_ID, {
@@ -352,12 +353,15 @@ export = function underkeel(
     start(options: unknown, restart?: (config: object) => void): void {
       const migration = migrateConfig(options);
       persistMigration(app, options, migration);
-      const config = withSharedCells(parseConfig(migration.config), app.getDataDirPath());
+      const parsed = parseConfigNoted(migration.config);
+      const config = withSharedCells(parsed.config, app.getDataDirPath());
+      parsed.replaced.forEach((r) => app.error(`setting replaced: ${r}`));
       // A start without a stop before it: what the last made goes first.
       owned?.release((err) => app.error(`stopping: ${(err as Error).message}`));
       const own = (owned = new Disposables());
       try {
         begin({ app, clock, state, fetch, build }, own, config, migration.config, restart);
+        state.replaced = parsed.replaced;
       } catch (err) {
         stopPlugin(app, clock, state, own);
         owned = undefined;

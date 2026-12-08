@@ -4,17 +4,17 @@ import { DEFAULT_DREDGED } from "./ingest/odc";
 import { DEFAULT_GROUNDING } from "./engine/grounding-detect";
 import type { LookaheadOptions } from "./engine/lookahead";
 import type { LivechartConfig } from "./livechart-service";
-import { DEFAULT_LOOKAHEAD, LOOKAHEAD_LIMITS } from "./engine/lookahead";
+import { DEFAULT_LOOKAHEAD } from "./engine/lookahead";
 import type { DatumMapping } from "./ingest/datum";
 import { DEFAULT_DATUMS } from "./ingest/datum";
 import type { DynamicsOptions, VesselModel } from "./model/vessel";
 import { DEFAULT_DYNAMICS } from "./model/vessel";
-import { LIMITS } from "./api/route-request";
 import { DEFAULT_WFS_URL, WFS_LIMITS } from "./ingest/wfs";
 import type { WarningStyle } from "./config-presets";
 import { WARNING_PRESETS, warningStyle } from "./config-presets";
-import { MAX_BOX_KM } from "./box-sizing";
 import { ALL_COLLECTIONS, CHARTS_PROVIDER_ID } from "./shared-enc";
+import type { RangedPath } from "./config-ranges";
+import { Ranged } from "./config-ranges";
 
 export { SCHEMA } from "./config-schema";
 
@@ -127,14 +127,6 @@ export const DEFAULT_ROUTE_CHECK = {
   waveHeight: 0
 } as const;
 
-function num(v: unknown, fallback: number, min = -Infinity, max = Infinity): number {
-  return typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
-}
-
-function optionalPositive(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
-}
-
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.trim() !== "" ? v : undefined;
 }
@@ -146,77 +138,78 @@ function record(v: unknown): Record<string, unknown> {
 const DEG = Math.PI / 180;
 
 /** A configured angle in degrees (or °/s) as radians; the radian fallback is kept exact. */
-function degrees(v: unknown, fallback: number, min: number, max: number): number {
-  const d = num(v, NaN, min, max);
-  return Number.isNaN(d) ? fallback : d * DEG;
+function degrees(n: Ranged, path: RangedPath, fallback: number): number {
+  const d = n.num(path, fallback / DEG);
+  return d === fallback / DEG ? fallback : d * DEG;
 }
 
-function parseDynamics(v: Record<string, unknown>): DynamicsOptions {
+function parseDynamics(n: Ranged): DynamicsOptions {
   const d = DEFAULT_DYNAMICS;
   return {
-    waveFactor: num(v.waveFactor, d.waveFactor, 0, 2),
-    draftSigma: num(v.draftSigma, d.draftSigma, 0, 5),
-    margin: num(v.margin, d.margin, 0, 10),
-    airMargin: num(v.airMargin, d.airMargin, 0, 10)
+    waveFactor: n.num("vessel.waveFactor", d.waveFactor),
+    draftSigma: n.num("vessel.draftSigma", d.draftSigma),
+    margin: n.num("vessel.margin", d.margin),
+    airMargin: n.num("vessel.airMargin", d.airMargin)
   };
 }
 
 const SOURCES = ["none", "manual", "signalk-tide", "fmi"] as const;
 
-function parseDatums(v: unknown): DatumMapping[] {
+function parseDatums(v: unknown, n: Ranged): DatumMapping[] {
   const configured = (Array.isArray(v) ? v : [])
     .map(record)
+    .map((d, i) => ({ d, i }))
     .filter(
-      (d) =>
+      ({ d }) =>
         typeof d.verdat === "number" &&
         Number.isInteger(d.verdat) &&
         (d.series === "mw" || d.series === "n2000")
     )
-    .map((d) => ({
+    .map(({ d, i }) => ({
       verdat: d.verdat as number,
       series: d.series as DatumMapping["series"],
-      sigma: num(d.sigma, 0.05, 0, 2)
+      sigma: n.of(d.sigma, "waterLevel.datums.sigma", 0.05, `waterLevel.datums[${i}].sigma`)
     }));
   const codes = new Set(configured.map((d) => d.verdat));
   return [...DEFAULT_DATUMS.filter((d) => !codes.has(d.verdat)), ...configured];
 }
 
-function parseWaterLevel(w: Record<string, unknown>): WaterLevelConfig {
+function parseWaterLevel(w: Record<string, unknown>, n: Ranged): WaterLevelConfig {
   const source = SOURCES.find((s) => s === w.source) ?? "none";
   return {
     source,
-    height: num(w.height, 0, -10, 10),
-    sigma: num(w.sigma, 0.1, 0, 5),
-    updateInterval: num(w.updateInterval, 600, 60, 1800),
-    datums: parseDatums(w.datums)
+    height: n.num("waterLevel.height", 0),
+    sigma: n.num("waterLevel.sigma", 0.1),
+    updateInterval: n.num("waterLevel.updateInterval", 600),
+    datums: parseDatums(w.datums, n)
   };
 }
 
-function parseLookahead(l: Record<string, unknown>, style: WarningStyle): LookaheadOptions {
+function parseLookahead(n: Ranged, style: WarningStyle): LookaheadOptions {
   const d = DEFAULT_LOOKAHEAD;
   const p = WARNING_PRESETS[style];
-  const alert = num(l.alertRisk, p.alertRisk, 1e-6, 1);
-  const warn = Math.max(alert, num(l.warnRisk, p.warnRisk, 1e-6, 1));
-  const alarm = Math.max(warn, num(l.alarmRisk, p.alarmRisk, 1e-6, 1));
-  const alarmWithin = num(l.alarmWithin, p.alarmWithin, 0);
+  const alert = n.num("lookahead.alertRisk", p.alertRisk);
+  const warn = Math.max(alert, n.num("lookahead.warnRisk", p.warnRisk));
+  const alarm = Math.max(warn, n.num("lookahead.alarmRisk", p.alarmRisk));
+  const alarmWithin = n.num("lookahead.alarmWithin", p.alarmWithin);
   return {
     ...d,
-    distance: Math.min(num(l.distance, p.distance, 0), LOOKAHEAD_LIMITS.distance),
-    minHorizon: Math.min(num(l.minHorizon, d.minHorizon, 0), LOOKAHEAD_LIMITS.minHorizon),
-    positionBuffer: num(l.positionBuffer, d.positionBuffer, 0),
-    kp: num(l.kp, d.kp, 0, 5),
-    sigmaCog: degrees(l.sigmaCog, d.sigmaCog, 0, 45),
-    sigmaRot: degrees(l.sigmaRot, d.sigmaRot, 0, 10),
-    maxTurnRate: degrees(l.maxTurnRate, d.maxTurnRate, 0.1, 30),
+    distance: n.num("lookahead.distance", p.distance),
+    minHorizon: n.num("lookahead.minHorizon", d.minHorizon),
+    positionBuffer: n.num("lookahead.positionBuffer", d.positionBuffer),
+    kp: n.num("lookahead.kp", d.kp),
+    sigmaCog: degrees(n, "lookahead.sigmaCog", d.sigmaCog),
+    sigmaRot: degrees(n, "lookahead.sigmaRot", d.sigmaRot),
+    maxTurnRate: degrees(n, "lookahead.maxTurnRate", d.maxTurnRate),
     thresholds: { alert, warn, alarm },
     // A window for a more severe state wider than a milder one's would skip the milder state.
-    warnWithin: Math.max(num(l.warnWithin, p.warnWithin, 0), alarmWithin),
+    warnWithin: Math.max(n.num("lookahead.warnWithin", p.warnWithin), alarmWithin),
     alarmWithin,
-    certainWithin: Math.min(num(l.certainWithin, p.certainWithin, 0), alarmWithin)
+    certainWithin: Math.min(n.num("lookahead.certainWithin", p.certainWithin), alarmWithin)
   };
 }
 
-function parseLivechart(l: Record<string, unknown>): LivechartConfig | undefined {
+function parseLivechart(l: Record<string, unknown>, n: Ranged): LivechartConfig | undefined {
   if (l.enabled !== true) {
     return undefined;
   }
@@ -224,9 +217,9 @@ function parseLivechart(l: Record<string, unknown>): LivechartConfig | undefined
   return {
     source: {
       path: below ? "environment.depth.belowTransducer" : "environment.depth.belowSurface",
-      transducerDepth: num(l.transducerDepth, 0, 0, 10),
-      forward: num(l.forward, 0, -100, 100),
-      starboard: num(l.starboard, 0, -50, 50)
+      transducerDepth: n.num("livechart.transducerDepth", 0),
+      forward: n.num("livechart.forward", 0),
+      starboard: n.num("livechart.starboard", 0)
     },
     writeNotes: l.writeNotes !== false,
     csb: {
@@ -241,14 +234,14 @@ function parseLivechart(l: Record<string, unknown>): LivechartConfig | undefined
 /** CATZOC letters as configured, to S-57 codes. */
 const CATZOC_CODES: Record<string, number> = { A1: 1, A2: 2, B: 3, C: 4, D: 5, U: 6 };
 
-function parseWfs(w: Record<string, unknown>): WfsConfig | undefined {
+function parseWfs(w: Record<string, unknown>, n: Ranged): WfsConfig | undefined {
   if (w.enabled !== true) {
     return undefined;
   }
   return {
     url: str(w.url) ?? DEFAULT_WFS_URL,
     viaChartsProvider: w.viaChartsProvider !== false,
-    radiusKm: num(w.radiusKm, 10, WFS_LIMITS.minRadiusKm, WFS_LIMITS.maxRadiusKm),
+    radiusKm: n.num("wfs.radiusKm", 10),
     catzoc: catzocCode(w.catzoc, 3)
   };
 }
@@ -271,62 +264,66 @@ function parseOdc(v: unknown): OdcConfig | undefined {
   return { catzoc: catzocCode(o.catzoc, 4), dredged: dredged ?? DEFAULT_DREDGED };
 }
 
-function parseGrounding(g: Record<string, unknown>): GroundingOptions | undefined {
+function parseGrounding(g: Record<string, unknown>, n: Ranged): GroundingOptions | undefined {
   if (g.enabled !== true) {
     return undefined;
   }
   return {
     imuPath: str(g.imuPath),
-    decelThreshold: num(g.decelThreshold, DEFAULT_GROUNDING.decelThreshold, 0.1, 50)
+    decelThreshold: n.num("groundingDetector.decelThreshold", DEFAULT_GROUNDING.decelThreshold)
   };
 }
 
 /** 0 builds every cell; a box smaller than the WFS minimum is raised to it, not reset to 10 km. */
-function boxRadius(v: unknown): number {
-  const km = num(v, 10, 0, 50);
+function boxRadius(n: Ranged): number {
+  const km = n.num("boxRadiusKm", 10);
   return km === 0 ? 0 : Math.max(WFS_LIMITS.minRadiusKm, km);
 }
 
 export function parseConfig(raw: unknown): PluginConfig {
+  return parseConfigNoted(raw).config;
+}
+
+/**
+ * The configuration, and each saved value it replaced: a number out of its range (`RANGES`),
+ * toward caution, or a value of the wrong type, by its default.
+ */
+export function parseConfigNoted(raw: unknown): { config: PluginConfig; replaced: string[] } {
   const r = record(raw);
-  const v = record(r.vessel);
+  const n = new Ranged(r);
   const rc = record(r.routeCheck);
   const style = warningStyle(r.warningStyle);
-  return {
+  const config: PluginConfig = {
     indexDir: str(r.indexDir),
     chartsProviderEnc: r.chartsProvider === CHARTS_PROVIDER_ID ? ALL_COLLECTIONS : undefined,
     rebuildIndex: r.rebuildIndex === true,
-    leafZoom: Math.round(num(r.leafZoom, 20, 14, 22)),
-    boxRadiusKm: boxRadius(r.boxRadiusKm),
-    boxMaxRadiusKm: num(r.boxMaxRadiusKm, 0, 0, MAX_BOX_KM),
+    leafZoom: Math.round(n.num("leafZoom", 20)),
+    boxRadiusKm: boxRadius(n),
+    boxMaxRadiusKm: n.num("boxMaxRadiusKm", 0),
     warningStyle: style,
     vessel: {
-      draft: optionalPositive(v.draft),
-      length: optionalPositive(v.length),
-      beam: optionalPositive(v.beam),
-      airHeight: optionalPositive(v.airHeight)
+      draft: n.num("vessel.draft", undefined),
+      length: n.num("vessel.length", undefined),
+      beam: n.num("vessel.beam", undefined),
+      airHeight: n.num("vessel.airHeight", undefined)
     },
-    dynamics: parseDynamics(v),
-    waterLevel: parseWaterLevel(record(r.waterLevel)),
-    lookahead: parseLookahead(record(r.lookahead), style),
-    livechart: parseLivechart(record(r.livechart)),
+    dynamics: parseDynamics(n),
+    waterLevel: parseWaterLevel(record(r.waterLevel), n),
+    lookahead: parseLookahead(n, style),
+    livechart: parseLivechart(record(r.livechart), n),
     mooringZones: (Array.isArray(r.mooringZones) ? r.mooringZones : [])
       .map(str)
       .filter((id): id is string => id !== undefined),
-    groundingDetector: parseGrounding(record(r.groundingDetector)),
-    wfs: parseWfs(record(r.wfs)),
+    groundingDetector: parseGrounding(record(r.groundingDetector), n),
+    wfs: parseWfs(record(r.wfs), n),
     openDataCharts: parseOdc(r.openDataCharts),
     routeCheck: {
-      speed: num(rc.speed, DEFAULT_ROUTE_CHECK.speed, LIMITS.minSpeed, LIMITS.maxSpeed),
-      xteLimit: num(rc.xteLimit, DEFAULT_ROUTE_CHECK.xteLimit, 0, LIMITS.maxXte),
-      probability: num(
-        rc.probability,
-        DEFAULT_ROUTE_CHECK.probability,
-        LIMITS.minProbability,
-        LIMITS.maxProbability
-      ),
-      waveHeight: num(rc.waveHeight, DEFAULT_ROUTE_CHECK.waveHeight, 0, LIMITS.maxWaveHeight),
+      speed: n.num("routeCheck.speed", DEFAULT_ROUTE_CHECK.speed),
+      xteLimit: n.num("routeCheck.xteLimit", DEFAULT_ROUTE_CHECK.xteLimit),
+      probability: n.num("routeCheck.probability", DEFAULT_ROUTE_CHECK.probability),
+      waveHeight: n.num("routeCheck.waveHeight", DEFAULT_ROUTE_CHECK.waveHeight),
       ownThread: rc.ownThread !== false
     }
   };
+  return { config, replaced: n.replaced };
 }

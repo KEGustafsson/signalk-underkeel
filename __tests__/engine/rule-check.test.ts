@@ -340,13 +340,13 @@ describe("the air margin", () => {
     expect(withMargin(0, 17.9)?.status).toBe("fail");
   });
 
-  test("the setting is read as vessel.airMargin, 0 to 10 m, and is the default outside that", () => {
+  test("the setting is read as vessel.airMargin, 0 to 10 m, and is replaced toward caution outside that", () => {
     expect(parseConfig({}).dynamics.airMargin).toBe(0.5);
     expect(parseConfig({ vessel: { airMargin: 1.2 } }).dynamics.airMargin).toBe(1.2);
     expect(parseConfig({ vessel: { airMargin: 0 } }).dynamics.airMargin).toBe(0);
     expect(parseConfig({ vessel: { airMargin: 10 } }).dynamics.airMargin).toBe(10);
     expect(parseConfig({ vessel: { airMargin: -1 } }).dynamics.airMargin).toBe(0.5);
-    expect(parseConfig({ vessel: { airMargin: 50 } }).dynamics.airMargin).toBe(0.5);
+    expect(parseConfig({ vessel: { airMargin: 50 } }).dynamics.airMargin).toBe(10);
     expect(parseConfig({ vessel: { airMargin: "x" } }).dynamics.airMargin).toBe(0.5);
   });
 });

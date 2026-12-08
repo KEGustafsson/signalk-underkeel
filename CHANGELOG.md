@@ -148,6 +148,14 @@ All notable changes to signalk-underkeel are documented here.
   margin or water level. A minus typed as U+2212 is read as one, and the water height field
   offers a keypad with a minus.
 
+- A saved setting out of its range is no longer replaced by its default in silence while the
+  form shows it saved: it takes the nearest value in range, or the default where that is more
+  cautious (a safety margin of 12 m reads 10 m, not 0 m; an alert level of 5 the style's), and
+  each replacement is logged and named in the setup check, `GET /settings` (`replaced`) and
+  `GET /status` (`settings.replaced`). One table of ranges drives the schema, so the admin
+  form and `POST /settings` refuse such values. The manual water height takes ±20 m (was
+  ±10 m); a draft, length, beam or air height of 0 is refused.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

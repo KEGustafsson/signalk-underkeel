@@ -181,6 +181,13 @@ There are two places to set the plugin up, and both write the same configuration
   settings** opens the rest, and an optional feature's fields appear once it is enabled. Admin
   UIs older than Signal K 2.32 show every field at once.
 
+Every number has a range (`src/config-ranges.ts`), which both forms and `POST /settings` hold
+to. A saved value outside it (a configuration edited by hand, or saved before the range) is
+replaced toward caution: by the nearest value in range, or by the default where that is more
+cautious, so a safety margin of 12 m is read as 10 m and an alert level typed as 5 as the
+style's. Each replacement is logged and named in the setup check, `GET /settings`
+(`replaced`) and `GET /status` (`settings.replaced`).
+
 ![The setup steps: boat, water level and warnings](docs/images/how-it-works/setup-panel.png)
 
 | Setting           | What it does                                                                                                                                                       |

@@ -57,7 +57,7 @@ export interface SetupFacts {
 export type CheckLevel = "ok" | "warn" | "todo";
 
 export interface SetupCheck {
-  id: "charts" | "draft" | "airHeight" | "waterLevel" | "lookahead" | "hardware";
+  id: "charts" | "draft" | "airHeight" | "waterLevel" | "lookahead" | "hardware" | "settings";
   level: CheckLevel;
   text: string;
 }
@@ -272,13 +272,24 @@ function hardwareCheck(s: PluginState, facts: SetupFacts): SetupCheck {
 }
 
 export function setupChecks(s: PluginState, facts: SetupFacts): SetupCheck[] {
+  const replaced = s.replaced ?? [];
   return [
     chartsCheck(s, facts),
     draftCheck(s, facts),
     airHeightCheck(s, facts),
     waterLevelCheck(s, facts),
     lookaheadCheck(s),
-    hardwareCheck(s, facts)
+    hardwareCheck(s, facts),
+    // A saved value out of range is used as replaced, not as saved: say so beside the form.
+    ...(replaced.length > 0
+      ? [
+          {
+            id: "settings" as const,
+            level: "warn" as const,
+            text: `Replaced: ${replaced.join("; ")}`
+          }
+        ]
+      : [])
   ];
 }
 

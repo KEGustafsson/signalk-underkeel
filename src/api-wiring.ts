@@ -56,6 +56,8 @@ export interface PluginState {
   options?: Record<string, unknown>;
   /** The server's callback that saves a configuration and restarts the plugin with it. */
   restart?: (config: object) => void;
+  /** Each saved value the running configuration replaced (`parseConfigNoted`). */
+  replaced?: string[];
 }
 
 const NOT_STARTED: ApiReply = { status: 503, body: { errors: ["plugin not started"] } };
@@ -187,7 +189,8 @@ export function apiFor(
         zoneErrors: s.zoneErrors,
         livechart: s.livechart,
         wfs: s.wfs,
-        thread: s.thread
+        thread: s.thread,
+        replaced: s.replaced
       }),
     envelope: () =>
       s.monitor
