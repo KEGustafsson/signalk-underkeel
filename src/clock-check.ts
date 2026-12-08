@@ -15,14 +15,22 @@ export class ClockCheck {
 
   constructor(private readonly clock: { now(): number; monotonic(): number }) {}
 
-  /** Takes a `navigation.datetime` value; returns false for any other path. */
-  record(path: string, value: unknown): boolean {
+  /**
+   * Takes a `navigation.datetime` value stamped `at` (system clock, `sampleTime`); returns false
+   * for any other path. A value stamped more than CLOCK_TOLERANCE_MS before now is not GNSS time
+   * now, as the server's last value replayed on subscribe after the receiver stopped: it is not
+   * taken. Stamp and receipt are both on the system clock, so their difference holds whatever
+   * its offset from GNSS time.
+   */
+  record(path: string, value: unknown, at: number): boolean {
     if (path !== DATETIME_PATH) {
       return false;
     }
     const t = typeof value === "string" ? Date.parse(value) : NaN;
-    if (Number.isFinite(t)) {
-      this.base = t - this.clock.monotonic();
+    const age = this.clock.now() - at;
+    if (Number.isFinite(t) && age <= CLOCK_TOLERANCE_MS) {
+      // GNSS time `t` was current `age` ago.
+      this.base = t - (this.clock.monotonic() - Math.max(0, age));
     }
     return true;
   }

@@ -39,7 +39,10 @@ All notable changes to signalk-underkeel are documented here.
 
 - A cell whose DSID states depths in feet or fathoms, or heights in feet, is read in metres;
   before, a cell in feet read 3.3 times too deep. A cell in fathoms and feet, or in units S-57
-  does not list, is refused with the reason.
+  does not list, is refused with the reason, as is a cell whose `M_UNIT` areas state other
+  units than its DSID. A sounding accuracy (`SOUACC`) in fathoms is read in metres.
+- A rebuild no longer reuses cells or tiles from a saved index of an older version: their
+  depths were read before the unit conversion and their rules without conveyors.
 - Conveyors and aerial cableways (`CONVYR`) are held to the boat's air height like bridges and
   overhead cables.
 
@@ -60,10 +63,16 @@ All notable changes to signalk-underkeel are documented here.
   across it: at index build, a line end in water is extended to land or the chart's edge, at
   most 2 km, and a point or disk in open water grows to the water around it. Before, an FTIA
   bridge, drawn as a 100 m stub across the navigation line, let a leg 60 m beside the line pass
-  a mast taller than its clearance. Saved indexes are rebuilt (`rules.json` version 5).
+  a mast taller than its clearance. Saved indexes are rebuilt (`rules.json` version 5). A
+  polygon grown so lies wholly inside the grown area, a span is read and cut across ±180°, and a
+  rebuild that reuses saved cells spans from the charted geometry, never extending a line twice.
 - `navigation.datetime` is subscribed: while the system clock differs from GNSS time by more
   than 60 s, an FMI or Signal K tide level is the marked fallback with the reason, since it would
-  be the level of another time.
+  be the level of another time. A `navigation.datetime` stamped more than 60 s before it is
+  received, as the last value of a receiver that has stopped, is not taken as GNSS time.
+- With the Signal K tide source and no `timeLow` or `timeHigh`, the next low or high water
+  bounds the level for 6 h after it was read; before, each new `heightNow` extended the bound
+  of a `heightLow` or `heightHigh` that was no longer sent.
 
 - A chart cell with more than about 125 000 features of one class (soundings, depth areas), a
   box with that many named hazards, or a large fairway grid is read and built; before, the build

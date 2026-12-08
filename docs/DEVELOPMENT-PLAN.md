@@ -497,7 +497,12 @@ feature is parsed (`ingest/cell-reader.ts`): depths (`DRVAL1`, `DRVAL2`, `VALSOU
 `VALDCO` and a sounding's third coordinate) in feet (3) or fathoms and fractions (4), heights
 (`VERCLR`, `VERCCL`, `VERCSA`, `VERCOP`, `HEIGHT`, `ELEVAT`) in feet (2). A cell in fathoms and
 feet (DUNI 2), or in units S-57 does not list, is refused with the reason: read as fathoms such a
-value can be deeper than charted. `SOUACC` stays as given, never narrower than stated. An ENC
+value can be deeper than charted. `SOUACC`, in depth units too, is converted from fathoms and
+left as given in feet, where read as metres it is wider than stated. A cell with an `M_UNIT`
+area whose `DUNITS` or `HUNITS` differ from the DSID's is refused with the reason: the
+cell-wide conversion would read that area in the wrong units. A saved index of an older
+version is not reused by a build (`build-reuse.ts`), so cells saved before the conversion are
+read again. An ENC
 states metres; the cells directory takes any S-57 file, and before, a cell in feet read 3.3
 times too deep and its bridges 3.3 times too high.
 
@@ -941,11 +946,13 @@ and `h = 0` would then assume more water than was last observed.
 - `signalk-tide` reads `heightNow`, `heightLow` and `timeLow`. `heightNow` applies for 5 min
   after the reading; after that the tide may be falling, so the lower of `heightNow` and
   `heightLow` applies until 6 h past `timeLow`, when the next flood has turned. Without
-  `timeLow` that bound ends 6 h after the reading, since the low may be due at once. Without
+  `timeLow` that bound ends 6 h after `heightLow` was read, since the low may be due at once;
+  a renewed `heightNow` does not extend it. Without
   `heightLow`, or past the bound, there is no level and the engine falls back.
 - What passes overhead takes a provider's bound from above (`highAt`; decision, 2026-12-07):
   `signalk-tide` reads `heightHigh` and `timeHigh` too, and gives `heightNow` within its 5 min,
-  then the higher of `heightNow` and `heightHigh` until 6 h past `timeHigh`. Without `heightHigh`,
+  then the higher of `heightNow` and `heightHigh` until 6 h past `timeHigh`, or without `timeHigh`
+  6 h after `heightHigh` was read. Without `heightHigh`,
   or past the bound, it gives no value, so the highest water is degraded and a clearance is held
   to the 2 m of an unknown rise. Before, `highestWaterLevel` read `levelAt`, the lower bound, and
   took the next low water as the highest: with heightNow 0.5 m and heightLow 0.3 m it gave 0.3 m.
@@ -1339,26 +1346,33 @@ that throws keeps no input from being recorded, and an FMI update never rejects 
 the source's error). Before, a throw left `navigation.underKeel.state` and the notification at
 their last values, possibly `normal`. A throw while the index found at start is handed over (the
 monitor, the living chart, the WFS box) leaves the engine `off` with the reason "chart index
-failed: …"; before, it was an unhandled rejection, which ends a Node server.
+failed: …"; before, it was an unhandled rejection, which ends a Node server. Hysteresis and the
+escape search take a failed tick as published: hysteresis as an `unknown` gap, so a higher state
+on the next scored tick passes at once, and the escape search as idle, so its heading is cleared
+and a queued search dropped.
 
 **Decision (clock, 2026-12-07, invariants 3 and 5).** Two clocks, `Clock.now` (wall) and
 `Clock.monotonic` (`foundation/time.ts`):
 
 - Wall time dates data: Signal K timestamps, forecasts, tide readings, expiries. Every age of
   wall-dated data goes through `ageOf`, which reads a time more than 5 s after now as infinitely
-  old: after the clock steps back, a fix, wave height, tide reading or forecast dated ahead of it
-  is stale until a new one arrives. Before, such an age was negative and counted as fresh for the
-  size of the step.
+  old: after the clock steps back, a fix, wave height, tide reading or forecast held with a time
+  more than 5 s ahead of it is stale while it is, and then ages as usual. Before, such an age was
+  negative and counted as fresh for the size of the step. A Signal K timestamp more than 5 s ahead
+  of the clock is replaced by the time of receipt when the delta arrives (`sampleTime`).
 - Monotonic time spaces what the plugin times itself: keep-alives of the published values, the
   notification and status repeats, the escape search's spacing and tick timing, the FMI fetch
-  interval and retries, the block cache's read retry, and the pilotage route retry. Before, a
-  step back held these for the size of the step.
+  interval and retries, the block cache's read retry, the pilotage route retry, and the grounding
+  detector's gear-change quiet period and the time moving again before its alarm clears. Before,
+  a step back held these for the size of the step, and the gear-change quiet period ended at once.
 - `navigation.datetime` (GNSS time) is subscribed. Its last value is carried on the monotonic
   clock; while the system clock differs from it by more than 60 s, a timed level (FMI, a
   planned region's FMI points, the Signal K tide) is held back (`heldBack`): the level is the
   marked fallback with the reason "system clock N s ahead of/behind GNSS time
   (navigation.datetime)", on the request thread too. A manual level is not timed. Before the
-  first `navigation.datetime` nothing is checked. Reason: a Raspberry Pi without a real-time
+  first `navigation.datetime` nothing is checked. A value stamped more than 60 s before its
+  receipt is not taken: the server replays its last value on subscribe, and from a receiver
+  that has stopped that value is old, not GNSS time now. Reason: a Raspberry Pi without a real-time
   clock or time sync boots on a stale clock, and a forecast or tide feed then gives the level
   of another time with no mark. A receiver with a wrong date makes the level the fallback;
   that is the cautious side.
@@ -1702,9 +1716,12 @@ across the water it spans, for every chart source, at index build where land is 
 `PIPOHD`, `CONVYR`) whose end lies in water is extended along its end segment until it reaches a
 land tile or leaves the chart coverage, at most 2 km per end. A point in water, or a polygon whose
 every vertex lies in water, becomes the water seen from its centre along 32 rays, each reaching
-land, the coverage edge or 2 km, and none shorter than the object's own extent. A line end, a
+land, the coverage edge or 2 km, and none shorter than the object's own extent over
+cos(π/32), so the chords between ray ends keep the object inside. A line end, a
 point or a vertex on land or outside the coverage is left as drawn, so an ENC bridge that ends on
-land is unchanged. Water is a pyramid tile with a finite depth and no `NO_COVERAGE`; a tile whose
+land is unchanged. Water past ±180° is read on the far side, and a spanned object is cut there as
+at ingest. A spanned object keeps its charted geometry (`drawn`); a build that takes rules from
+a saved index spans them again from it, so a line is never extended twice. Water is a pyramid tile with a finite depth and no `NO_COVERAGE`; a tile whose
 block is not loaded is not water, so it stops a span. `checkRules` stays a plain geometry test.
 Reason: the FTIA bridge is drawn as a 100 m stub across the navigation line under it, or a 50 m
 disk off any line (`ingest/ftia-clearances.ts`, the contract both repositories test against), and

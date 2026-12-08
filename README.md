@@ -252,10 +252,12 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   acknowledgements and own soundings are not used until a source is configured. The reason names
   the source to set: `fmi` in Finnish waters, otherwise `signalk-tide` or `manual`.
 - `manual`: a fixed height above chart datum with its σ.
-- `signalk-tide`: `environment.tide.heightNow` for 5 minutes after each reading, then the
-  lower of it and `heightLow` until 6 h past `timeLow`. Bridges and cables are held to the
-  higher of `heightNow` and `heightHigh` until 6 h past `timeHigh`; without `heightHigh` the
-  rise above a clearance is not known (2 m, `CLEARANCE_RISE_ASSUMED` or `CLEARANCE_UNKNOWN`).
+- `signalk-tide`: for 5 minutes after each reading, `environment.tide.heightNow` alone, for
+  depth and for bridges and cables. After that, depth takes the lower of `heightNow` and
+  `heightLow` until 6 h past `timeLow`, and bridges and cables the higher of `heightNow` and
+  `heightHigh` until 6 h past `timeHigh`. Without `timeLow` or `timeHigh` the bound ends 6 h
+  after `heightLow` or `heightHigh` was read. Without `heightHigh` the rise above a clearance is
+  not known (2 m, `CLEARANCE_RISE_ASSUMED` or `CLEARANCE_UNKNOWN`).
 - `fmi`: the Finnish Meteorological Institute sea-level forecast at the vessel, anchored to the
   nearest tide gauge. FMI reports above theoretical mean water and above N2000. S-57 vertical
   datum codes 3, 19 and 26 map to mean water by default; cells on N2000 need an entry under

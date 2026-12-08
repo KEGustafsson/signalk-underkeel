@@ -106,23 +106,35 @@ describe("depth and height units", () => {
     type: "FeatureCollection",
     features: [{ type: "Feature", geometry: span as never, properties: props }]
   });
-  /** FI5SYNTH with DSID units `units` and a bridge and a cableway 33 height units clear. */
-  function synth(units: Record<string, unknown>): CellLayers {
+  /**
+   * FI5SYNTH with DSID units `units` and a bridge and a cableway 33 height units clear, and
+   * `extra` layers.
+   */
+  function synth(
+    units: Record<string, unknown>,
+    extra: Record<string, GeoJsonFeatureCollection> = {}
+  ): CellLayers {
     const own = directoryLayers(path.join(FIXTURES, "FI5SYNTH"));
-    return cellLayers((layer) => {
-      if (layer === "DSID") {
-        const dsid = own("DSID") as GeoJsonFeatureCollection;
-        const f = dsid.features[0];
-        return {
-          ...dsid,
-          features: [{ ...f, properties: { ...f?.properties, ...units } }]
-        } as never;
-      }
-      if (layer === "BRIDGE" || layer === "CONVYR") {
-        return overhead({ VERCLR: 33 });
-      }
-      return own(layer);
-    }, own.has);
+    return cellLayers(
+      (layer) => {
+        if (extra[layer]) {
+          return extra[layer];
+        }
+        if (layer === "DSID") {
+          const dsid = own("DSID") as GeoJsonFeatureCollection;
+          const f = dsid.features[0];
+          return {
+            ...dsid,
+            features: [{ ...f, properties: { ...f?.properties, ...units } }]
+          } as never;
+        }
+        if (layer === "BRIDGE" || layer === "CONVYR") {
+          return overhead({ VERCLR: 33 });
+        }
+        return own(layer);
+      },
+      (layer) => extra[layer] !== undefined || own.has(layer)
+    );
   }
   const depths = (layers: CellLayers, cls: string) =>
     byClass(readCellLayers(layers, "FI5SYNTH", 0).features, cls).map((f) =>
@@ -142,6 +154,46 @@ describe("depth and height units", () => {
     ]);
     // Metres, stated or not, are read as they are.
     expect(depths(synth({ DSPM_DUNI: 1, DSPM_HUNI: 1 }), "DEPARE")).toEqual([10, 2]);
+  });
+
+  test("a sounding accuracy in fathoms is read in metres, and one in feet is not narrowed", () => {
+    const quality = (u: Record<string, unknown>) => {
+      const m = overhead({ CATZOC: 1, SOUACC: 2 });
+      const area = {
+        ...m,
+        features: m.features.map((f) => ({
+          ...f,
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [22.0, 60.0],
+                [22.01, 60.0],
+                [22.01, 60.01],
+                [22.0, 60.0]
+              ]
+            ]
+          } as never
+        }))
+      };
+      const read = readCellLayers(synth(u, { M_QUAL: area }), "FI5SYNTH", 0).features;
+      return byClass(read, "M_QUAL").map((f) => (f.role === "quality" ? f.souacc : NaN));
+    };
+    expect(quality({ DSPM_DUNI: 4 }).map((v) => +(v ?? NaN).toFixed(4))).toEqual([3.6576]);
+    expect(quality({ DSPM_DUNI: 3 })).toEqual([2]);
+    expect(quality({ DSPM_DUNI: 1 })).toEqual([2]);
+  });
+
+  test("an M_UNIT area in other units than the DSID's refuses the cell", () => {
+    const area = (props: Record<string, unknown>) => ({ M_UNIT: overhead(props) });
+    expect(() =>
+      readCellLayers(synth({ DSPM_DUNI: 4 }, area({ DUNITS: 1 })), "FI5SYNTH", 0)
+    ).toThrow(/M_UNIT area states depth units DUNITS 1/);
+    expect(() => readCellLayers(synth({}, area({ HUNITS: 2 })), "FI5SYNTH", 0)).toThrow(/HUNITS 2/);
+    // The DSID's own units stated again, or other units of position only, are read.
+    expect(depths(synth({ DSPM_DUNI: 3 }, area({ DUNITS: 3, PUNITS: 2 })), "DEPARE")).toHaveLength(
+      2
+    );
   });
 
   test("a cell in fathoms and feet, or in units S-57 does not list, is refused", () => {

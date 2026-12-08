@@ -304,6 +304,22 @@ describe("Signal K tide provider", () => {
     expect(resolveWaterLevel(p, [], undefined, NOW + 7 * HOUR, NOW).degraded).toMatch(/no value/);
   });
 
+  test("without timeLow or timeHigh a next tide read once lapses 6 h after its reading, however often heightNow comes", () => {
+    const p = new SignalKTideProvider(0.1);
+    p.record("environment.tide.heightLow", 0.5, NOW);
+    p.record("environment.tide.heightHigh", 2.4, NOW);
+    const t = NOW + 7 * HOUR;
+    p.record("environment.tide.heightNow", 1.0, t - 10 * 60000);
+    expect(resolveWaterLevel(p, [], undefined, t, t).degraded).toMatch(/no value/);
+    expect(highestWaterLevel(p, [], undefined, t, t + HOUR, t).degraded).toMatch(/no value/);
+    // The request thread's copy reads the same.
+    const copy = providerOf(p.state());
+    expect(highestWaterLevel(copy, [], undefined, t, t + HOUR, t).degraded).toMatch(/no value/);
+    // Read again, the bound holds.
+    p.record("environment.tide.heightHigh", 2.4, t - 60000);
+    expect(highestWaterLevel(p, [], undefined, t, t + HOUR, t).h).toBe(2.4);
+  });
+
   test("the highest water is never below heightNow, and has no value past the hold without heightHigh", () => {
     const p = new SignalKTideProvider(0.1);
     p.record("environment.tide.heightNow", 0.5, NOW);

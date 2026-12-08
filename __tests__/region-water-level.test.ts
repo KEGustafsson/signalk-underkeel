@@ -168,7 +168,6 @@ describe("a planned region's water level", () => {
 
   test("a point FMI does not answer twice is the marked fallback, not the other points' level", async () => {
     const answering = fmi((p) => (p[1] < 60.3 ? 10 : 30));
-    // The northern point's requests time out; the southern one answers.
     const north: FetchLike = (url, init) => {
       const p = askedAt(url);
       return p && p[1] > 60.3
@@ -185,19 +184,27 @@ describe("a planned region's water level", () => {
 
   test("a point whose forecast went stale is the marked fallback, not the other points' level", async () => {
     let lost = false;
-    const answering = fmi((p) => (p[1] < 60.3 ? 10 : 30));
+    const asked: LonLat[] = [];
+    const failed: LonLat[] = [];
+    const answering = fmi((p) => (p[1] < 60.3 ? 10 : 30), asked);
     const later: FetchLike = (url, init) => {
       const p = askedAt(url);
-      return lost && p && p[1] > 60.3
-        ? Promise.reject(new DOMException("The operation timed out", "TimeoutError"))
-        : answering(url, init);
+      if (lost && p && p[1] > 60.3) {
+        failed.push(p);
+        return Promise.reject(new DOMException("The operation timed out", "TimeoutError"));
+      }
+      return answering(url, init);
     };
     const s = await service(later);
     const region: [number, number, number, number] = [24.9, 60.2, 25.1, 60.4];
     expect((await s.area(region, NOW))?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
     lost = true;
+    asked.length = 0;
     const t = NOW + 40 * 60_000;
-    const low = (await s.area(region, t))?.over(t, t + HOUR, t);
+    const low = (await s.area(region, at(t)))?.over(t, t + HOUR, t);
+    // The southern point refreshed; the northern one did not, and is 40 min old.
+    expect(asked.some((p) => p[1] < 60.3)).toBe(true);
+    expect(failed.length).toBeGreaterThan(0);
     expect(low).toMatchObject({ h: 0, source: "fallback" });
     expect(low?.degraded).toMatch(/min old/);
   });

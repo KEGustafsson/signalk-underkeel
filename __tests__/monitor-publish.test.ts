@@ -385,6 +385,22 @@ describe("clock", () => {
     expect(r.monitor.waterLevel().degraded).toBeUndefined();
   });
 
+  test("a navigation.datetime replayed from a receiver that stopped is no clock fault", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.tick(tide(0.4, T0 + 1000));
+    // The server's last value, stamped two minutes ago when it was GNSS time.
+    const old = T0 - 120_000;
+    r.tick({
+      updates: [
+        {
+          timestamp: new Date(old).toISOString(),
+          values: [{ path: "navigation.datetime", value: new Date(old).toISOString() }]
+        }
+      ]
+    } as unknown as Delta);
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+  });
+
   test("a level that is not timed is not held back for the clock", () => {
     const r = rig(false);
     r.tick(datetime(T0 + 1000 + 3600_000));
@@ -423,6 +439,48 @@ describe("a tick that throws", () => {
     r.monitor.vessel = vessel;
     r.tick(approach(7, T0 + 4000));
     expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+  });
+
+  test("a queued escape search is dropped when the next tick fails", () => {
+    const r = rig(true);
+    (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+    r.tick(approach(40, T0 + 1000));
+    r.tick(approach(39, T0 + 2000));
+    expect(r.deferred.length).toBe(1);
+    r.monitor.vessel = () => {
+      throw new Error("boom");
+    };
+    r.deltas.length = 0;
+    r.tick(approach(38, T0 + 3000));
+    r.flush();
+    expect(lastValue(r.deltas, "navigation.underKeel.state")).toBe("unknown");
+    const headings = values(r.deltas).filter(
+      (v) => v.path === "navigation.underKeel.escapeHeading"
+    );
+    expect(headings.every((v) => v.value === null)).toBe(true);
+  });
+
+  test("after a failed tick a higher state is published at once, as after any unknown", () => {
+    const states = (fail: boolean): string[] => {
+      const r = rig(false);
+      (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+      const out: string[] = [];
+      const vessel = r.monitor.vessel.bind(r.monitor);
+      for (let k = 0; k < 4; k++) {
+        r.monitor.vessel =
+          fail && k === 2
+            ? () => {
+                throw new Error("boom");
+              }
+            : vessel;
+        r.tick(approach(k < 3 ? 400 - k : 12, T0 + (k + 1) * 1000));
+        out.push(r.monitor.last.state);
+      }
+      return out;
+    };
+    // Scored ticks raise a held normal over two ticks; after an unknown one, at once.
+    expect(states(false)).toEqual(["normal", "normal", "normal", "normal"]);
+    expect(states(true)).toEqual(["normal", "normal", "unknown", "alarm"]);
   });
 
   test("a watcher that throws keeps no input from being recorded", () => {

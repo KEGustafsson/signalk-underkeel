@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import initGdalJs = require("gdal3.js/node.js");
 import type { ReadCell } from "./cell-reader";
-import { cellLayers, readCellLayers } from "./cell-reader";
+import { cellLayers, readCellLayers, UNITS_LAYER } from "./cell-reader";
 import type { GeoJsonFeature, GeoJsonFeatureCollection } from "./s57-geojson";
 import { RULE_LAYERS } from "./rule-features";
 import { POSITION_LAYER, S57_LAYERS } from "./s57-geojson";
@@ -41,7 +41,7 @@ const LOW_ACCURACY_WHERE =
  * are read whole, since the low-accuracy edges' end nodes come along.
  */
 const LAYERS: [string, string[]][] = [
-  ...["DSID", "M_SDAT", "M_VDAT"].map((l): [string, string[]] => [l, []]),
+  ...["DSID", "M_SDAT", "M_VDAT", UNITS_LAYER].map((l): [string, string[]] => [l, []]),
   ...S57_LAYERS.filter((l) => l !== POSITION_LAYER).map((l): [string, string[]] => [l, []]),
   ...RULE_LAYERS.map((l): [string, string[]] => [l, []]),
   ["Edge", ["-where", LOW_ACCURACY_WHERE]],
