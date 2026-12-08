@@ -6,7 +6,7 @@ import type { BoxJobDeps } from "./wfs-worker";
 import type { Clock } from "./clock";
 import type { ChartIndex } from "./spatial/chart-index";
 import { indexDirProblem, loadChartIndexAsync } from "./spatial/chart-index";
-import { Held, realWait, untilAborted } from "./planning-held";
+import { type Claim, Held, realWait, untilAborted } from "./planning-held";
 import type { Survey } from "./survey";
 import type { SurveyJob } from "./survey-worker";
 import { wfsUrl } from "./charts-provider-wfs";
@@ -69,8 +69,8 @@ export interface HeldBox {
    */
   begin(): boolean;
   end(): void;
-  /** A prepared handle over the index; its release answers whether it was the last one out. */
-  claim(): () => boolean;
+  /** A prepared handle over the index (`Claim`). */
+  claim(): Claim;
 }
 
 export type PrepareOutcome =

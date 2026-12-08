@@ -95,7 +95,8 @@ All notable changes to signalk-underkeel are documented here.
   has been kept. A saved planning index that fails to load loses its record and is not kept.
 - `Prepared.release` releases a planning box only when the last plan that prepared it lets go,
   and a `prepare` aborted while its region's water levels were fetched no longer releases the
-  box another plan is using.
+  box another plan is using. A released handle's sessions and route checks answer 503 at once,
+  also while another plan still holds the box.
 - The request thread drops its copy of a chart index the plugin let go (a chart box replaced, a
   planning box released) at once, and of one no longer held anywhere at the next request;
   before, it held up to two such indexes, each with its block cache and kept rasters, until a
@@ -103,13 +104,23 @@ All notable changes to signalk-underkeel are documented here.
 - A planner's job in the request thread that has not stopped 30 s after its request was
   aborted is given up with the thread: its sessions give their queue turns back and the next
   request starts a new thread. Before, every route check and plan answered `busy` until the
-  plugin restarted.
+  plugin restarted. A job whose request was aborted as it was copied to the thread, and that
+  could not be copied, holds no such timer: it never gives up the thread, and the jobs in it,
+  30 s later.
+
+- A Traficom WFS layer read page by page (no count from the hits request) is held to the last
+  count a page reported: a page that reports none, the empty last page included, no longer
+  drops it, so a layer short of its count fails the download instead of passing incomplete.
+  The depth survey pages the same way and now also refuses a layer whose pages hold more
+  features than the count.
 
 - A Traficom WFS download or box build no longer fails on one malformed FTIA register feature
   (a geometry missing, empty or of NaN positions): the feature is left out and counted in
   `GET /status`'s `wfs` section (`malformed`, with the first reason), and the rest of the
   register is read. A contract that throws all the same leaves the register out, named in
-  `failed`, and the depths stand.
+  `failed`, and the depths stand. A bridge or clearance sign is left out only when its first
+  position, all of it the contract reads, is not two finite numbers: a 3 m clearance sign drawn
+  as a one-position line holds the 6 m bridge at the same point to 3 m.
 - An Open Data Charts tile of version 1, on fewer than 1024 units, with a polygon that begins
   with an interior ring, or that unzips to more than 16 MiB is refused with the reason; before,
   a version 1 tile's rings could be read inside out and a large tile could use all memory.
@@ -119,7 +130,8 @@ All notable changes to signalk-underkeel are documented here.
   under another record id) is read once. Before, in the Helsinki box (900 tiles) 492 of 14 007
   features were repeats (185 dredged areas, 307 leading lines), 307 of them among the 1 794 rule
   features; in the Turku box (2 754 tiles) 463 of 43 728, 302 of 1 357 rule features. After,
-  none. Open Data Charts boxes are rewritten (reading 9).
+  none. Open Data Charts boxes are rewritten (reading 9). Two records are the same object
+  whatever order their tiles list the attributes in.
 - A WFS layer paged without a count, or whose server returns one page again or fewer features
   than it said match, fails with the reason instead of being read with features repeated or
   missing.

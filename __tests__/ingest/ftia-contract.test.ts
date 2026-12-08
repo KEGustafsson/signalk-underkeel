@@ -2,7 +2,12 @@ import fc from "fast-check";
 import fs from "fs";
 import path from "path";
 import type { FtiaLayers, FtiaObject } from "../../src/ingest/ftia-contract";
-import { contractObjects, fromRegister, halfUp } from "../../src/ingest/ftia-contract";
+import {
+  contractObjects,
+  fromRegister,
+  GEOMETRY_READ,
+  halfUp
+} from "../../src/ingest/ftia-contract";
 import { RULE_LAYERS, parseRuleLayer } from "../../src/ingest/rule-features";
 import { registerLayers, registerObjects } from "../../src/ingest/wfs-ftia";
 
@@ -63,12 +68,19 @@ describe("the FTIA contract with Open Data Charts", () => {
 });
 
 describe("register features whose geometry cannot be read", () => {
-  const unreadable = fc.constantFrom<unknown>(
+  /** Geometry the index cannot read, none with a first position the contract could read. */
+  const unplaced: unknown[] = [
     null,
     { type: "Point", coordinates: [] },
     { type: "GeometryCollection", geometries: [] },
     { type: "MultiPolygon", coordinates: [] },
     { type: "MultiLineString", coordinates: [] },
+    { type: "MultiLineString", coordinates: [[], [[22, 60]]] },
+    { type: "Point", coordinates: "22,60" },
+    { type: "LineString", coordinates: [[NaN, 60]] }
+  ];
+  /** Geometry the index cannot read whose first position is two finite numbers. */
+  const pointOnly: unknown[] = [
     {
       type: "Polygon",
       coordinates: [
@@ -88,32 +100,46 @@ describe("register features whose geometry cannot be read", () => {
         [NaN, 60.1]
       ]
     }
-  );
-  const placed = fc.constantFrom(
-    "lines",
-    "leading",
-    "restrictions",
-    "signs",
-    "bridges",
-    "opening"
-  ) as fc.Arbitrary<keyof FtiaLayers>;
-  const inserts = fc.array(fc.tuple(placed, unreadable, fc.nat()), { minLength: 1, maxLength: 6 });
+  ];
+  const placed = fc.constantFrom(...(Object.keys(GEOMETRY_READ) as (keyof FtiaLayers)[]));
+  const inserts = fc.array(fc.tuple(placed, fc.constantFrom(...unplaced, ...pointOnly), fc.nat()), {
+    minLength: 1,
+    maxLength: 6
+  });
 
-  test("are left out and counted; the register's other objects are those made without them", () => {
+  test("are left out and counted, but a bridge or clearance sign with a first position is kept", () => {
     const clean = registerObjects(contract.input);
     expect(clean.objects).toEqual(contractObjects(contract.input));
     expect(clean.counts).toEqual({ objects: contract.objects.length });
     fc.assert(
       fc.property(inserts, (bad) => {
         const input: Record<string, unknown[]> = {};
+        const kept: Record<string, unknown[]> = {};
         for (const [k, v] of Object.entries(contract.input)) {
           input[k] = [...(v ?? [])];
+          kept[k] = [...(v ?? [])];
         }
+        let dropped = 0;
         bad.forEach(([layer, geometry, at], i) => {
-          const list = (input[layer] ??= []);
           const props = { id: 9000 + i, rajoitustyypit: "1", vlmlajityyppi: 15, rajoitusarvo: 5 };
-          list.splice(at % (list.length + 1), 0, { geometry, properties: props });
+          const f = { geometry, properties: props };
+          const list = (input[layer] ??= []);
+          const where = at % (list.length + 1);
+          list.splice(where, 0, f);
+          // Kept where the contract reads only the first position and that is readable.
+          if (
+            GEOMETRY_READ[layer as keyof typeof GEOMETRY_READ] === "point" &&
+            pointOnly.includes(geometry)
+          ) {
+            (kept[layer] ??= []).splice(where, 0, f);
+          } else {
+            (kept[layer] ??= []).splice(where, 0, undefined);
+            dropped++;
+          }
         });
+        for (const k of Object.keys(kept)) {
+          kept[k] = (kept[k] ?? []).filter((f) => f !== undefined);
+        }
         const r = registerObjects(input as FtiaLayers, ["opening"]);
         // Every object the cell is written with parses as the index build reads it.
         const layers = registerLayers(r.objects);
@@ -123,13 +149,35 @@ describe("register features whose geometry cannot be read", () => {
             parseRuleLayer(cls, layer, 0);
           }
         }
+        const expected = contractObjects(kept as FtiaLayers);
         return (
-          JSON.stringify(r.objects) === JSON.stringify(clean.objects) &&
-          r.counts.malformed?.count === bad.length &&
+          JSON.stringify(r.objects) === JSON.stringify(expected) &&
+          (r.counts.malformed?.count ?? 0) === dropped &&
           r.counts.failed?.[0] === "opening"
         );
       }),
       { numRuns: 300 }
+    );
+  });
+
+  test("a clearance stated at a geometry the index cannot read still holds its bridge down", () => {
+    const sign = (geometry: unknown, clearance: number) => ({
+      geometry,
+      properties: { id: 1, vlmlajityyppi: 15, rajoitusarvo: clearance }
+    });
+    const bridge = (geometry: unknown, clearance: number) => ({
+      geometry,
+      properties: { id: 2, alittav_vayla_korkraj_vesiv: clearance }
+    });
+    const point = { type: "Point", coordinates: [22, 60] };
+    const single = { type: "LineString", coordinates: [[22, 60]] };
+    const verclr = (layers: FtiaLayers): unknown[] =>
+      registerObjects(layers).objects.map((o) => o.properties.VERCLR);
+    expect(verclr({ signs: [sign(single, 3)], bridges: [bridge(point, 6)] } as FtiaLayers)).toEqual(
+      [3]
+    );
+    expect(verclr({ signs: [sign(point, 6)], bridges: [bridge(single, 3)] } as FtiaLayers)).toEqual(
+      [3]
     );
   });
 

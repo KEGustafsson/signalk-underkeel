@@ -396,18 +396,18 @@ async function turns(n = 5): Promise<void> {
 const ADMISSION_WAIT_MS = 3000;
 
 /**
- * Resolves once the first thread of `w` was sent a session admitted: its turn is held. Throws
- * when `job` settles first or the wait runs out, so a session never admitted fails the test
- * and leaves no loop behind.
+ * Resolves once thread `at` of `w` (the first by default) was sent a session admitted: its turn
+ * is held. Throws when `job` settles first or the wait runs out, so a session never admitted
+ * fails the test and leaves no loop behind.
  */
-async function sessionHeld(w: World, job: Promise<unknown> | undefined): Promise<void> {
+async function sessionHeld(w: World, job: Promise<unknown> | undefined, at = 0): Promise<void> {
   let settled = false;
   const mark = (): void => {
     settled = true;
   };
   void job?.then(mark, mark);
   const deadline = Date.now() + ADMISSION_WAIT_MS;
-  while (!w.loops[0]?.sent.some((m) => m.t === "session" && m.admitted.ok)) {
+  while (!w.loops[at]?.sent.some((m) => m.t === "session" && m.admitted.ok)) {
     if (settled) {
       throw new Error("the job ended before a session of it was admitted");
     }
@@ -787,6 +787,29 @@ describe("a hosted job", () => {
     expect(calls.n).toBe(before);
   });
 
+  test("aborted as its job fails to be copied leaves no grace timer to give up the worker after", async () => {
+    const grace = 100;
+    const w = world({}, grace);
+    expect(await w.api.offload?.(job("counted"), NEVER)).toEqual({ ok: true, value: "called" });
+    const c = new AbortController();
+    const args = {
+      get read(): unknown {
+        c.abort(new Error("given up in the copy"));
+        return () => 1;
+      }
+    };
+    expect(await w.api.offload?.(job("counted", args), c.signal)).toMatchObject({ status: 503 });
+    // A job posted after it, still pausing when that job's grace would have run out.
+    const client = new AbortController();
+    const pending = w.api.offload?.(job("waits"), client.signal);
+    await sessionHeld(w, pending);
+    const wait = new Promise((resolve) => setTimeout(() => resolve("still running"), 3 * grace));
+    expect(await Promise.race([pending, wait])).toBe("still running");
+    expect(w.loops).toHaveLength(1);
+    client.abort(new Error("client went away"));
+    expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
+  });
+
   test.each([
     ["copied", 1],
     ["not copied, a function among them", () => 1]
@@ -933,14 +956,26 @@ describe("a hosted job", () => {
 
   test("that does not stop after its abort is given up with its worker, and the queue is free", async () => {
     const w = world({}, 200);
-    const client = new AbortController();
-    const pending = w.api.offload?.(job("hangs"), client.signal);
-    await sessionHeld(w, pending);
-    client.abort(new Error("client went away"));
-    expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
+    // Three in a row, as many as the deaths that leave the thread off, and nothing between
+    // them that ends well and would forgive a death.
+    for (let at = 0; at < 3; at++) {
+      const client = new AbortController();
+      const pending = w.api.offload?.(job("hangs"), client.signal);
+      await sessionHeld(w, pending, at);
+      client.abort(new Error("client went away"));
+      expect(await pending).toEqual({ ok: false, status: 503, error: "client went away" });
+      const deadline = Date.now() + ADMISSION_WAIT_MS;
+      while (w.thread.state() === "running" && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(w.thread.state()).toBe("idle");
+    }
+    // None was counted as a death: the next hosted job starts a fourth worker, not the server's
+    // thread, and the queue is free.
+    expect(await w.api.offload?.(job("idles"), NEVER)).toEqual({ ok: true, value: "idle" });
+    expect(w.loops).toHaveLength(4);
+    expect(w.loops[3]?.sent.filter((m) => m.t === "host")).toHaveLength(1);
     expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
-    // A new worker took the next request; the one given up is not counted as a death.
-    expect(w.loops).toHaveLength(2);
     expect(w.thread.state()).toBe("running");
   });
 
@@ -1402,7 +1437,13 @@ describe("a hosted job", () => {
         },
         begin: () => (box.live ? ++box.read > 0 : ++box.refused < 0),
         end: () => undefined,
-        claim: () => () => true
+        // One handle, the last out at its release: live while the box is.
+        claim: () => ({
+          get live() {
+            return box.live;
+          },
+          release: () => true
+        })
       };
       const boxes = {
         prepare: () => Promise.resolve({ ok: true, held }),
@@ -1461,12 +1502,12 @@ describe("a hosted job", () => {
       leave();
       expect(await waiting).toEqual(released);
       await holder;
-      // Refused at its turn, by the box's count of readers: the session and the route check
-      // before it were counted, this one turned away.
-      expect(box).toEqual({ live: false, read: 2, refused: 1 });
+      // Refused at its turn by its handle, before the box counts it as a reader: the session and
+      // the route check before it were counted, this one never.
+      expect(box).toEqual({ live: false, read: 2, refused: 0 });
       // Released before the job is asked: the same, refused at admission.
       expect(await offload?.(job("verdicts", asked), NEVER)).toEqual(released);
-      expect(box.refused).toBe(1);
+      expect(box).toEqual({ live: false, read: 2, refused: 0 });
       expect(w.loops[0]?.sent.filter((m) => m.t === "session" && m.admitted.ok)).toHaveLength(1);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
