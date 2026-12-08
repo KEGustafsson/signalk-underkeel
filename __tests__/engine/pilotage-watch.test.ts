@@ -426,5 +426,51 @@ describe("the pilotage watch", () => {
       }
       expect(own().at(-1)?.value.message).toMatch(/leg 2/);
     });
+
+    test("back on a leg measured with no verdict, the warning clears while another leg's measure was left part done", async () => {
+      // Leg 1 swept, leg 2 swept, leg 3 across the channel's gap: not swept all through.
+      const route: LonLat[] = [...west, [22.0085, CHANNEL_LAT], [22.0125, CHANNEL_LAT]];
+      const GAP: LonLat = [22.01, CHANNEL_LAT];
+      const { app, sent } = server(route);
+      const opts = { ...DEFAULT_LOOKAHEAD, positionBuffer: 15 };
+      // One corridor piece read per tick.
+      const s = new PilotageService(
+        app as never,
+        "underkeel",
+        () => opts,
+        () => undefined,
+        0
+      );
+      const NOW = Date.parse("2026-11-22T12:00:00Z");
+      let t = NOW;
+      const at = (p: LonLat) =>
+        s.tick({
+          integrity: fix(7),
+          index,
+          position: { value: p, at: (t += 1000) },
+          hull: 1.25,
+          now: t,
+          mono: t
+        });
+      const own = () => sent.filter((d) => d.path === PATHS.pilotage);
+      /** Ticks at `p` until its leg's room is measured. */
+      const measure = (p: LonLat) => {
+        do {
+          at(p);
+        } while (s.watch.pending && t < NOW + 400_000);
+      };
+      at(GAP);
+      await flush();
+      measure(GAP);
+      expect(own().map((d) => d.value.state)).not.toContain("warn");
+      measure(ON_LINE);
+      expect(own().at(-1)?.value.state).toBe("warn");
+      // On leg 2 for one tick: its measure is left part done.
+      at([22.008, CHANNEL_LAT]);
+      expect(s.watch.pending).toBe(true);
+      at(GAP);
+      expect(s.watch.pending).toBe(false);
+      expect(own().at(-1)?.value).toMatchObject({ state: "normal" });
+    });
   });
 });

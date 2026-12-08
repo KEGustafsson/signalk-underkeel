@@ -127,12 +127,11 @@ export class PilotageWatch {
       this.measuring = undefined;
     }
     const least = c.least;
-    const i = legAt(position, this.legs);
-    const leg = i === undefined ? undefined : this.legs[i];
-    if (i === undefined || !leg) {
-      this.measuring = undefined;
+    const on = this.legOn(position);
+    if (!on) {
       return undefined;
     }
+    const [i, leg] = on;
     if (!leg.measured && least > 0 && !this.measured(i, leg, index, c.hull, least)) {
       return undefined;
     }
@@ -142,8 +141,22 @@ export class PilotageWatch {
   }
 
   /**
+   * The leg the boat is on at `position` and its number. A measure of any other leg, left behind
+   * when the boat moved on, is dropped, whether this leg is measured or not: `pending` is true
+   * only while this leg's room is measured.
+   */
+  private legOn(position: LonLat): [number, WatchedLeg & { measured: boolean }] | undefined {
+    const i = legAt(position, this.legs);
+    const leg = i === undefined ? undefined : this.legs[i];
+    if (this.measuring?.leg !== i || !leg) {
+      this.measuring = undefined;
+    }
+    return i === undefined || !leg ? undefined : [i, leg];
+  }
+
+  /**
    * Measures leg i's room for up to `measureMs`, from where the last check left it; true once
-   * it is measured. A measure of another leg, left behind when the boat moved on, is dropped.
+   * it is measured.
    */
   private measured(
     i: number,
@@ -152,9 +165,7 @@ export class PilotageWatch {
     hull: number,
     least: number
   ): boolean {
-    if (this.measuring?.leg !== i) {
-      this.measuring = { leg: i, steps: roomOfSteps(index, [leg.from, leg.to], hull, [0, least]) };
-    }
+    this.measuring ??= { leg: i, steps: roomOfSteps(index, [leg.from, leg.to], hull, [0, least]) };
     const until = monotonic() + this.measureMs;
     for (;;) {
       const r = this.measuring.steps.next();

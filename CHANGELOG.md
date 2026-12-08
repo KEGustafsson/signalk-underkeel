@@ -18,8 +18,10 @@ All notable changes to signalk-underkeel are documented here.
   area took 70–120 ms and 15–20 MB of heap to index; it now takes under 1 ms and no grid.
 - The pilotage watch no longer measures a leg's room inside one look-ahead tick: it measures for
   at most 20 ms a tick, going on at the next, and leaves the pilotage notification as it was
-  meanwhile; each swept test stops at the first corridor piece that is not swept. The room is the
-  same; on a long swept leg its verdict can come a few seconds after the boat reaches the leg.
+  while the leg the boat is on is measured; each swept test stops at the first corridor piece
+  that is not swept. The room is the same; on a long swept leg its verdict can come a few seconds
+  after the boat reaches the leg. Back on a leg already measured, a measure of another leg left
+  part done no longer keeps an earlier warning up.
 - `POST /route-repair` lets other work in after each corridor query of its first check of each
   leg, where it checked every leg at once, and checks the repaired route again only from its
   first leg given waypoints: the legs before it keep their first check while every water level
