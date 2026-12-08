@@ -298,7 +298,12 @@ recovered index is not rebuilt at the berth. A `cellsDir` that exists but holds 
 while the index in use or the catalogue saved in `indexDir` holds S-57 cells (`cellsMissing`) is
 read as an unmounted drive, whose mount point stays as an empty directory: a start loads the
 saved index with the reason "no S-57 cell found in <cellsDir>; using the saved index", as for
-a missing directory, and a refresh fails and keeps the index in use, also with no index in use
+a missing directory. A saved index of an older index version, or with a damaged header, is
+not loaded so: its depths may be in feet and its overhead objects not held across their water;
+the reason names both facts ("the saved index is from an older index version or its header is
+damaged, and <cellsDir> not found; mount the charts so it can be rebuilt"). Every path that
+loads a saved index without a build asks one predicate (`savedMatches` in `index-source.ts`).
+A refresh fails and keeps the index in use, also with no index in use
 or one of WFS depths alone; with no index in use the failure is the published reason. Taking
 the empty directory at face value would replace an index of charted hazards with WFS depths
 alone, or drop it. A saved WFS cell whose DSID no longer reads, or that is missing, is left out
