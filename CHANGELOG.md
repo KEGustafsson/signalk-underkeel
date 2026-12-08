@@ -118,7 +118,8 @@ All notable changes to signalk-underkeel are documented here.
   (a geometry missing, empty or of NaN positions): the feature is left out and counted in
   `GET /status`'s `wfs` section (`malformed`, with the first reason), and the rest of the
   register is read. A contract that throws all the same leaves the register out, named in
-  `failed`, and the depths stand. A bridge or clearance sign is left out only when its first
+  `failed`, and the depths stand, with the features left out before it still counted in
+  `malformed`. A bridge or clearance sign is left out only when its first
   position, all of it the contract reads, is not two finite numbers: a 3 m clearance sign drawn
   as a one-position line holds the 6 m bridge at the same point to 3 m.
 - An Open Data Charts tile of version 1, on fewer than 1024 units, with a polygon that begins

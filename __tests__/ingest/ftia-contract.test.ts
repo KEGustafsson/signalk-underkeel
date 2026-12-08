@@ -184,5 +184,19 @@ describe("register features whose geometry cannot be read", () => {
     const throws = registerObjects({ register: [null] } as unknown as FtiaLayers);
     expect(throws.objects).toEqual([]);
     expect(throws.counts.failed).toEqual([expect.stringMatching(/^objects \(/)]);
+    expect(throws.counts.malformed).toBeUndefined();
+    // Features left out before a contract that throws are still counted, with the first reason.
+    const both = registerObjects(
+      {
+        register: [{ properties: { jnro: { toString: 0 } } }],
+        restrictions: [{ id: 7, geometry: { type: "MultiPolygon", coordinates: [] } }]
+      } as unknown as FtiaLayers,
+      ["opening"]
+    );
+    expect(both.counts).toEqual({
+      objects: 0,
+      failed: ["opening", expect.stringMatching(/^objects \(/)],
+      malformed: { count: 1, first: "restrictions 7: GeoJSON MultiPolygon is empty" }
+    });
   });
 });
