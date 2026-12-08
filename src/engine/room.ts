@@ -1,5 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import type { ChartIndex } from "../spatial/chart-index";
+import type { Steps } from "./route-check";
 import { drain, sweptAt } from "./route-check";
 
 /**
@@ -47,6 +48,16 @@ export function roomOf(
   inner: number,
   range: [number, number]
 ): number | undefined {
+  return drain(roomOfSteps(index, ends, inner, range));
+}
+
+/** `roomOf`, a step for each corridor piece read, for a caller that spreads it over time. */
+export function* roomOfSteps(
+  index: ChartIndex,
+  ends: [LonLat, LonLat],
+  inner: number,
+  range: [number, number]
+): Steps<number | undefined> {
   const test = sweptAt(index, ends, inner);
-  return drain(test(range[0])) ? drain(roomSteps(test, range)) : undefined;
+  return (yield* test(range[0])) ? yield* roomSteps(test, range) : undefined;
 }

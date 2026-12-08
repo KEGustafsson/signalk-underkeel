@@ -2,7 +2,8 @@ import type { ServerAPI } from "@signalk/server-api";
 import type { LookaheadOptions, Sample } from "./engine/lookahead";
 import { freshValue } from "./engine/lookahead";
 import { NOTIFY_REFRESH_MS } from "./engine/notify";
-import { roomOf } from "./engine/room";
+import { roomOfSteps } from "./engine/room";
+import type { Steps } from "./engine/route-check";
 import type { PilotageVerdict, WatchedLeg } from "./engine/pilotage-watch";
 import { legAt, pilotageVerdict } from "./engine/pilotage-watch";
 import type { LonLat } from "./foundation/geo";
@@ -65,6 +66,12 @@ function activeHref(app: App): string | undefined {
 /** How long after a failed load the active route is asked for again, ms. */
 export const ROUTE_RETRY_MS = 30_000;
 
+/**
+ * How long one tick measures a leg's room at most, ms: a leg swept all through takes about seven
+ * corridor reads per kilometre, so a long one is measured over several ticks.
+ */
+export const MEASURE_MS = 20;
+
 export class PilotageWatch {
   private href?: string;
   /** Counts the loads started: only the latest one's answer is taken. */
@@ -74,18 +81,31 @@ export class PilotageWatch {
   private legs: (WatchedLeg & { measured: boolean })[] = [];
   private index?: ChartIndex;
   private hull?: number;
+  /** The room being measured, of leg `leg`, carried from one tick to the next. */
+  private measuring?: { leg: number; steps: Steps<number | undefined> };
 
+  /**
+   * @param measureMs how long one `check` measures a room at most, ms (MEASURE_MS); 0 reads one
+   *   corridor piece a check
+   */
   constructor(
     private readonly app: App,
-    private readonly onError: (message: string) => void = () => undefined
+    private readonly onError: (message: string) => void = () => undefined,
+    private readonly measureMs = MEASURE_MS
   ) {}
+
+  /** Whether the room of the leg the boat is on is still being measured, so `check` has no verdict. */
+  get pending(): boolean {
+    return this.measuring !== undefined;
+  }
 
   /**
    * The verdict at `position` on the active route, for the live buffer `need` (undefined when
    * the fix cannot be trusted), the room measured past `hull`, the hull's half-beam, up to
    * `least`, the look-ahead's least position buffer; none when no route is active, the boat is
-   * off it, or the leg it is on is not swept water narrower than `least` past the hull. `mono`
-   * (monotonic ms) spaces out the retries of a failed route load.
+   * off it, or the leg it is on is not swept water narrower than `least` past the hull, and none
+   * while that leg's room is being measured (`pending`). `mono` (monotonic ms) spaces out the
+   * retries of a failed route load.
    */
   check(
     index: ChartIndex | undefined,
@@ -96,6 +116,7 @@ export class PilotageWatch {
   ): PilotageVerdict | undefined {
     this.follow(mono);
     if (!index || !position || this.legs.length === 0) {
+      this.measuring = undefined;
       return undefined;
     }
     if (index !== this.index || c.hull !== this.hull) {
@@ -103,23 +124,52 @@ export class PilotageWatch {
       this.index = index;
       this.hull = c.hull;
       this.legs = this.legs.map((l) => ({ from: l.from, to: l.to, measured: false }));
+      this.measuring = undefined;
     }
     const least = c.least;
     const i = legAt(position, this.legs);
     const leg = i === undefined ? undefined : this.legs[i];
     if (i === undefined || !leg) {
+      this.measuring = undefined;
       return undefined;
     }
-    if (!leg.measured && least > 0) {
-      const room = roomOf(index, [leg.from, leg.to], c.hull, [0, least]);
-      leg.measured = true;
-      if (room !== undefined) {
-        leg.room = room;
-      }
+    if (!leg.measured && least > 0 && !this.measured(i, leg, index, c.hull, least)) {
+      return undefined;
     }
     return leg.room === undefined || leg.room >= least
       ? undefined
       : pilotageVerdict(i, leg.room, need);
+  }
+
+  /**
+   * Measures leg i's room for up to `measureMs`, from where the last check left it; true once
+   * it is measured. A measure of another leg, left behind when the boat moved on, is dropped.
+   */
+  private measured(
+    i: number,
+    leg: WatchedLeg & { measured: boolean },
+    index: ChartIndex,
+    hull: number,
+    least: number
+  ): boolean {
+    if (this.measuring?.leg !== i) {
+      this.measuring = { leg: i, steps: roomOfSteps(index, [leg.from, leg.to], hull, [0, least]) };
+    }
+    const until = monotonic() + this.measureMs;
+    for (;;) {
+      const r = this.measuring.steps.next();
+      if (r.done) {
+        this.measuring = undefined;
+        leg.measured = true;
+        if (r.value !== undefined) {
+          leg.room = r.value;
+        }
+        return true;
+      }
+      if (monotonic() >= until) {
+        return false;
+      }
+    }
   }
 
   /**
@@ -134,6 +184,7 @@ export class PilotageWatch {
     this.href = href;
     this.retryAt = undefined;
     this.legs = [];
+    this.measuring = undefined;
     const generation = ++this.generation;
     const id = routeIdOf(href);
     if (id === undefined) {
@@ -178,13 +229,15 @@ export class PilotageService {
   readonly watch: PilotageWatch;
   private readonly notifier: ChangeNotifier;
 
+  /** @param measureMs as `PilotageWatch` takes it */
   constructor(
     app: App & Pick<ServerAPI, "handleMessage">,
     pluginId: string,
     private readonly lookahead: () => LookaheadOptions,
-    onError: (message: string) => void
+    onError: (message: string) => void,
+    measureMs = MEASURE_MS
   ) {
-    this.watch = new PilotageWatch(app, onError);
+    this.watch = new PilotageWatch(app, onError, measureMs);
     this.notifier = new ChangeNotifier(app, pluginId);
   }
 
@@ -220,7 +273,10 @@ export class PilotageService {
       t.mono
     );
     if (!v) {
-      this.notifier.clear(PATHS.pilotage, "Pilotage: no swept leg of the active route here");
+      // While a leg's room is measured the notification stays as it was, for a tick or two.
+      if (!this.watch.pending) {
+        this.notifier.clear(PATHS.pilotage, "Pilotage: no swept leg of the active route here");
+      }
       return;
     }
     const warn = v.state === "warn";

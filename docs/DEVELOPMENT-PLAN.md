@@ -2033,6 +2033,15 @@ the least position buffer), is held to the live fix: kp · σ of the fix wider t
 failing integrity check, raises `notifications.navigation.underKeel.pilotage` at `warn`: steer by
 the marks and slow down.
 
+Decision (pilotage measure, 2026-12-07): a leg's room is measured over the ticks after the boat
+reaches it, at most 20 ms each (`MEASURE_MS`), each tick going on from where the last left off,
+and each swept test ends at the first corridor piece that is not swept. Until the room is
+measured the leg has no verdict and the pilotage notification stays as it was. Before, the first
+tick on a leg measured all of it at once, inside the tick: about seven corridor reads per
+kilometre of swept water, for an active route of any length (a hand-drawn route meets no route
+check limit), and once more after every index swap. The room is the same; on a long swept leg its
+warning comes some ticks later. The test fixture's first measure of a 280 m leg took 69 ms.
+
 Decided, on the same ground: nothing a plan reads is a measurement of the moment. Its wave
 allowance is the request's `waveHeight` or the configured **Planned significant wave height**,
 never `environment.water.waves.significantHeight`, which the look-ahead and the UKC tiles of now

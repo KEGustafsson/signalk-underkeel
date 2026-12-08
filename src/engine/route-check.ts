@@ -276,7 +276,8 @@ const SWEPT_TEST: Scoring = { threshold: 0, sigmaExtra: 1 };
 /**
  * Whether the corridor of the leg `ends` at `xte` plus a buffer lies in swept or dredged water
  * all through (`QueryOptions.sweptOnly`), or so through a fairway gap's strip (`leg-depth.ts`,
- * `bridgedSteps`): the test a leg's room is found by (`room.ts`); its work added to `work.n`.
+ * `bridgedSteps`): the test a leg's room is found by (`room.ts`). Each read ends at the first
+ * piece that is not swept; the work of the pieces read is added to `work.n`.
  */
 export function sweptAt(
   index: ChartIndex,
@@ -285,13 +286,13 @@ export function sweptAt(
   work: { n: number } = { n: 0 }
 ): (buffer: number) => Steps<boolean> {
   return function* (buffer) {
-    const d = yield* corridorSteps(index, from, to, xte + buffer, SWEPT_TEST, true);
+    const d = yield* corridorSteps(index, from, to, xte + buffer, SWEPT_TEST, true, true);
     work.n += d.work;
     if (d.result.unswept === false) {
       return true;
     }
     // Through a fairway gap: the stretches inside a strip held to it, the rest swept.
-    const bridged = yield* bridgedSteps(index, from, to, xte + buffer, SWEPT_TEST);
+    const bridged = yield* bridgedSteps(index, from, to, xte + buffer, SWEPT_TEST, true);
     work.n += bridged?.work ?? 0;
     return bridged?.result.unswept === false;
   };

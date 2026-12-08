@@ -27,13 +27,20 @@ export interface Scoring {
   sigmaExtra: number;
 }
 
+/**
+ * The leg a–b's corridor `r` metres each side, read piece by piece. With `sweptOnly` the result
+ * says whether every piece is swept or dredged water all through (`unswept`); with
+ * `untilUnswept` as well the read ends at the first piece that is not, and the result holds the
+ * pieces read up to it: for a caller that reads `unswept` alone.
+ */
 export function* corridorSteps(
   index: ChartIndex,
   a: LonLat,
   b: LonLat,
   r: number,
   s: Scoring,
-  sweptOnly = false
+  sweptOnly = false,
+  untilUnswept = false
 ): Steps<LegDepth> {
   let unswept = false;
   let best: Omit<LegDepth, "work"> | undefined;
@@ -57,6 +64,9 @@ export function* corridorSteps(
       best = { result, ring };
     }
     yield;
+    if (untilUnswept && unswept) {
+      break;
+    }
   }
   const leg = best as Omit<LegDepth, "work">;
   return {
@@ -77,14 +87,15 @@ export function* corridorSteps(
  * (`gap-strips.ts`): each stretch whose corridor lies inside a strip at the strip's depth, the
  * stretches between through the index, swept or dredged all through. Their corridors together
  * hold the leg's, each stretch's reaching `r` past its ends. Undefined when the leg passes
- * through no strip.
+ * through no strip. `untilUnswept`: as `corridorSteps` takes it.
  */
 export function* bridgedSteps(
   index: ChartIndex,
   from: LonLat,
   to: LonLat,
   r: number,
-  s: Scoring
+  s: Scoring,
+  untilUnswept = false
 ): Steps<LegDepth | undefined> {
   const spans = stripSpans(index, from, to, r);
   if (spans.length === 0) {
@@ -98,7 +109,7 @@ export function* bridgedSteps(
   for (const span of [...spans, undefined]) {
     const end = span?.from ?? 1;
     if (end > done) {
-      const d = yield* corridorSteps(index, at(done), at(end), wide, s, true);
+      const d = yield* corridorSteps(index, at(done), at(end), wide, s, true, untilUnswept);
       parts.push(d);
       if (d.result.unswept !== false) {
         return mergedDepth(parts);

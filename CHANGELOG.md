@@ -16,6 +16,10 @@ All notable changes to signalk-underkeel are documented here.
   holding the server's thread: an area meeting more than 64 of the rule grid's 2 km cells is
   tested by its bounds on each lookup instead of being filed under every cell. A 600 km square
   area took 70–120 ms and 15–20 MB of heap to index; it now takes under 1 ms and no grid.
+- The pilotage watch no longer measures a leg's room inside one look-ahead tick: it measures for
+  at most 20 ms a tick, going on at the next, and leaves the pilotage notification as it was
+  meanwhile; each swept test stops at the first corridor piece that is not swept. The room is the
+  same; on a long swept leg its verdict can come a few seconds after the boat reaches the leg.
 
 ### Fixed
 
