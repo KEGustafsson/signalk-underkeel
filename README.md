@@ -250,7 +250,9 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   `heightLow` until 6 h past `timeLow`, and bridges and cables the higher of `heightNow` and
   `heightHigh` until 6 h past `timeHigh`. Without `timeLow` or `timeHigh` the bound ends 6 h
   after `heightLow` or `heightHigh` was read. Without `heightHigh` the rise above a clearance is
-  not known (2 m, `CLEARANCE_RISE_ASSUMED` or `CLEARANCE_UNKNOWN`).
+  not known (2 m, `CLEARANCE_RISE_ASSUMED` or `CLEARANCE_UNKNOWN`). Two datums take their own
+  rule whatever the tide feed sends: a clearance above a high water datum (MHW, MHWS and the
+  like) a rise of 0.5 m, marked `CLEARANCE_RISE_ASSUMED`, and one above HAT no rise and no flag.
 - `fmi`: the Finnish Meteorological Institute sea-level forecast at the vessel, anchored to the
   nearest tide gauge. FMI reports above theoretical mean water and above N2000. S-57 vertical
   datum codes 3, 19 and 26 map to mean water by default; cells on N2000 need an entry under
