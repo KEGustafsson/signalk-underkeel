@@ -131,7 +131,9 @@ All notable changes to signalk-underkeel are documented here.
   features were repeats (185 dredged areas, 307 leading lines), 307 of them among the 1 794 rule
   features; in the Turku box (2 754 tiles) 463 of 43 728, 302 of 1 357 rule features. After,
   none. Open Data Charts boxes are rewritten (reading 9). Two records are the same object
-  whatever order their tiles list the attributes in.
+  whatever order their tiles list the attributes in. A record is compared only with those that
+  start at its first position: 125 000 soundings of one depth took about 90 s to check, now
+  0.5 s. A sounding group two tiles cut keeps the point on their shared edge once.
 - A WFS layer paged without a count, or whose server returns one page again or fewer features
   than it said match, fails with the reason instead of being read with features repeated or
   missing.

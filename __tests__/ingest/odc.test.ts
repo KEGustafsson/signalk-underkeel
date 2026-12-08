@@ -178,6 +178,30 @@ describe("the Open Data Charts cell", () => {
     expect(counts.features).toBe(3);
   });
 
+  test("a sounding group cut by two tiles keeps its edge point once, whichever tiles are read", () => {
+    // p inside A, q on the edge A shares with B: both tiles carry the group, B in its buffer.
+    const p = at(A, 0.5, 0.5);
+    const q = at(A, 1, 0.5);
+    const tiles = [A, B].map((id) => ({
+      ...id,
+      data: encodeTile(id, { SOUNDG: [{ point: [p, q], properties: { DEPTH: 1.2, RCID: 7 } }] })
+    }));
+    const points = (read: typeof tiles): number[][] =>
+      (odcCellLayers(read, box, new Date(0)).layers.SOUNDG?.features ?? [])
+        .flatMap((f) =>
+          f.geometry?.type === "MultiPoint" ? (f.geometry.coordinates as number[][]) : []
+        )
+        .map((c) => [Math.round((c[0] as number) * 1e6), Math.round((c[1] as number) * 1e6)])
+        .sort((a, b) => (a[0] as number) - (b[0] as number));
+    const each = [p, q].map((c) => [Math.round(c[0] * 1e6), Math.round(c[1] * 1e6)]);
+    expect([
+      points(tiles.slice(0, 1)),
+      points(tiles),
+      points([...tiles].reverse()),
+      points(tiles.slice(1))
+    ]).toEqual([each, each, each, [each[1]]]);
+  });
+
   test("copies of an object that list its tags in another order are read once", () => {
     const point = [at(A, 0.4, 0.4)];
     const line = [[at(A, 0.2, 0.2), at(A, 0.8, 0.6)]];

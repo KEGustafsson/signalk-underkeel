@@ -458,7 +458,13 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    box 22.0–22.4° E, 60.1–60.35° N (`Saaristomeri.mbtiles`) write 24 920 features at reading 9,
    and no two of a layer are equal once their keys are sorted, so the cell of those tiles is
    unchanged; a copy left in another box's cell is an exact copy of an object kept, one more
-   planner leg and rule lookup, and changes no depth, clearance or rule. A tile of
+   planner leg and rule lookup, and changes no depth, clearance or rule. A record is compared
+   only with records of its layer and identity that start at its first position (2026-12-08):
+   one bucket per depth made soundings without an LNAM quadratic, 3.5 s for 25 000 and 14.5 s
+   for 50 000 on the Jetson, now 0.46 s for 125 000. A MultiPoint is checked point by point, so a
+   sounding group cut to [p, q] by one tile and to [q] by the tile beside it keeps q once,
+   whichever tiles are read. Neither raises `ODC_READING`: the Turku box above writes the same
+   25 278 features with either, and holds no MultiPoint. A tile of
    MVT version 1 (whose ring winding the decoder does not read), on fewer than 1024 units (a
    seam of about 6 Mercator metres or more at z15) or whose polygon begins with an interior ring is
    refused, as is one that unzips to more than 16 MiB. From z15 a unit
