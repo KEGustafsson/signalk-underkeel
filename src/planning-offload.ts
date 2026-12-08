@@ -4,6 +4,7 @@ import type { Admitted, PlanningApiV1 } from "./planning-api";
 import { admitted } from "./planning-api";
 import type { ApiSnapshot, SessionDescribed } from "./request-thread-protocol";
 import { describe } from "./request-thread-protocol";
+import { RESUMED } from "./request-queue";
 import { abortedHost } from "./request-thread";
 import type { RouteServiceDeps } from "./route-service";
 import { routeCheck } from "./route-service";
@@ -51,19 +52,23 @@ export function offloadOver(
     if (!levelPlanOf(d.waterLevel) || (d.highWater && !levelPlanOf(d.highWater))) {
       return Promise.resolve(NOT_HERE(NO_PLAN));
     }
+    // Once one of its sessions had a turn, the job's later ones wait in a share of their own.
+    let resumed = false;
     return thread.host(
       job,
       {
         snapshot: api,
         session: (params, s, run) => {
           const hand = (a: Admitted): Promise<void> => {
+            resumed = true;
             const desc = sessionAsValues(a);
             if (!desc) {
               throw new Error(NO_PLAN);
             }
-            return run(a.index, desc);
+            // The session's work is in the request thread: a query need not wait for it.
+            return a.away(run(a.index, desc));
           };
-          return admitted(deps, params, s, hand, true);
+          return admitted(deps, params, s, hand, true, resumed ? RESUMED : undefined);
         },
         routeCheck: (body, s) => routeCheck(body, deps(), s)
       },

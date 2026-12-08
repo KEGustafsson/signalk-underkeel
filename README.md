@@ -558,7 +558,8 @@ with entry restricted or to be avoided, and lanes, are named in the flags. The r
 schemas are in [`schemas/navigation-safety/`](schemas/navigation-safety/README.md), which also
 lists the size limits that can refuse a valid request (for example route length times corridor
 width at most 200 km²). Route checks, repairs, departure windows and queries run one at a time
-with at most four more waiting; beyond that a request gets 503 with `Retry-After`, and a request
+with at most four more waiting; beyond that a request gets 503 with `Retry-After`. A query runs
+at once while the request ahead of it works in the plugin's request thread. A request
 whose client disconnects, or that is running when the plugin stops, is abandoned between two of
 its steps.
 

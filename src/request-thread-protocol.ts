@@ -150,7 +150,7 @@ export type ToThread =
       api: ApiSnapshot;
       admitted:
         | { ok: true; index: MountRef; desc: SessionDescribed }
-        | { ok: false; status: number; error: string };
+        | { ok: false; status: number; error: string; retryAfter?: number };
     }
   | { t: "reply"; cid: number; api: ApiSnapshot; reply: ApiReply | { thrown: string } }
   /**

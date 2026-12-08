@@ -135,6 +135,32 @@ describe("work in the request thread", () => {
     expect(w.thread.state()).toBe("running");
   });
 
+  test("a route service marks the wait for the thread as away, so a query need not wait for it", async () => {
+    const w = fresh();
+    const marked: string[] = [];
+    const queue = w.deps.queue as RequestQueue;
+    const run = queue.run.bind(queue);
+    queue.run = (signal, job, share) =>
+      run(
+        signal,
+        (s, away) =>
+          job(s, (work) => {
+            marked.push("away");
+            return away(work);
+          }),
+        share
+      );
+    const body = route(FAIRWAY);
+    expect((await routeCheck(body, w.deps)).status).toBe(200);
+    expect((await routeRepair(body, w.deps)).status).toBe(200);
+    const window = { ...body, horizon: 3600, step: 1800 };
+    expect((await departureWindowReply(window, w.deps)).status).toBe(200);
+    expect(marked).toEqual(["away", "away", "away"]);
+    // Done on the server's thread, none is away.
+    expect((await routeCheck(body, w.inline)).status).toBe(200);
+    expect(marked).toHaveLength(3);
+  });
+
   test("the index goes to the thread once, and the living chart's soundings when they change", async () => {
     const w = fresh(fixtureIndex(), 3.6);
     const body = route([

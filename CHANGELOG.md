@@ -28,6 +28,13 @@ All notable changes to signalk-underkeel are documented here.
   meets its block changed, where any sounding anywhere on the index dropped every kept block.
   The request thread and a planning box are sent only the soundings written since they last took
   them, not every one each time one changes.
+- `POST /query` no longer waits for a route check, repair, departure window or planner session
+  whose work runs in the request thread: it runs beside it. Behind work on the server's thread
+  it still waits its turn.
+- A planner's job running in the request thread (`offload`) is no longer refused `busy` on a
+  later session because four other requests queued meanwhile: once one of its sessions had a
+  turn, the next ones wait in places of their own. A session refused for a full queue now says
+  when to ask again (`retryAfter`, seconds), as the REST services' `Retry-After` does.
 
 ### Fixed
 

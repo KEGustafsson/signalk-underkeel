@@ -1672,7 +1672,18 @@ Decision 2026-12-07: the waiting places are shared out (`request-queue.ts`, `Que
 callers, readonly clients among them, wait in 3 places of their own, at most 2 per client
 address, and in-process callers (the planning API, signalk-route-planner's searches) in 4 others.
 Before, one readonly client re-checking long routes in a loop kept all 4 places full, and every
-plan and route check answered `busy` for as long as it ran. The order of turns is unchanged. A
+plan and route check answered `busy` for as long as it ran. The order of turns is unchanged.
+Decision 2026-12-07 (queue and the request thread): a job holding the turn marks the work it
+awaits in the request thread (`Away`: a route check, repair or window there, a hosted job's
+session), and `POST /query`, a light job of at most some milliseconds done in one go, runs
+beside it then, also one that was waiting; behind a job on the server's thread it waits its turn
+as before. Before, a query waited for a whole session or route check whose work left the
+server's thread idle. Once a session of a hosted job (`offload`) has had a turn, the job's later
+sessions wait in a share of their own (`RESUMED`), unbounded but for the sessions the job asks
+at once: before, a plan with most of its work done was refused `busy` on its next session when
+four other requests had queued meanwhile. They take no turn ahead of those. A session refused
+for a full queue says when to ask again (`retryAfter`, 2 s, as the REST services'
+`Retry-After`), through the request thread too; before, the planning API dropped it. A
 request is aborted at its next pause when its client disconnects or the plugin stops, and
 answers 503 with the reason, never a partial result. On a laptop a
 corridor over 3000 shoals costs 1–3.5 ms per km². `POST /query` is refused when its bounding
