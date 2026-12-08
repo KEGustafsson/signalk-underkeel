@@ -158,7 +158,9 @@ All notable changes to signalk-underkeel are documented here.
   its four.
 - A start that throws part-way releases what it had made (timers, subscriptions, the living
   chart's saving); before, they ran on beside the next start's. Everything a start makes is
-  released by `stop` in reverse order.
+  released by `stop` in reverse order, a living chart made later included: one made when the
+  index built or read at start arrives, or at the first chart box, is saved and its save timer
+  cleared.
 - After `stop`, `GET /settings` and `POST /settings` answer 503 `plugin not started`; before, a
   save restarted the stopped plugin and a read gave the values from before the stop.
 

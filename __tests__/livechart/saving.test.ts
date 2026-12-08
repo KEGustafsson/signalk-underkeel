@@ -9,6 +9,7 @@ import { parseConfig } from "../../src/config";
 import type { Monitor } from "../../src/monitor";
 import type { ChartIndex } from "../../src/spatial/chart-index";
 import { buildPyramid } from "../../src/spatial/pyramid-build";
+import { Disposables } from "../../src/foundation/disposables";
 import { fakeClock } from "../helpers/plugin-harness";
 import { basin } from "../helpers/synthetic";
 
@@ -127,7 +128,9 @@ describe("living-chart save schedule", () => {
       nav: { position: { at: T0 } },
       waterLevel: () => ({ h: 0, sigma: 0.05, source: "manual" })
     } as unknown as Monitor;
+    const own = new Disposables();
     const lc = startLivechart(
+      own,
       {
         getDataDirPath: () => dir,
         resourcesApi: { setResource: () => Promise.resolve() } as never,
@@ -151,8 +154,11 @@ describe("living-chart save schedule", () => {
       expect(write).toHaveBeenCalled();
     } finally {
       write.mockRestore();
-      lc?.stop();
+      own.release((err) => {
+        throw err;
+      });
     }
+    expect(lc).toBeDefined();
     expect(logLines()).toHaveLength(120);
     expect(cellKeys().size).toBe(1);
   });

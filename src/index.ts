@@ -268,9 +268,9 @@ function begin(
   const { app, clock, state, fetch, build } = c;
   own.defer(watchChartTiles(app));
   own.defer(watchChartsProviderWfs(app));
-  const wfs = own.own(startBox({ app, clock, state, config, fetch, build }), (w) => w.stop());
+  const wfs = own.own(startBox({ app, clock, state, config, fetch, build, own }), (w) => w.stop());
   const planning = own.own(
-    startPlanningBoxes({ app, clock, state, config, fetch, build }, wfs),
+    startPlanningBoxes({ app, clock, state, config, fetch, build, own }, wfs),
     (p) => p.stop()
   );
   const plan = planIndex(config, app.getDataDirPath(), wfs?.savedCells() ?? []);
@@ -290,13 +290,7 @@ function begin(
   );
   monitor.chartBox = wfs && (() => wfs.view());
   keepBlocksNearVessel(monitor, () => state.load?.index, clock, config.lookahead);
-  const livechart = own.own(startLivechart(app, clock, config, load.index, monitor), (l) => {
-    try {
-      l.stop();
-    } catch (err) {
-      app.error(`living chart not saved on stop: ${(err as Error).message}`);
-    }
-  });
+  const livechart = startLivechart(own, app, clock, config, load.index, monitor);
   monitor.start();
   Object.assign(state, { config, load, monitor, acks, livechart, wfs, zoneErrors: [] });
   Object.assign(state, { planning, pilotage, options, restart });
@@ -304,7 +298,7 @@ function begin(
   if ("load" in plan) {
     wfs?.start();
   } else {
-    own.own(settleAtStart({ app, clock, state, config, monitor, wfs }, plan, build), (s) =>
+    own.own(settleAtStart({ app, clock, state, config, monitor, wfs, own }, plan, build), (s) =>
       s.abort()
     );
   }
