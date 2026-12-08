@@ -80,11 +80,32 @@
     }, patch || {});
   }
 
-  /** Metres as a number, or undefined for text that is not one. */
+  /** A decimal number: an optional sign (the typographic minus too), a point or a comma. */
+  const DECIMAL = /^[+-]?(\d+([.,]\d*)?|[.,]\d+)$/;
+
+  /**
+   * Typed metres: `{ ok: true, value }`, the value undefined for an empty field, which clears
+   * the setting; `{ ok: false, error }` for text that is not a number ("2.3 m", "0x10"), which
+   * must change nothing.
+   */
+  function typedMetres(text) {
+    const t = String(text === null || text === undefined ? "" : text)
+      .trim()
+      .replace(/\u2212/g, "-")
+      .replace(",", ".");
+    if (t === "") {
+      return { ok: true, value: undefined };
+    }
+    if (!DECIMAL.test(t)) {
+      return { ok: false, error: "“" + String(text).trim() + "” is not a number of metres; type it as 2.3" };
+    }
+    return { ok: true, value: Number(t) };
+  }
+
+  /** Metres as a number, or undefined for an empty field or text that is not one. */
   function metres(text) {
-    const t = String(text === null || text === undefined ? "" : text).trim().replace(",", ".");
-    const v = t === "" ? NaN : Number(t);
-    return isFinite(v) ? v : undefined;
+    const typed = typedMetres(text);
+    return typed.ok ? typed.value : undefined;
   }
 
   /** Metres rounded to the 5 cm a drag moves in, never below `min`. */
@@ -138,6 +159,7 @@
     current: current,
     unsaved: unsaved,
     metres: metres,
+    typedMetres: typedMetres,
     snap: snap,
     boatScale: boatScale,
     styleLines: styleLines,

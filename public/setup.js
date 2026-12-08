@@ -43,6 +43,23 @@ function edit(path, value, redraw = true) {
   }
 }
 
+/**
+ * A number field's change: metres typed are set, an empty field clears the setting, and text
+ * that is not a number is refused with the reason, the setting kept as it was.
+ */
+function typedMetres(path, after) {
+  return (e) => {
+    const typed = M.typedMetres(e.target.value);
+    e.target.setAttribute("aria-invalid", String(!typed.ok));
+    if (!typed.ok) {
+      message(typed.error);
+      return;
+    }
+    edit(path, typed.value, false);
+    after?.();
+  };
+}
+
 function message(text, good) {
   const el = document.getElementById("message");
   el.textContent = text;
@@ -281,10 +298,7 @@ function numberField(id, label, path, placeholder, hint) {
         inputmode: "decimal",
         placeholder,
         value: val(path) ?? "",
-        onchange: (e) => {
-          edit(path, M.metres(e.target.value), false);
-          redrawBoat();
-        }
+        onchange: typedMetres(path, redrawBoat)
       }),
       h("span", { class: "hint" }, "m")
     ),
@@ -450,9 +464,10 @@ function waterStep() {
               { class: "unit" },
               h("input", {
                 id: "height",
-                inputmode: "decimal",
+                // A level below datum needs a minus, which a decimal keypad may not have.
+                inputmode: "text",
                 value: val("waterLevel.height") ?? 0,
-                onchange: (e) => edit("waterLevel.height", M.metres(e.target.value), false)
+                onchange: typedMetres("waterLevel.height")
               }),
               h("span", { class: "hint" }, "m")
             )

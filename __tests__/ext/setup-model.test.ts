@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import M = require("../../public/setup-model.js");
 import { WARNING_PRESETS } from "../../src/config-presets";
 
@@ -50,6 +52,28 @@ describe("setup edits", () => {
       undefined,
       undefined
     ]);
+  });
+
+  test("typed text that is not a number is refused and changes nothing; only an empty field clears", () => {
+    expect(["-0.6", "\u22120.6", "+1", ".5", "2,", "1.25"].map((t) => M.typedMetres(t))).toEqual(
+      [-0.6, -0.6, 1, 0.5, 2, 1.25].map((value) => ({ ok: true, value }))
+    );
+    expect(M.typedMetres("  ")).toEqual({ ok: true, value: undefined });
+    for (const t of ["2.3 m", "0.8m", "0x10", "1e2", "--1", "1.2.3", "Infinity", "deep"]) {
+      expect([t, M.typedMetres(t)]).toEqual([
+        t,
+        { ok: false, error: expect.stringContaining("is not a number of metres") }
+      ]);
+      // Never a deletion: a refused value is not an edit, and the saved draft stays.
+      expect(M.metres(t)).toBeUndefined();
+    }
+  });
+
+  test("the page edits a typed number only through typedMetres, which refuses text", () => {
+    const page = fs.readFileSync(path.join(__dirname, "..", "..", "public", "setup.js"), "utf8");
+    // M.metres reads refused text as no value, and an edit of no value clears the setting.
+    expect(page).not.toMatch(/M\.metres\(/);
+    expect(page).toMatch(/M\.typedMetres\(/);
   });
 
   test("a drag moves in 5 cm steps and never below the floor", () => {

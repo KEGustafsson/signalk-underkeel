@@ -143,6 +143,11 @@ All notable changes to signalk-underkeel are documented here.
   only beside a current status. Without the Signal K stream, the background page clears a
   message kept from an earlier session at start.
 
+- The setup page refuses a typed value that is not a number ("2.3 m", "0.8m", "0x10", "1e2")
+  with the reason and keeps the setting as it was; before, such text deleted the saved draft,
+  margin or water level. A minus typed as U+2212 is read as one, and the water height field
+  offers a keypad with a minus.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added
