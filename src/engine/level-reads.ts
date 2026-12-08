@@ -28,8 +28,8 @@ export interface LevelRead {
 
 /**
  * The functions of RouteCheckInput a check's reads are recorded from: every one, since its type
- * names each key. A function added to the input does not compile until it is listed here, so a
- * verdict kept by `readsSame` is never kept over an input it read and nobody compared.
+ * names each key. A function added to the input does not compile until it is listed here, so
+ * `readsSame` compares every input a kept verdict read.
  */
 const RECORDED: Record<InputFunction, true> = { waterLevel: true, highWater: true };
 
