@@ -76,16 +76,35 @@ export class UkcTileChanges {
   private readonly served = new Map<string, Served>();
   /** Listed tiles and the revision they were listed at, oldest first. */
   private readonly changed = new Map<string, number>();
+  /** Whether the inputs went away (`lost`) since they were last observed. */
+  private gone = false;
 
   constructor(
     private readonly maxServed = 4096,
     private readonly maxChanged = 4096
   ) {}
 
+  /**
+   * The tiles' inputs went away (no index, no draft): every tile served so far is wrong, and
+   * so is every one served before the inputs come back. Answers `all` to every cursor held.
+   */
+  lost(): void {
+    if (this.store === undefined) {
+      return;
+    }
+    this.rev++;
+    this.floor = this.rev;
+    this.store = undefined;
+    this.key = undefined;
+    this.served.clear();
+    this.changed.clear();
+    this.gone = true;
+  }
+
   /** Brings the list up to the current inputs: before a tile is drawn and before each answer. */
   observe(now: TileInputs): void {
     if (now.store !== this.store || now.key !== this.key) {
-      if (this.store !== undefined) {
+      if (this.store !== undefined || this.gone) {
         this.rev++;
         this.floor = this.rev;
       }
@@ -98,6 +117,7 @@ export class UkcTileChanges {
       this.loads = now.store.loadRevision;
       this.served.clear();
       this.changed.clear();
+      this.gone = false;
       return;
     }
     const reached = now.beyond !== undefined && now.beyond.reach !== this.reach;

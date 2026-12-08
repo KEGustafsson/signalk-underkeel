@@ -34,6 +34,9 @@ function showState(state) {
 function showUnknownStatus(why) {
   showState("unknown");
   text("source", `Under-keel status unavailable: ${why}`);
+  // The last notification may say normal: with the status unknown it is not current.
+  noticeRequest++;
+  text("message", "");
 }
 
 /** The poll and the notification can overlap: only the latest request may update the panel. */
@@ -64,6 +67,7 @@ async function refreshStatus() {
     statusAt = Date.now();
     showState(s.engine.state);
     text("source", UKC.statusLines(s, unit).join(" · "));
+    void refreshNotice();
   } catch (err) {
     if (id !== statusRequest) {
       return;
@@ -156,7 +160,9 @@ async function refreshNotice() {
     if (id !== noticeRequest) {
       return;
     }
-    text("message", ukcNotice && typeof ukcNotice.message === "string" ? ukcNotice.message : "");
+    // Shown only beside a current status, as the chip is.
+    const current = Date.now() - statusAt <= STATUS_MAX_AGE_MS;
+    text("message", current && ukcNotice && typeof ukcNotice.message === "string" ? ukcNotice.message : "");
   } catch (err) {
     if (id !== noticeRequest) {
       return;
@@ -183,7 +189,6 @@ await client.subscribe(["state.changed"], (_name, params) => {
     }
   }
 });
-void refreshNotice();
 // The background runtime answers the button, over an event the host must carry.
 const recheck = document.getElementById("recheck");
 recheck.hidden = !["events.publish", "routes", "background.iframe"].every((c) => client.hasCapability(c));
@@ -200,9 +205,9 @@ function checkStatusAge() {
 
 /** Notifications arrive only on change and the stream is optional, so the panel also polls. */
 function poll() {
+  // A status that answers reads the notice again.
   void refreshStatus();
   void refreshRoutes();
-  void refreshNotice();
 }
 
 // A hidden page polls nothing; back on screen an old status reads unknown until the poll answers.

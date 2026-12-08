@@ -40,7 +40,11 @@ const reply = (status, body) => ({
 let held = null;
 const hold = { on: false };
 let routeChecks = 0;
+const ENVELOPE = { type: "FeatureCollection", features: [{ type: "Feature", geometry: null, properties: {} }] };
 globalThis.fetch = async (url) => {
+  if (String(url).includes("/envelope")) {
+    return reply(200, { rev: 7, envelope: ENVELOPE });
+  }
   if (!String(url).endsWith("/route-check")) {
     return reply(503, { errors: ["no chart index loaded"] });
   }
@@ -52,7 +56,11 @@ globalThis.fetch = async (url) => {
   return reply(200, { legs: [LEG], checkedAt: new Date(Date.now()).toISOString() });
 };
 
-const out = { setData: [], signalk: [], states: [], warnings: 0 };
+const out = { setData: [], envelope: [], signalk: [], states: [], warnings: 0 };
+/** An envelope write the host holds until released, as a slow host round trip. */
+let heldSet = null;
+const holdSet = { on: false };
+let refusals = Number(process.env.REFUSE || 0);
 let sk = () => undefined;
 console.warn = () => out.warnings++;
 let routes = [];
@@ -61,10 +69,22 @@ let hostDown = true;
 const subs = [];
 const fail = new Set((process.env.FAIL || "").split(",").filter(Boolean));
 globalThis.__client = {
-  hasCapability: (c) => ["routes", "overlays.data", "signalk.stream"].includes(c),
+  hasCapability: (c) =>
+    ["routes", "overlays.data", ...(fail.has("nostream") ? [] : ["signalk.stream"])].includes(c),
   call: async (name, params) => {
     if (name === "overlay.setData") {
       if (params.overlayId === "routecheck") out.setData.push(params.data.features);
+      if (params.overlayId === "lookahead") {
+        if (refusals > 0 && params.data.features.length === 0) {
+          refusals--;
+          throw new Error("style loading");
+        }
+        if (holdSet.on) {
+          holdSet.on = false;
+          await new Promise((resolve) => (heldSet = resolve));
+        }
+        out.envelope.push(params.data.features.length);
+      }
     } else if (name === "route.list") {
       if (failList) throw new Error("route.list failed");
       return { routes: routes.map((routeId) => ({ routeId })) };
@@ -154,6 +174,22 @@ if (scenario === "aging") {
   hostDown = false;
   warn();
   await wait(50);
+} else if (scenario === "envelope-race") {
+  const state = (value) => sk({ path: "navigation.underKeel.state", timestamp: new Date(Date.now()).toISOString(), value });
+  holdSet.on = true;
+  state("normal");
+  while (!heldSet) await wait(5);
+  // The engine goes unknown while the host is still taking the envelope.
+  state("unknown");
+  heldSet();
+  await wait(100);
+} else if (scenario === "envelope-refused") {
+  const state = (value) => sk({ path: "navigation.underKeel.state", timestamp: new Date(Date.now()).toISOString(), value });
+  state("normal");
+  await wait(50);
+  // The host refuses the clear once (REFUSE=1); it is written on the retry, 40 ms here.
+  state("unknown");
+  await wait(200);
 } else if (scenario === "prune") {
   routes = ["R"];
   emit("ukc.checkRoutes", {});
@@ -170,6 +206,8 @@ process.exit(0);
 
 interface Run {
   started: boolean;
+  /** Each envelope the look-ahead overlay was given, by its feature count. */
+  envelope: number[];
   error?: string;
   signalk: string[];
   states: { message: string; state?: string }[];
@@ -194,11 +232,16 @@ beforeAll(() => {
 });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-function run(scenario: string, fail = ""): Run {
+function run(scenario: string, fail = "", refuse = 0): Run {
   const stdout = execFileSync(
     process.execPath,
     [path.join(dir, "driver.mjs"), scenario, path.join(PUBLIC, "ukc-shared.js")],
-    { cwd: dir, env: { ...process.env, FAIL: fail }, timeout: 20000, encoding: "utf8" }
+    {
+      cwd: dir,
+      env: { ...process.env, FAIL: fail, REFUSE: String(refuse) },
+      timeout: 20000,
+      encoding: "utf8"
+    }
   );
   return JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}") as Run;
 }
@@ -226,6 +269,14 @@ describe("extension runtime", () => {
     expect(r.after).toEqual([]);
   });
 
+  test("the envelope is withdrawn when the engine goes unknown while the host takes it", () => {
+    expect(run("envelope-race").envelope).toEqual([1, 0]);
+  });
+
+  test("a withdrawal the host refuses is tried again", () => {
+    expect(run("envelope-refused", "", 1).envelope).toEqual([1, 0]);
+  });
+
   test("a route no longer listed loses its legs at the next check of all routes", () => {
     const r = run("prune");
     expect(r.listed).toEqual(["ok"]);
@@ -244,6 +295,10 @@ describe("the notification, relayed to the details panel", () => {
       { message: "Under-keel clearance normal", state: "normal" },
       { message: "" }
     ]);
+  });
+
+  test("without the stream, a notice kept from an earlier session is cleared at start", () => {
+    expect(run("none", "nostream").states).toEqual([{ message: "" }]);
   });
 
   test("a write the host refuses is tried again without waiting for another notification", () => {

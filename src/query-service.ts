@@ -171,6 +171,9 @@ export function ukcTileChangesReply(
   const vessel = deps.vessel();
   if (deps.index && vessel) {
     changes.observe(tileInput(vessel, deps).inputs);
+  } else {
+    // A host without the stream hears of the tiles going only here.
+    changes.lost();
   }
   const { epoch, rev } = query;
   const cursor =

@@ -132,6 +132,17 @@ All notable changes to signalk-underkeel are documented here.
 - After `stop`, `GET /settings` and `POST /settings` answer 503 `plugin not started`; before, a
   save restarted the stopped plugin and a read gave the values from before the stop.
 
+- The look-ahead envelope is withdrawn from the chart when the engine goes unknown or off while
+  the chart host is still taking it, and a withdrawal the host refuses is tried again every 2 s;
+  before, the envelope could stay drawn until the next refresh. One writer brings the overlay to
+  what is wanted, in order.
+- `GET /tiles/ukc/changes` answers `all: true` when the chart index or the draft goes away, and
+  again when it comes back, so a host without the Signal K stream drops tiles classed before;
+  before, it kept them, "clear" ones too.
+- The details panel clears the notification's message while the status is unknown, and shows it
+  only beside a current status. Without the Signal K stream, the background page clears a
+  message kept from an earlier session at start.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added
