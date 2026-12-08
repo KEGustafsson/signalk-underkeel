@@ -9,17 +9,18 @@ import type { ChartIndex } from "../spatial/chart-index";
 import { FLAGS } from "../spatial/node-store";
 import { footprintGeom, minDepthOver } from "../spatial/pyramid";
 import { DEFAULT_BUILD } from "../spatial/pyramid-build";
-import type { LegResult, RouteCheckInput, Steps } from "./route-check";
+import type { CheckedLeg, LegResult, RouteCheckInput, Steps } from "./route-check";
 import {
   checkLeg,
-  checkRouteYielding,
   corridorRing,
   drain,
   legsSteps,
+  legSteps,
+  stepped,
   UNCHECKED
 } from "./route-check";
 import type { EndCheck, Grid } from "./route-repair-search";
-import { cellCentre, cellOf, frameAt, thetaStar } from "./route-repair-search";
+import { arrival, cellCentre, cellOf, frameAt, offLine, thetaStar } from "./route-repair-search";
 import { queryWork } from "./work";
 
 /**
@@ -323,26 +324,6 @@ function gridFor(a: LonLat, b: LonLat, corridor: number, opts: RepairOptions): G
   };
 }
 
-/** Perpendicular distance from p to the line a–b, metres, at route scale. */
-function offLine(p: LonLat, a: LonLat, b: LonLat): number {
-  const f = frameAt(a);
-  const [px, py] = f.toXY(p);
-  const [bx, by] = f.toXY(b);
-  const len = Math.hypot(bx, by);
-  return len === 0 ? Math.hypot(px, py) : Math.abs(px * by - py * bx) / len;
-}
-
-/**
- * The time the boat reaches the end of `points` leaving the first at `t`, ms;
- * truncated to the millisecond at every point, as the route check's ISO times are.
- */
-function arrival(points: LonLat[], t: number, speed: number): number {
-  for (let i = 1; i < points.length; i++) {
-    t = Math.trunc(t + (haversine(points[i - 1] as LonLat, points[i] as LonLat) / speed) * 1000);
-  }
-  return t;
-}
-
 /**
  * Douglas–Peucker with a veto: a span becomes its chord when `passes`
  * accepts the chord, else it splits at the point farthest from the chord.
@@ -400,12 +381,32 @@ function simplifySteps(
   return keep(0, points.length - 1, start);
 }
 
-/** Why a request searches no more legs, or undefined while it may. */
-function notSearched(searched: number, used: number, opts: RepairOptions): string | undefined {
-  if (searched >= opts.maxLegs) {
-    return `not searched: at most ${opts.maxLegs} legs are repaired per request`;
+/**
+ * The repair of `leg` when it fails or is marginal: searched while the request's `tally` of
+ * legs searched and work used allows, else its reason; undefined for a leg that passes.
+ */
+async function repairOf(
+  index: ChartIndex,
+  input: RouteCheckInput,
+  leg: LegResult,
+  r: { opts: RepairOptions; tally: { searched: number; used: number }; pause: () => Promise<void> }
+): Promise<LegRepair | undefined> {
+  const { opts, tally } = r;
+  if (leg.status !== "fail" && leg.status !== "marginal") {
+    return undefined;
   }
-  return used >= opts.maxRequestWork ? REQUEST_LIMIT : undefined;
+  if (tally.searched >= opts.maxLegs) {
+    const reason = `not searched: at most ${opts.maxLegs} legs are repaired per request`;
+    return { index: leg.index, waypoints: [], legs: [], reason };
+  }
+  if (tally.used >= opts.maxRequestWork) {
+    return { index: leg.index, waypoints: [], legs: [], reason: REQUEST_LIMIT };
+  }
+  tally.searched += 1;
+  const found = await stepped(repairSteps(index, input, leg, opts), r.pause);
+  tally.used += found.work;
+  await r.pause();
+  return found.repair;
 }
 
 export interface RouteRepair {
@@ -423,9 +424,11 @@ export interface RouteRepair {
  * the rest get a reason. Every searched leg may do its full `maxWork`, so
  * its repair is the same as `repairLeg`'s whatever the legs before it. Each leg is checked at the time
  * the repairs before it bring the boat there, so a leg a detour makes late
- * is repaired or reported as it is then. `pause` runs after each searched
- * leg, every few hundred cells of a leg's search and after each of its
- * simplification checks, so a caller on the event loop can let other work in.
+ * is repaired or reported as it is then. `pause` runs after each corridor query of a leg's
+ * check, after each searched leg, every few hundred cells of a leg's search and after each of
+ * its simplification checks, so a caller on the event loop can let other work in. The repaired
+ * route is checked again from its first inserted waypoint: the legs before it are the route's
+ * own, at the same times, and keep their first check where it read the same (`unchanged`).
  */
 export async function repairRoute(
   index: ChartIndex,
@@ -433,41 +436,85 @@ export async function repairRoute(
   opts: RepairOptions = DEFAULT_REPAIR,
   pause: () => Promise<void> = () => Promise.resolve()
 ): Promise<RouteRepair> {
+  const store = index.pyramid;
+  const state = (): string => `${store.adjustments.revision}|${store.readFailures}`;
+  const before = state();
+  const pass = await repairPass(index, input, opts, pause);
+  const { coordinates, checked, inserted } = pass;
+  const kept = state() === before ? unchanged(checked.slice(0, inserted), input) : [];
+  const start = kept.length > 0 ? Date.parse((kept.at(-1) as LegResult).eta.end) : input.departure;
+  const repaired = { ...input, coordinates, speeds: pass.speeds };
+  const rest = await stepped(legsSteps(index, repaired, start, Infinity, kept.length), pause);
+  return { repairs: pass.repairs, route: { coordinates, legs: [...kept, ...rest.legs] } };
+}
+
+/** A leg's first check, and whether it read the index's own blocks alone (no stand-in). */
+interface FirstCheck {
+  c: CheckedLeg;
+  loaded: boolean;
+}
+
+/** `repairRoute`'s pass over the route's legs, before the repaired route is checked. */
+async function repairPass(
+  index: ChartIndex,
+  input: RouteCheckInput,
+  opts: RepairOptions,
+  pause: () => Promise<void>
+): Promise<{
+  repairs: LegRepair[];
+  coordinates: LonLat[];
+  speeds: number[];
+  checked: FirstCheck[];
+  /** The first leg given waypoints; Infinity when none is. */
+  inserted: number;
+}> {
   const repairs: LegRepair[] = [];
   const coordinates: LonLat[] = [input.coordinates[0] as LonLat];
   const speeds: number[] = [];
-  let searched = 0;
-  let used = 0;
+  const checked: FirstCheck[] = [];
+  const store = index.pyramid;
+  const tally = { searched: 0, used: 0 };
+  let inserted = Infinity;
   let t = input.departure;
   for (let i = 0; i + 1 < input.coordinates.length; i++) {
-    const { leg } = checkLeg(index, input, i, t);
-    let repair: LegRepair | undefined;
-    const failing = leg.status === "fail" || leg.status === "marginal";
-    const skip = failing ? notSearched(searched, used, opts) : undefined;
-    if (skip !== undefined) {
-      repairs.push({ index: i, waypoints: [], legs: [], reason: skip });
-    } else if (failing) {
-      searched += 1;
-      const steps = repairSteps(index, input, leg, opts);
-      let r = steps.next();
-      while (!r.done) {
-        await pause();
-        r = steps.next();
-      }
-      repair = r.value.repair;
-      used += r.value.work;
+    const standIns = store.standInReads;
+    const c = await stepped(legSteps(index, input, i, t), pause);
+    const { leg } = c;
+    checked.push({ c, loaded: store.standInReads === standIns });
+    const repair = await repairOf(index, input, leg, { opts, tally, pause });
+    if (repair) {
       repairs.push(repair);
-      await pause();
     }
     const waypoints = repair?.waypoints ?? [];
-    append(coordinates, [...waypoints, leg.to]);
+    if (waypoints.length > 0) {
+      inserted = Math.min(inserted, i);
+    }
+    const added = [...waypoints, leg.to];
+    append(coordinates, added);
     append(
       speeds,
-      [...waypoints, leg.to].map(() => input.speeds[i] as number)
+      added.map(() => input.speeds[i] as number)
     );
     t = Date.parse((waypoints.length > 0 ? repair?.legs.at(-1) : leg)?.eta.end as string);
   }
-  const repaired = { ...input, coordinates, speeds };
-  const { legs } = await checkRouteYielding(index, repaired, input.departure, pause);
-  return { repairs, route: { coordinates, legs } };
+  return { repairs, coordinates, speeds, checked, inserted };
+}
+
+/**
+ * The legs of the first check a check of the same legs at the same times would return again, in
+ * order up to the first that may not: the index's own blocks alone were read (no stand-in of a
+ * block loading behind), and the water level over the leg reads the same now. The caller checks
+ * that no living-chart cell changed and no block read failed meanwhile.
+ */
+function unchanged(checked: FirstCheck[], input: RouteCheckInput): LegResult[] {
+  const out: LegResult[] = [];
+  for (const { c, loaded } of checked) {
+    const { leg, window } = c;
+    const level = input.waterLevel(window.start, window.end, [leg.from, leg.to]);
+    if (!loaded || JSON.stringify(level) !== JSON.stringify(c.level)) {
+      break;
+    }
+    out.push(leg);
+  }
+  return out;
 }

@@ -1611,7 +1611,11 @@ leg fail, also on a changing water level; it never re-checks the leg's own chord
 checked as `fail` or `marginal` from that time. A path that still fails is reported with a
 reason and no waypoints. Legs are repaired in route order, each checked at the arrival time the
 detours before it give, and the response's `route` is the whole route with
-every suggested waypoint inserted, checked again. Both `/route-repair` and `/departure-window` take
+every suggested waypoint inserted, checked again from the first leg given waypoints (from
+2026-12-07): the legs before it are the route's own at the same times, and keep their first
+check when it read no stand-in of a block loading behind, no living-chart cell or block read
+changed during the request, and their water level reads the same. Before, every leg was checked
+twice, the first time without yielding. Both `/route-repair` and `/departure-window` take
 the `/route-check` body; the window adds `horizon` (default 48 h, at most 7 days) and `step`
 (default 15 min, at least 5 min, at most 1000 departures). Each leg takes the lowest level from
 its arrival until one step after it leaves, so a sampled `ok` departure also holds for every
@@ -1658,7 +1662,8 @@ its area, so a route check, repair or window is refused when the route's length 
 corridor width (2 × (xteLimit + half the beam)) exceeds 200 km², and a window when its
 departures times that area exceed 1600 km² or its departures times legs exceed 20 000, since a
 leg check costs a corridor query however short the leg is. All three yield to the event loop
-after each corridor query (the route check and the repaired route's re-check), each leg check
+after each corridor query (the route check, route repair's check of each leg and the repaired
+route's re-check), each leg check
 or each departure, and route repair also every 256 cells its search expands and after each
 simplification check, so look-ahead ticks keep running during a long request. They and
 `POST /query` run through one queue after validation: one at a time, at most 4 waiting, and 503

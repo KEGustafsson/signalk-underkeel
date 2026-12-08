@@ -125,6 +125,46 @@ describe("route repair", () => {
     expect(route.legs).toEqual(checked.legs);
   });
 
+  test("a passing leg is read once, letting other work in after each corridor query", async () => {
+    const clear = input([
+      [22.01, 60.005],
+      [22.05, 60.005],
+      [22.05, 60.025],
+      [22.01, 60.025]
+    ]);
+    const queries = jest.spyOn(pyramid, "minDepthOver");
+    const checked = checkRoute(index, clear, NOW);
+    const once = queries.mock.calls.length;
+    queries.mockClear();
+    let first: number | undefined;
+    const { route } = await repairRoute(index, clear, DEFAULT_REPAIR, () => {
+      first ??= queries.mock.calls.length;
+      return Promise.resolve();
+    });
+    const repairing = queries.mock.calls.length;
+    queries.mockRestore();
+    expect(route.legs).toEqual(checked.legs);
+    expect(repairing).toBe(once);
+    expect(first).toBe(1);
+  });
+
+  test("the repaired route's legs are its whole check; those before the first detour are kept", async () => {
+    // Two legs clear of the shoal, then one through it.
+    const route = input([
+      [22.01, 60.005],
+      [22.05, 60.005],
+      [22.05, 60.015],
+      [22.01, 60.015]
+    ]);
+    const before = checkRoute(index, route, NOW).legs;
+    expect(before.map((l) => l.status)).toEqual(["ok", "ok", "fail"]);
+    const { repairs, route: repaired } = await repairRoute(index, route);
+    expect(repairs[0]?.waypoints.length).toBeGreaterThan(0);
+    const whole = checkRoute(index, input(repaired.coordinates), NOW).legs;
+    expect(repaired.legs).toEqual(whole);
+    expect(repaired.legs.slice(0, 2)).toEqual(before.slice(0, 2));
+  });
+
   test("legs past the per-request limit are listed with a reason, not searched", async () => {
     // The same failing leg there and back three times: six failing legs.
     const zigzag: LonLat[] = [LEG[0], LEG[1], LEG[0], LEG[1], LEG[0], LEG[1], LEG[0]] as LonLat[];

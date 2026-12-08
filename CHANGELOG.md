@@ -20,6 +20,10 @@ All notable changes to signalk-underkeel are documented here.
   at most 20 ms a tick, going on at the next, and leaves the pilotage notification as it was
   meanwhile; each swept test stops at the first corridor piece that is not swept. The room is the
   same; on a long swept leg its verdict can come a few seconds after the boat reaches the leg.
+- `POST /route-repair` lets other work in after each corridor query of its first check of each
+  leg, where it checked every leg at once, and checks the repaired route again only from its
+  first leg given waypoints: the legs before it keep their first check. A route with no leg to
+  repair is read once instead of twice.
 
 ### Fixed
 

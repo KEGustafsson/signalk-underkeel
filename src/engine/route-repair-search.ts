@@ -1,5 +1,5 @@
 import type { LonLat } from "../foundation/geo";
-import { EARTH_RADIUS, wrapLon } from "../foundation/geo";
+import { EARTH_RADIUS, haversine, wrapLon } from "../foundation/geo";
 import type { Steps } from "./route-check";
 import { LINE_SAMPLES_PER_UNIT } from "./work";
 
@@ -300,4 +300,24 @@ export function* thetaStar(
   }
   // The leg's own endpoints replace the start and goal cell centres.
   return [from, ...cells.slice(1, -1).map((i) => cellCentre(g, i)), to];
+}
+
+/** Perpendicular distance from p to the line a–b, metres, at route scale. */
+export function offLine(p: LonLat, a: LonLat, b: LonLat): number {
+  const f = frameAt(a);
+  const [px, py] = f.toXY(p);
+  const [bx, by] = f.toXY(b);
+  const len = Math.hypot(bx, by);
+  return len === 0 ? Math.hypot(px, py) : Math.abs(px * by - py * bx) / len;
+}
+
+/**
+ * The time the boat reaches the end of `points` leaving the first at `t`, ms;
+ * truncated to the millisecond at every point, as the route check's ISO times are.
+ */
+export function arrival(points: LonLat[], t: number, speed: number): number {
+  for (let i = 1; i < points.length; i++) {
+    t = Math.trunc(t + (haversine(points[i - 1] as LonLat, points[i] as LonLat) / speed) * 1000);
+  }
+  return t;
 }

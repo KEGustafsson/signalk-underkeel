@@ -18,6 +18,8 @@ import { bearing, legCorridors, rhumbCourse } from "./corridor";
 import { heldDepth, stripHolding } from "./gap-strips";
 import type { LegDepth, Scoring } from "./leg-depth";
 import { bridgedSteps, CLEARANCE_RESOLUTION, corridorSteps } from "./leg-depth";
+import type { Steps } from "./steps";
+import { drain, stepped } from "./steps";
 import { applyRules } from "./rule-check";
 
 export { corridorRing, legCorridors, RING_REACH } from "./corridor";
@@ -102,17 +104,8 @@ export interface RouteCheckResult {
   legs: LegResult[];
 }
 
-/** A check split at its corridor queries, so a caller can let other work in between them. */
-export type Steps<T> = Generator<void, T, void>;
-
-export function drain<T>(steps: Steps<T>): T {
-  for (;;) {
-    const r = steps.next();
-    if (r.done) {
-      return r.value;
-    }
-  }
-}
+export type { Steps } from "./steps";
+export { drain, stepped } from "./steps";
 
 /** P at or above this fails a leg whatever the accepted probability. */
 const FAIL_RISK = 0.5;
@@ -135,11 +128,14 @@ function finiteOrNull(v: number): number | null {
   return Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
 }
 
-interface CheckedLeg {
+export interface CheckedLeg {
   leg: LegResult;
   cellRefs: number[];
   /** Work its corridor queries did (work.ts). */
   work: number;
+  /** The water level the leg was scored at, read over `window` (ms). */
+  level: WaterLevel;
+  window: { start: number; end: number };
 }
 
 export function checkLeg(
@@ -151,7 +147,8 @@ export function checkLeg(
   return drain(legSteps(index, input, i, start));
 }
 
-function* legSteps(
+/** `checkLeg` split at its corridor queries. */
+export function* legSteps(
   index: ChartIndex,
   input: RouteCheckInput,
   i: number,
@@ -205,7 +202,13 @@ function* legSteps(
     explanation: why?.explanation,
     ...overheadReason(input, flags)
   };
-  return { leg, cellRefs: result.cellRefs, work: work + walked.visits };
+  return {
+    leg,
+    cellRefs: result.cellRefs,
+    work: work + walked.visits,
+    level: wl,
+    window: { start, end }
+  };
 }
 
 /**
@@ -461,20 +464,13 @@ export function checkRoute(
 }
 
 /** `checkRoute` that awaits `pause` after each corridor query. */
-export async function checkRouteYielding(
+export function checkRouteYielding(
   index: ChartIndex,
   input: RouteCheckInput,
   now: number,
   pause: () => Promise<void>
 ): Promise<RouteCheckResult> {
-  const steps = routeSteps(index, input, now);
-  for (;;) {
-    const r = steps.next();
-    if (r.done) {
-      return r.value;
-    }
-    await pause();
-  }
+  return stepped(routeSteps(index, input, now), pause);
 }
 
 /** Legs of a route checked in order, and what checking them took. */
@@ -488,21 +484,21 @@ export interface CheckedLegs {
 }
 
 /**
- * Legs of `input` checked in order, the first leaving at `start`, each at
- * the time the one before ends; stops before a leg once `work` has reached
- * `limit`.
+ * Legs of `input` from leg `first` checked in order, the first leaving at `start`, each at
+ * the time the one before ends; stops before a leg once `work` has reached `limit`.
  */
 export function* legsSteps(
   index: ChartIndex,
   input: RouteCheckInput,
   start: number,
-  limit = Infinity
+  limit = Infinity,
+  first = 0
 ): Steps<CheckedLegs> {
   const legs: LegResult[] = [];
   const cells = new Set<number>();
   let work = 0;
   let t = start;
-  for (let i = 0; i + 1 < input.coordinates.length; i++) {
+  for (let i = first; i + 1 < input.coordinates.length; i++) {
     if (work >= limit) {
       return { legs, cells, work, complete: false };
     }
