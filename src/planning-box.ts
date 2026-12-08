@@ -6,7 +6,8 @@ import type { BoxJobDeps } from "./wfs-worker";
 import type { Clock } from "./clock";
 import type { ChartIndex } from "./spatial/chart-index";
 import { indexDirProblem, loadChartIndexAsync } from "./spatial/chart-index";
-import { type Claim, Held, realWait, untilAborted } from "./planning-held";
+import type { HeldBox } from "./planning-held";
+import { Held, realWait, untilAborted } from "./planning-held";
 import type { Survey } from "./survey";
 import type { SurveyJob } from "./survey-worker";
 import { wfsUrl } from "./charts-provider-wfs";
@@ -14,19 +15,21 @@ import { FTIA_WFS_URL } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { OdcBox } from "./odc-box";
 import { keep, readable } from "./planning-kept";
-import type { SavedHold } from "./planning-restore";
-import { dropDamagedHold, dropHold, holdInputsOf, restorable } from "./planning-restore";
+import type { HoldInputs, SavedHold } from "./planning-restore";
+import { dropDamagedHold, dropHold, holdInputsOf, onePass, restorable } from "./planning-restore";
 import { buildPlanningIndex } from "./planning-build";
 import {
   bboxKm2,
   covers,
   failedKm2,
   holds,
+  ListedCells,
   planningBbox,
-  tooLarge as boxTooLarge
+  sizeRefusal
 } from "./planning-region";
 
 export { carryAdjustments } from "./planning-adjustments";
+export type { HeldBox } from "./planning-held";
 export { bboxKm2, holds, planningBbox, regionError } from "./planning-region";
 
 /**
@@ -48,30 +51,6 @@ const WAIT_MS = 1000;
 const SWEEP_MS = 60_000;
 
 const OUT_OF_MEMORY = /heap limit/;
-
-/** A built planning index and the region its queries are judged on the charts in. */
-export interface HeldBox {
-  /** The region asked for: every query whose corridor lies in it reads charted tiles. */
-  readonly region: Bbox;
-  /** The box the index was built in: the region grown by the chart position reach. */
-  readonly bbox: Bbox;
-  /**
-   * A corridor's boxes, when one was asked for: the index judges queries on the charts in
-   * them alone, and in `region` (their box) past them reads no coverage.
-   */
-  readonly parts: readonly Bbox[] | undefined;
-  readonly index: ChartIndex;
-  /** False once released: its index is no longer the one held. */
-  readonly live: boolean;
-  /**
-   * Counts a job reading the index from its turn in the request queue to its end; false once
-   * released. A new build waits for every counted job to end before it replaces the files.
-   */
-  begin(): boolean;
-  end(): void;
-  /** A prepared handle over the index (`Claim`). */
-  claim(): Claim;
-}
 
 export type PrepareOutcome =
   { ok: true; held: HeldBox } | { ok: false; status: number; error: string };
@@ -179,30 +158,29 @@ export class PlanningBoxes {
     parts?: readonly Bbox[]
   ): Promise<PrepareOutcome> {
     const bbox = planningBbox(region);
+    const listed = new ListedCells();
+    const size = (): PrepareOutcome | undefined =>
+      sizeRefusal(this.deps.job(), this.maxKm2, bbox, parts, listed);
     return this.exclusive<PrepareOutcome>(
       signal,
       () => {
+        listed.turn();
         const held = this.held;
         if (held && covers(held, region, parts)) {
           held.usedAt = this.deps.clock.now();
           return { ok: true, held };
         }
         // Checked again after each wait: a build that ran out of memory meanwhile lowers the cap.
-        let tooLarge: string | undefined;
-        try {
-          tooLarge = boxTooLarge(this.deps.job(), this.maxKm2, bbox, parts);
-        } catch (err) {
-          // cellsDir unreadable: its cells, and so the area held to the cap, are unknown.
-          return {
-            ok: false,
-            status: 503,
-            error: `the chart cells could not be read: ${(err as Error).message}`
-          };
-        }
-        return tooLarge === undefined ? undefined : { ok: false, status: 413, error: tooLarge };
+        return size();
       },
       async () => {
-        const restored = await this.restore(region, signal, parts);
+        // The cells listed while it waited are listed again before a build is measured by them.
+        const late = listed.dropStale() ? size() : undefined;
+        if (late) {
+          return late;
+        }
+        const pass = onePass(holdInputsOf(this.deps));
+        const restored = await this.restore(region, signal, parts, pass);
         if (restored !== undefined) {
           return restored;
         }
@@ -210,8 +188,10 @@ export class PlanningBoxes {
         // or the chart box taken the build process: the loop answers each.
         return this.stopped || signal.aborted || this.running || this.deps.boxBusy()
           ? "again"
-          : this.build(region, bbox, signal, progress, parts);
-      }
+          : this.build(region, bbox, signal, progress, parts, pass);
+      },
+      // While the chart box builds: the saved index read back, which needs no build process.
+      () => this.restore(region, signal, parts, onePass(holdInputsOf(this.deps)))
     );
   }
 
@@ -224,10 +204,11 @@ export class PlanningBoxes {
   private async restore(
     region: Bbox,
     signal: AbortSignal,
-    parts: readonly Bbox[] | undefined
+    parts: readonly Bbox[] | undefined,
+    pass: HoldInputs
   ): Promise<PrepareOutcome | "again" | undefined> {
     const now = this.deps.clock.now();
-    const saved = readable(holdInputsOf(this.deps), now, (h) => covers(h, region, parts));
+    const saved = readable(pass, now, (h) => covers(h, region, parts));
     if (!saved) {
       return undefined;
     }
@@ -256,8 +237,9 @@ export class PlanningBoxes {
 
   /**
    * The planning index that serves `region` (or each of `parts`) without a build: the one held,
-   * or the one saved on disk read back (`restore`). 404 when a build would be needed, or one is
-   * running: a planner then asks `prepare`. It lets a planner plan on what is there before it
+   * or the one saved on disk read back (`restore`), also while the chart box builds. 404 when a
+   * build would be needed, or a planning build or read-back is running: a planner then asks
+   * `prepare`. It lets a planner plan on what is there before it
    * asks for the region it would rather have.
    */
   async heldFor(
@@ -274,10 +256,11 @@ export class PlanningBoxes {
       held.usedAt = this.deps.clock.now();
       return { ok: true, held };
     }
-    if (this.running || this.deps.boxBusy()) {
+    // A read-back needs no build process: it runs while the chart box builds (2026-12-07).
+    if (this.running) {
       return none;
     }
-    const r = await this.restore(region, signal, parts);
+    const r = await this.restore(region, signal, parts, onePass(holdInputsOf(this.deps)));
     return r === undefined || r === "again" ? none : r;
   }
 
@@ -340,14 +323,17 @@ export class PlanningBoxes {
   /**
    * `check` (what is held, or a refusal) after each wait for the running planning build and
    * the chart box, else `start` once the build process is free; `start` again after one the
-   * chart box took over. 503 once stopped or `signal` aborts.
+   * chart box took over. While the chart box builds, `beside` once, for what needs no build
+   * process; undefined from it waits as before. 503 once stopped or `signal` aborts.
    */
   private async exclusive<T extends { ok: boolean }>(
     signal: AbortSignal,
     check: () => T | undefined,
-    start: () => Promise<T | "again">
+    start: () => Promise<T | "again">,
+    beside?: () => Promise<T | "again" | undefined>
   ): Promise<T | Refusal> {
     const wait = this.deps.wait ?? realWait;
+    let tried = beside === undefined;
     for (;;) {
       if (this.stopped) {
         return { ok: false, status: 503, error: "plugin stopped" };
@@ -364,6 +350,11 @@ export class PlanningBoxes {
         if (running) {
           await untilAborted(running.done, signal);
         } else if (this.deps.boxBusy()) {
+          const r = tried ? undefined : await beside?.();
+          tried = true;
+          if (r !== undefined && r !== "again") {
+            return r;
+          }
           await wait(WAIT_MS, signal);
         } else {
           const r = await start();
@@ -481,7 +472,8 @@ export class PlanningBoxes {
     bbox: Bbox,
     signal: AbortSignal,
     progress: OnProgress | undefined,
-    parts: readonly Bbox[] | undefined
+    parts: readonly Bbox[] | undefined,
+    pass: HoldInputs
   ): Promise<PrepareOutcome | "again"> {
     const problem = indexDirProblem(this.deps.indexDir);
     if (problem !== undefined) {
@@ -489,7 +481,7 @@ export class PlanningBoxes {
     }
     let prior: SavedHold | undefined;
     try {
-      prior = restorable(holdInputsOf(this.deps), this.deps.clock.now());
+      prior = restorable(pass, this.deps.clock.now());
     } catch (err) {
       const why = (err as Error).message;
       return Promise.resolve({ ok: false, status: 503, error: `planning box: ${why}` });
@@ -541,6 +533,4 @@ export const NOT_HELD = "no planning box held serves the region";
 
 type Refusal = { ok: false; status: number; error: string };
 
-function aborted(): Refusal {
-  return { ok: false, status: 503, error: "planning box request aborted" };
-}
+const aborted = (): Refusal => ({ ok: false, status: 503, error: "planning box request aborted" });

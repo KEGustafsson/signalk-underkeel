@@ -1,7 +1,13 @@
 import fc from "fast-check";
 import { departureWindow } from "../../src/engine/departure-window";
 import type { LegResult, RouteCheckInput } from "../../src/engine/route-check";
-import { checkLeg, checkRoute, legCorridors } from "../../src/engine/route-check";
+import {
+  checkLeg,
+  checkRoute,
+  legCorridors,
+  legsSteps,
+  stepped
+} from "../../src/engine/route-check";
 import type { LegRepair } from "../../src/engine/route-repair";
 import { DEFAULT_REPAIR, repairLeg, repairRoute, simplify } from "../../src/engine/route-repair";
 import { QUERY_WORK } from "../../src/engine/work";
@@ -123,6 +129,196 @@ describe("route repair", () => {
     expect(repairs).toEqual([]);
     expect(route.coordinates).toEqual(clear);
     expect(route.legs).toEqual(checked.legs);
+  });
+
+  test("a passing leg is read once, letting other work in after each corridor query", async () => {
+    const clear = input([
+      [22.01, 60.005],
+      [22.05, 60.005],
+      [22.05, 60.025],
+      [22.01, 60.025]
+    ]);
+    const queries = jest.spyOn(pyramid, "minDepthOver");
+    const checked = checkRoute(index, clear, NOW);
+    const once = queries.mock.calls.length;
+    queries.mockClear();
+    let first: number | undefined;
+    const { route } = await repairRoute(index, clear, DEFAULT_REPAIR, () => {
+      first ??= queries.mock.calls.length;
+      return Promise.resolve();
+    });
+    const repairing = queries.mock.calls.length;
+    queries.mockRestore();
+    expect(route.legs).toEqual(checked.legs);
+    expect(repairing).toBe(once);
+    expect(first).toBe(1);
+  });
+
+  test("the repaired route's legs are its whole check; those before the first detour are kept", async () => {
+    // Two legs clear of the shoal, then one through it.
+    const route = input([
+      [22.01, 60.005],
+      [22.05, 60.005],
+      [22.05, 60.015],
+      [22.01, 60.015]
+    ]);
+    const before = checkRoute(index, route, NOW).legs;
+    expect(before.map((l) => l.status)).toEqual(["ok", "ok", "fail"]);
+    const { repairs, route: repaired } = await repairRoute(index, route);
+    expect(repairs[0]?.waypoints.length).toBeGreaterThan(0);
+    const whole = checkRoute(index, input(repaired.coordinates), NOW).legs;
+    expect(repaired.legs).toEqual(whole);
+    expect(repaired.legs.slice(0, 2)).toEqual(before.slice(0, 2));
+  });
+
+  describe("a leg kept from the first check, its water levels read again", () => {
+    const merc = (p: LonLat) => toMercator(p[0], p[1]);
+    // The shoal index on one datum for heights and depths, a 6 m bridge across 22.02° E south
+    // of the shoal.
+    const bridged: ChartIndex = {
+      ...index,
+      catalogue: {
+        version: 1,
+        cells: [{ name: "T", edition: 1, update: 0, band: 5, verticalDatum: 3, soundingDatum: 3 }]
+      },
+      rules: new RuleIndex([
+        {
+          objectClass: "BRIDGE",
+          cellRef: 0,
+          clearance: 6,
+          geom: { type: "line", coords: [merc([22.02, 60.0]), merc([22.02, 60.008])] }
+        }
+      ])
+    };
+    // Under the bridge, then two legs clear of the shoal and one through it.
+    const coordinates: LonLat[] = [
+      [22.01, 60.005],
+      [22.05, 60.005],
+      [22.05, 60.015],
+      [22.01, 60.015]
+    ];
+    const level = (h: number): WaterLevel => ({ h, sigma: 0.1, source: "test" });
+    /** 4 m of air height and a 1 m margin: 5 m under the bridge. */
+    const tall = (low: () => number, high: () => number, at = coordinates): RouteCheckInput =>
+      input(at, {
+        vessel: { draft: 1.8, length: 12, beam: 4, airHeight: 4 },
+        dynamics: { ...DEFAULT_DYNAMICS, airMargin: 1 },
+        waterLevel: () => level(low()),
+        highWater: () => level(high())
+      });
+
+    test("high water rising while a later leg is repaired fails the leg under the bridge", async () => {
+      let high = 0.2;
+      let second = false;
+      const tallAt = tall(
+        () => 0,
+        () => high
+      );
+      const route: RouteCheckInput = {
+        ...tallAt,
+        waterLevel: (start, end, at) => {
+          second ||= at[0] === coordinates[1];
+          return tallAt.waterLevel(start, end, at);
+        }
+      };
+      expect(checkRoute(bridged, route, NOW).legs.map((l) => l.status)).toEqual([
+        "ok",
+        "ok",
+        "fail"
+      ]);
+      // The bridge's verdict is read at 0.2 m; from the second leg's check on, the water
+      // stands at 2 m.
+      second = false;
+      const { repairs, route: repaired } = await repairRoute(bridged, route, DEFAULT_REPAIR, () => {
+        if (second) {
+          high = 2;
+        }
+        return Promise.resolve();
+      });
+      expect(repairs[0]?.waypoints.length).toBeGreaterThan(0);
+      expect(repaired.legs[0]).toMatchObject({ status: "fail", flags: ["AIR_DRAFT"] });
+      const whole = checkRoute(
+        bridged,
+        tall(
+          () => 0,
+          () => high,
+          repaired.coordinates
+        ),
+        NOW
+      );
+      expect(repaired.legs).toEqual(whole.legs);
+    });
+
+    test("whichever level changes at whichever pause before the final check, the legs are the whole route's check at the levels after it (property)", async () => {
+      // The pauses of the pass over the legs: those of the whole repair less the final check's,
+      // which starts at the leg given waypoints, the third.
+      let all = 0;
+      const unchanged = await repairRoute(
+        bridged,
+        tall(
+          () => 0,
+          () => 0.2
+        ),
+        DEFAULT_REPAIR,
+        () => {
+          all++;
+          return Promise.resolve();
+        }
+      );
+      let final = 0;
+      await stepped(
+        legsSteps(
+          bridged,
+          tall(
+            () => 0,
+            () => 0.2,
+            unchanged.route.coordinates
+          ),
+          Date.parse(unchanged.route.legs[1]?.eta.end as string),
+          Infinity,
+          2
+        ),
+        () => {
+          final++;
+          return Promise.resolve();
+        }
+      );
+      const pass = all - final;
+      expect(pass).toBeGreaterThan(0);
+      await fc.assert(
+        fc.asyncProperty(
+          fc.nat(pass - 1),
+          fc.constantFrom("low" as const, "high" as const),
+          fc.constantFrom(-0.5, 0, 0.2, 2),
+          async (at, which, to) => {
+            const levels = { low: 0, high: 0.2 };
+            let pauses = 0;
+            const read = () =>
+              tall(
+                () => levels.low,
+                () => levels.high
+              );
+            const { route: repaired } = await repairRoute(bridged, read(), DEFAULT_REPAIR, () => {
+              if (pauses++ === at) {
+                levels[which] = to;
+              }
+              return Promise.resolve();
+            });
+            const whole = checkRoute(
+              bridged,
+              tall(
+                () => levels.low,
+                () => levels.high,
+                repaired.coordinates
+              ),
+              NOW
+            );
+            expect(repaired.legs).toEqual(whole.legs);
+          }
+        ),
+        { numRuns: 30 }
+      );
+    });
   });
 
   test("legs past the per-request limit are listed with a reason, not searched", async () => {

@@ -2,9 +2,9 @@ import type { Rect } from "../foundation/geo";
 import { tileKey, tileRange } from "../foundation/geo";
 import { monotonic } from "../foundation/time";
 import type { BlockReader } from "./block-reader";
-import { fileLost } from "./block-reader";
-import type { BlockSource, NodeColumns, NodeValues, StandIn } from "./node-store";
-import { NO_DATA, NodeStore } from "./node-store";
+import { fileLost, transientReadError } from "./block-reader";
+import type { BlockSource, NodeColumns, NodeFacts, NodeValues, StandIn } from "./node-store";
+import { NO_DATA, NodeStore, noFacts } from "./node-store";
 import type { BlockEntry, Summary } from "./pyramid-blocks";
 import { BYTES_PER_NODE, columnsOn, inflate, inflateSync } from "./pyramid-blocks";
 
@@ -34,29 +34,6 @@ export interface CacheOptions {
  */
 export const DEFAULT_CACHE: CacheOptions = { budgetBytes: 32 * 2 ** 20, syncBytes: 256 * 2 ** 10 };
 
-/**
- * Read errors that may pass: too many open files, a file busy on Windows, an interrupted read,
- * memory short for an inflate.
- */
-const TRANSIENT = new Set([
-  "ENOMEM",
-  "Z_MEM_ERROR",
-  "EMFILE",
-  "ENFILE",
-  "EBUSY",
-  "EAGAIN",
-  "EINTR",
-  "EIO",
-  "EPERM",
-  "EACCES"
-]);
-
-/** Whether `err` is a read error that may pass (TRANSIENT), not one of the file's bytes. */
-export function transientReadError(err: unknown): boolean {
-  const code = (err as NodeJS.ErrnoException | undefined)?.code;
-  return code !== undefined && TRANSIENT.has(code);
-}
-
 /** How long a block the system could not read waits before it is tried again, ms. */
 export const RETRY_MS = 5000;
 
@@ -76,6 +53,8 @@ interface Loaded {
   n: number;
   store: NodeStore;
   cols: NodeColumns;
+  /** Inflated bytes and the store's child index (`NodeStore.indexChildren`). */
+  bytes: number;
   used: number;
 }
 
@@ -271,6 +250,32 @@ export class BlockCache implements BlockSource {
     return j < 0 ? -1 : b.base + j;
   }
 
+  findAt(z: number, x: number, y: number, hint: number): number {
+    const b = this.block(this.keyOf(z, x, y));
+    if (!b) {
+      return -1;
+    }
+    if (hint >= b.base && hint < b.base + b.n) {
+      return hint;
+    }
+    const j = b.store.find(z, x, y);
+    return j < 0 ? -1 : b.base + j;
+  }
+
+  readInto(i: number, out: NodeValues, facts: NodeFacts): void {
+    const b = this.at(i);
+    if (!b) {
+      Object.assign(out, NO_DATA);
+      Object.assign(facts, noFacts());
+      return;
+    }
+    b.store.readInto(i - b.base, out, facts);
+    if (facts.west >= 0) {
+      facts.west += b.base;
+      facts.east += b.base;
+    }
+  }
+
   values(i: number): NodeValues {
     const b = this.at(i);
     return b ? b.store.values(i - b.base) : { ...NO_DATA };
@@ -380,13 +385,14 @@ export class BlockCache implements BlockSource {
       n: e.nodes,
       store,
       cols,
+      bytes: BYTES_PER_NODE * e.nodes + store.indexChildren(),
       used: ++this.clock
     };
     this.nextBase += e.nodes;
     this.retryAt.delete(e.key);
     this.loaded.set(e.key, b);
     this.byBase.push(b);
-    this.bytes += BYTES_PER_NODE * e.nodes;
+    this.bytes += b.bytes;
     this.loads++;
     this.changed.set(e.key, ++this.revision);
     if (this.bytes > this.opts.budgetBytes && this.trimming === undefined) {
@@ -475,7 +481,7 @@ export class BlockCache implements BlockSource {
       }
       this.loaded.delete(b.key);
       this.byBase.splice(this.byBase.indexOf(b), 1);
-      this.bytes -= BYTES_PER_NODE * b.n;
+      this.bytes -= b.bytes;
       this.changed.set(b.key, ++this.revision);
       if (this.last === b) {
         this.last = undefined;

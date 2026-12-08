@@ -3,7 +3,8 @@ import path from "path";
 import { tileKey } from "../../src/foundation/geo";
 import { readCellDirectory } from "../../src/ingest/cell-reader";
 import type { NodeValues } from "../../src/spatial/node-store";
-import { NodeStore } from "../../src/spatial/node-store";
+import { NodeStore, noFacts, UNINDEXED } from "../../src/spatial/node-store";
+import { DEFAULT_LAYOUT } from "../../src/spatial/pyramid-blocks";
 import { buildPyramid } from "../../src/spatial/pyramid-build";
 import { deserializePyramid, serializePyramid } from "../../src/spatial/store";
 import { FIXTURES } from "../helpers/fixture-index";
@@ -143,5 +144,96 @@ describe("the fixture pyramid, built and loaded", () => {
         }
       }
     }
+  });
+});
+
+/**
+ * What `readInto` reads of every stored tile of `store` that `readInto` and `find` disagree on,
+ * as text; empty when none. A split node's children's indices must be those `find` gives, or
+ * UNINDEXED; `indexed` counts the split nodes whose are known, by zoom.
+ */
+function readIntoFaults(store: NodeStore, indexed: Map<number, number> = new Map()): string[] {
+  const faults: string[] = [];
+  const v = { dMin: 0, sigmaD: 0, sigmaP: 0, flags: 0, cellRef: 0 };
+  const f = noFacts();
+  for (let z = store.minZoom; z <= store.leafZoom; z++) {
+    for (const [x, y, i] of store.entries(z)) {
+      store.readInto(i, v, f);
+      const fields = {
+        values: store.values(i),
+        split: store.isSplit(i),
+        surveySigma: store.surveySigma(i),
+        topoSigma: store.topoSigma(i),
+        bathyDMin: store.bathyDMinOf(i),
+        topoDMin: store.topoDMinOf(i)
+      };
+      const read = {
+        values: { ...v },
+        split: f.split,
+        surveySigma: f.surveySigma,
+        topoSigma: f.topoSigma,
+        bathyDMin: f.bathyDMin,
+        topoDMin: f.topoDMin
+      };
+      if (JSON.stringify(read) !== JSON.stringify(fields)) {
+        faults.push(`${z}/${x}/${y} read ${JSON.stringify(read)}`);
+      }
+      if (f.west === UNINDEXED || f.east === UNINDEXED) {
+        if (f.west !== f.east) {
+          faults.push(`${z}/${x}/${y} half indexed`);
+        }
+        continue;
+      }
+      indexed.set(z, (indexed.get(z) ?? 0) + 1);
+      const children = [
+        [2 * x, 2 * y, f.west],
+        [2 * x, 2 * y + 1, f.west + 1],
+        [2 * x + 1, 2 * y, f.east],
+        [2 * x + 1, 2 * y + 1, f.east + 1]
+      ] as const;
+      for (const [cx, cy, at] of children) {
+        if (
+          !f.split ||
+          store.find(z + 1, cx, cy) !== at ||
+          store.findAt(z + 1, cx, cy, at) !== at
+        ) {
+          faults.push(`${z}/${x}/${y} child ${cx},${cy} at ${at}`);
+        }
+      }
+    }
+  }
+  return faults;
+}
+
+describe("a node read whole (readInto)", () => {
+  test("reads what the accessors read, and a split node's children where find finds them", () => {
+    fc.assert(
+      fc.property(fc.array(addArb, { maxLength: 300 }), (adds) => {
+        const store = new NodeStore(MIN, LEAF);
+        adds.forEach((a) => store.add(a.z, a.x, a.y, a.v, a.split, a.survey));
+        const loaded = deserializePyramid(serializePyramid(store));
+        expect([...readIntoFaults(store), ...readIntoFaults(loaded)]).toEqual([]);
+      }),
+      { numRuns: 100 }
+    );
+  });
+
+  test("the fixture pyramid knows every split node's children but where they are in blocks", () => {
+    const features = ["FI4SYNTH", "FI5SYNTH"].flatMap(
+      (name, i) => readCellDirectory(path.join(FIXTURES, name), i).features
+    );
+    const built = buildPyramid(features, { minZoom: 12, leafZoom: 18 });
+    const loaded = deserializePyramid(serializePyramid(built));
+    const indexed = new Map<number, number>();
+    expect(readIntoFaults(loaded, indexed)).toEqual([]);
+    // The children of the resident zoom's split nodes are found in their blocks by tile.
+    const splits = new Map<number, number>();
+    for (let z = built.minZoom; z < built.leafZoom; z++) {
+      if (z !== DEFAULT_LAYOUT.residentZoom) {
+        splits.set(z, [...built.entries(z)].filter(([, , i]) => built.isSplit(i)).length);
+      }
+    }
+    expect(indexed).toEqual(splits);
+    expect([...splits.values()].every((n) => n > 0)).toBe(true);
   });
 });

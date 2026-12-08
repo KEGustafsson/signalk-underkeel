@@ -27,13 +27,26 @@ export interface Scoring {
   sigmaExtra: number;
 }
 
+/**
+ * Whether `r`, a part of a swept read (a corridor piece, a stretch, a span held to a strip), is
+ * not swept or dredged all through: the read is then unswept whatever the parts after it hold.
+ */
+const unsweptPart = (r: DepthResult): boolean => r.unswept !== false;
+
+/**
+ * The leg a–b's corridor `r` metres each side, read piece by piece. With `sweptOnly` the result
+ * says whether every piece is swept or dredged water all through (`unswept`); with
+ * `untilUnswept` as well the read ends at the first piece that is not, and the result holds the
+ * pieces read up to it: for a caller that reads `unswept` alone.
+ */
 export function* corridorSteps(
   index: ChartIndex,
   a: LonLat,
   b: LonLat,
   r: number,
   s: Scoring,
-  sweptOnly = false
+  sweptOnly = false,
+  untilUnswept = false
 ): Steps<LegDepth> {
   let unswept = false;
   let best: Omit<LegDepth, "work"> | undefined;
@@ -57,6 +70,9 @@ export function* corridorSteps(
       best = { result, ring };
     }
     yield;
+    if (sweptOnly && untilUnswept && unsweptPart(result)) {
+      break;
+    }
   }
   const leg = best as Omit<LegDepth, "work">;
   return {
@@ -77,14 +93,17 @@ export function* corridorSteps(
  * (`gap-strips.ts`): each stretch whose corridor lies inside a strip at the strip's depth, the
  * stretches between through the index, swept or dredged all through. Their corridors together
  * hold the leg's, each stretch's reaching `r` past its ends. Undefined when the leg passes
- * through no strip.
+ * through no strip. The read ends at the first stretch or span that is not swept all through,
+ * which makes the whole unswept; `untilUnswept` ends a stretch's own read at its first piece that
+ * is not, as `corridorSteps` takes it.
  */
 export function* bridgedSteps(
   index: ChartIndex,
   from: LonLat,
   to: LonLat,
   r: number,
-  s: Scoring
+  s: Scoring,
+  untilUnswept = false
 ): Steps<LegDepth | undefined> {
   const spans = stripSpans(index, from, to, r);
   if (spans.length === 0) {
@@ -98,16 +117,20 @@ export function* bridgedSteps(
   for (const span of [...spans, undefined]) {
     const end = span?.from ?? 1;
     if (end > done) {
-      const d = yield* corridorSteps(index, at(done), at(end), wide, s, true);
+      const d = yield* corridorSteps(index, at(done), at(end), wide, s, true, untilUnswept);
       parts.push(d);
-      if (d.result.unswept !== false) {
+      if (unsweptPart(d.result)) {
         return mergedDepth(parts);
       }
     }
     if (span) {
       const ring = corridorRing(at(span.from), at(span.to), wide);
-      parts.push({ ...heldDepth(index, ring, span, s), ring });
+      const held = { ...heldDepth(index, ring, span, s), ring };
+      parts.push(held);
       yield;
+      if (unsweptPart(held.result)) {
+        return mergedDepth(parts);
+      }
       done = span.to;
     }
   }
@@ -126,7 +149,7 @@ function mergedDepth(parts: LegDepth[]): LegDepth {
     flags |= p.result.flags;
     covered = Math.min(covered, p.result.coveredDMin);
     work += p.work;
-    unswept ||= p.result.unswept !== false;
+    unswept ||= unsweptPart(p.result);
     p.result.cellRefs.forEach((c) => cells.add(c));
     if (p.result.maxRisk > best.result.maxRisk) {
       best = p;

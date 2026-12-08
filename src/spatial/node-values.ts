@@ -111,3 +111,49 @@ export function surveyOnly(v: NodeValues, surveySigmaP: number): ChartPosition {
     topoDMin: Infinity
   };
 }
+
+/** A child index `NodeFacts` does not know: the child is looked up by its tile (`find`). */
+export const UNINDEXED = -2;
+
+/**
+ * A node's fields beside its values, as a walk reads them (`NodeStore.readInto`): with one
+ * lookup of the node's block, into one object the walk reuses.
+ */
+export interface NodeFacts {
+  split: boolean;
+  /** `surveySigmaP`; 0 for an index never handed out. */
+  surveySigma: number;
+  /** `topoSigmaP`; 0 for an index never handed out. */
+  topoSigma: number;
+  /** `bathyDMin`; Infinity for an index never handed out. */
+  bathyDMin: number;
+  /** `topoDMin`; Infinity for an index never handed out. */
+  topoDMin: number;
+  /** Node index of child (2x, 2y), or UNINDEXED; child (2x, 2y + 1) is the next index. */
+  west: number;
+  /** Node index of child (2x + 1, 2y), or UNINDEXED; child (2x + 1, 2y + 1) is the next index. */
+  east: number;
+}
+
+/** The facts of an index never handed out, for `readInto` to fill. */
+export function noFacts(): NodeFacts {
+  return {
+    split: false,
+    surveySigma: 0,
+    topoSigma: 0,
+    bathyDMin: Infinity,
+    topoDMin: Infinity,
+    west: UNINDEXED,
+    east: UNINDEXED
+  };
+}
+
+export function clearFacts(f: NodeFacts): void {
+  f.split = false;
+  f.surveySigma = 0;
+  f.topoSigma = 0;
+  f.bathyDMin = Infinity;
+  f.topoDMin = Infinity;
+  f.west = UNINDEXED;
+  f.east = UNINDEXED;
+}

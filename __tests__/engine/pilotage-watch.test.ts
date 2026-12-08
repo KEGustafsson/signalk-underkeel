@@ -4,7 +4,10 @@ import os from "os";
 import path from "path";
 import { parseConfig } from "../../src/config";
 import { DEFAULT_LOOKAHEAD } from "../../src/engine/lookahead";
+import { corridorSteps } from "../../src/engine/leg-depth";
 import { legAt, offset, ON_ROUTE, pilotageVerdict } from "../../src/engine/pilotage-watch";
+import { roomOf } from "../../src/engine/room";
+import { drain, sweptAt } from "../../src/engine/route-check";
 import type { LonLat } from "../../src/foundation/geo";
 import { PATHS } from "../../src/foundation/state";
 import type { IntegrityResult } from "../../src/model/integrity";
@@ -100,6 +103,8 @@ function server(route: LonLat[] | undefined) {
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
+/** A room measured within one check, however long it takes: for the tests of the verdict. */
+const WHOLE = Infinity;
 const fix = (sigmaPos: number, ok = true): IntegrityResult => ({
   sigmaPos,
   ok,
@@ -114,7 +119,7 @@ describe("the pilotage watch", () => {
 
   test("a swept leg's room, measured once on the chart index in use", async () => {
     const { app } = server(west);
-    const watch = new PilotageWatch(app as never);
+    const watch = new PilotageWatch(app as never, () => undefined, WHOLE);
     expect(watch.check(index, ON_LINE, 3, C)).toBeUndefined();
     await flush();
     const v = watch.check(index, ON_LINE, 3, C);
@@ -127,20 +132,58 @@ describe("the pilotage watch", () => {
     expect(watch.check(index, ON_LINE, 3, { least: 2.5, hull: 1.25 })).toBeUndefined();
   });
 
+  test("a room measured over several checks is the room measured in one, with no verdict meanwhile", async () => {
+    const { app } = server(west);
+    // One corridor piece read per check.
+    const watch = new PilotageWatch(app as never, () => undefined, 0);
+    watch.check(index, ON_LINE, 3, C);
+    await flush();
+    let checks = 1;
+    let v = watch.check(index, ON_LINE, 3, C);
+    const pending = [watch.pending];
+    while (v === undefined && checks < 200) {
+      checks++;
+      v = watch.check(index, ON_LINE, 3, C);
+      pending.push(watch.pending);
+    }
+    expect(checks).toBeGreaterThan(2);
+    expect(pending.slice(0, -1).every(Boolean)).toBe(true);
+    expect(watch.pending).toBe(false);
+    expect(v?.data.room).toBe(roomOf(index, west as [LonLat, LonLat], C.hull, [0, C.least]));
+  });
+
+  test("the swept test ends at the first piece not swept, with the answer of a full read", () => {
+    // About 1 km: two corridor pieces, the first reaching the channel's gap at 22.009–22.011° E.
+    const ends: [LonLat, LonLat] = [
+      [22.0005, CHANNEL_LAT],
+      [22.0195, CHANNEL_LAT]
+    ];
+    const full = drain(
+      corridorSteps(index, ends[0], ends[1], C.hull, { threshold: 0, sigmaExtra: 1 }, true)
+    );
+    const work = { n: 0 };
+    const swept = drain(sweptAt(index, ends, C.hull, work)(0));
+    expect([swept, full.result.unswept]).toEqual([false, true]);
+    expect(work.n).toBeGreaterThan(0);
+    expect(work.n).toBeLessThan(full.work);
+  });
+
   test("nothing without an active route, off it, or on a leg not in swept water", async () => {
-    const none = new PilotageWatch(server(undefined).app as never);
+    const none = new PilotageWatch(server(undefined).app as never, () => undefined, WHOLE);
     expect(none.check(index, ON_LINE, 3, C)).toBeUndefined();
     const across = new PilotageWatch(
       server([
         [22.006, CHANNEL_LAT],
         [22.014, CHANNEL_LAT]
-      ]).app as never
+      ]).app as never,
+      () => undefined,
+      WHOLE
     );
     across.check(index, [22.01, CHANNEL_LAT], 3, C);
     await flush();
     expect(across.check(index, [22.01, CHANNEL_LAT], 3, C)).toBeUndefined();
     const far: LonLat = [22.004, CHANNEL_LAT + 0.002];
-    const w = new PilotageWatch(server(west).app as never);
+    const w = new PilotageWatch(server(west).app as never, () => undefined, WHOLE);
     w.check(index, far, 3, C);
     await flush();
     expect(w.check(index, far, 3, C)).toBeUndefined();
@@ -157,7 +200,7 @@ describe("the pilotage watch", () => {
         }
       }
     };
-    const w = new PilotageWatch(app as never);
+    const w = new PilotageWatch(app as never, () => undefined, WHOLE);
     expect(w.check(index, ON_LINE, 3, C)).toBeUndefined();
     expect(loads).toBe(0);
   });
@@ -177,7 +220,7 @@ describe("the pilotage watch", () => {
         }
       }
     };
-    const w = new PilotageWatch(app as never, (m) => errors.push(m));
+    const w = new PilotageWatch(app as never, (m) => errors.push(m), WHOLE);
     const T = 1_000_000;
     w.check(index, ON_LINE, 3, C, T);
     await flush();
@@ -207,7 +250,7 @@ describe("the pilotage watch", () => {
     const line = (c: LonLat[]) => ({
       feature: { geometry: { type: "LineString", coordinates: c } }
     });
-    const w = new PilotageWatch(app as never, (m) => errors.push(m));
+    const w = new PilotageWatch(app as never, (m) => errors.push(m), WHOLE);
     const T = 1_000_000;
     w.check(index, ON_LINE, 3, C, T);
     href = "/resources/routes/b";
@@ -259,7 +302,8 @@ describe("the pilotage watch", () => {
         harness as never,
         "underkeel",
         () => config.lookahead,
-        () => undefined
+        () => undefined,
+        WHOLE
       );
       s.attach(monitor, () => index, clock);
       monitor.start();
@@ -299,7 +343,8 @@ describe("the pilotage watch", () => {
         app as never,
         "underkeel",
         () => opts,
-        () => undefined
+        () => undefined,
+        WHOLE
       );
       const NOW = Date.parse("2026-11-22T12:00:00Z");
       const at = (p: LonLat, sigma: number, t: number, ok = true) =>
@@ -339,6 +384,93 @@ describe("the pilotage watch", () => {
       expect(sent.at(-1)?.value.state).toBe("warn");
       s.stop();
       expect(sent.at(-1)?.value.message).toBe("UKC monitoring stopped");
+    });
+
+    test("while the next leg's room is measured, the warning stays as it was", async () => {
+      const route: LonLat[] = [...west, [22.0085, CHANNEL_LAT]];
+      const { app, sent } = server(route);
+      const opts = { ...DEFAULT_LOOKAHEAD, positionBuffer: 15 };
+      // One corridor piece read per tick.
+      const s = new PilotageService(
+        app as never,
+        "underkeel",
+        () => opts,
+        () => undefined,
+        0
+      );
+      const NOW = Date.parse("2026-11-22T12:00:00Z");
+      const at = (p: LonLat, t: number) =>
+        s.tick({
+          integrity: fix(7),
+          index,
+          position: { value: p, at: t },
+          hull: 1.25,
+          now: t,
+          mono: t
+        });
+      const own = () => sent.filter((d) => d.path === PATHS.pilotage);
+      at(ON_LINE, NOW);
+      await flush();
+      let t = NOW;
+      while (own().length === 0 && t < NOW + 200_000) {
+        at(ON_LINE, (t += 1000));
+      }
+      expect(own().at(-1)?.value.state).toBe("warn");
+      const sentBefore = own().length;
+      // On leg 2, 55 m past leg 1's end: its room is not measured yet.
+      at([22.008, CHANNEL_LAT], (t += 1000));
+      expect(s.watch.pending).toBe(true);
+      expect(own().length).toBe(sentBefore);
+      while (s.watch.pending && t < NOW + 400_000) {
+        at([22.008, CHANNEL_LAT], (t += 1000));
+      }
+      expect(own().at(-1)?.value.message).toMatch(/leg 2/);
+    });
+
+    test("back on a leg measured with no verdict, the warning clears while another leg's measure was left part done", async () => {
+      // Leg 1 swept, leg 2 swept, leg 3 across the channel's gap: not swept all through.
+      const route: LonLat[] = [...west, [22.0085, CHANNEL_LAT], [22.0125, CHANNEL_LAT]];
+      const GAP: LonLat = [22.01, CHANNEL_LAT];
+      const { app, sent } = server(route);
+      const opts = { ...DEFAULT_LOOKAHEAD, positionBuffer: 15 };
+      // One corridor piece read per tick.
+      const s = new PilotageService(
+        app as never,
+        "underkeel",
+        () => opts,
+        () => undefined,
+        0
+      );
+      const NOW = Date.parse("2026-11-22T12:00:00Z");
+      let t = NOW;
+      const at = (p: LonLat) =>
+        s.tick({
+          integrity: fix(7),
+          index,
+          position: { value: p, at: (t += 1000) },
+          hull: 1.25,
+          now: t,
+          mono: t
+        });
+      const own = () => sent.filter((d) => d.path === PATHS.pilotage);
+      /** Ticks at `p` until its leg's room is measured. */
+      const measure = (p: LonLat) => {
+        do {
+          at(p);
+        } while (s.watch.pending && t < NOW + 400_000);
+      };
+      at(GAP);
+      await flush();
+      measure(GAP);
+      expect(own().map((d) => d.value.state)).not.toContain("warn");
+      measure(ON_LINE);
+      expect(own().at(-1)?.value.state).toBe("warn");
+      // On leg 2 for one tick: its measure is left part done.
+      at([22.008, CHANNEL_LAT]);
+      expect(s.watch.pending).toBe(true);
+      at(GAP);
+      expect(s.watch.pending).toBe(false);
+      expect(own().at(-1)?.value).toMatchObject({ state: "normal" });
     });
   });
 });

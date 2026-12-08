@@ -4,7 +4,7 @@ import { parseQueryRequest } from "./api/query-request";
 import type { ApiReply, TileReply } from "./api/routes";
 import type { TileInputs, UkcTileChanges } from "./api/ukc-tile-changes";
 import type { PluginConfig } from "./config";
-import type { RouteQueue } from "./request-queue";
+import type { CallerQueue } from "./request-queue";
 import { queryUkc } from "./engine/query";
 import type { UkcTileCache } from "./engine/ukc-tile-cache";
 import type { UkcRect, UkcTileInput } from "./engine/ukc-tiles";
@@ -43,11 +43,14 @@ function unavailable(deps: QueryServiceDeps): ApiReply | undefined {
   return undefined;
 }
 
-/** Runs in `queue`, since a large polygon can take some milliseconds on the event loop. */
+/**
+ * Runs in `queue`, since a large polygon can take some milliseconds on the event loop; as a
+ * light job, so it runs beside a request whose work is in the request thread.
+ */
 export async function query(
   body: unknown,
   deps: QueryServiceDeps,
-  queue: RouteQueue,
+  queue: CallerQueue,
   client: AbortSignal
 ): Promise<ApiReply> {
   const parsed = parseQueryRequest(body);
@@ -67,7 +70,7 @@ export async function query(
   }
   const terms = vesselTerms(vessel, { waveHeight: deps.waveHeight() }, deps.config.dynamics);
   const index = deps.index as ChartIndex;
-  return await queue.run(client, () =>
+  return await queue.light(client, () =>
     Promise.resolve({
       status: 200,
       body: queryUkc(index, {

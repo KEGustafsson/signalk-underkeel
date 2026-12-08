@@ -13,7 +13,8 @@ import { planningApi } from "../src/planning-api";
 import type { PlanningBoxes } from "../src/planning-box";
 import { RequestThread } from "../src/request-thread";
 import type { RouteServiceDeps } from "../src/route-service";
-import { RequestQueue, routeCheck } from "../src/route-service";
+import { MAX_WAITING, RequestQueue, routeCheck } from "../src/route-service";
+import type { ApiReply } from "../src/api/routes";
 import { loadChartIndex, saveChartIndex } from "../src/spatial/chart-index";
 import { WaterLevelService } from "../src/water-level-service";
 import { fixtureIndex } from "./helpers/fixture-index";
@@ -344,7 +345,31 @@ const JOBS = {
       (await host.api.routeCheck(body, before.signal)).status
     ]);
   },
+  /**
+   * A session asked while the queue is full; then two sessions, the second asked while others
+   * fill the queue's places again (`queueing`).
+   */
+  async resumes(host: Host) {
+    const refused = await host.api.session(PARAMS, host.signal, () => Promise.resolve("ran"));
+    await queueing.cleared();
+    const first = await host.api.session(PARAMS, host.signal, async (s) => {
+      await queueing.fill();
+      return s.halfWidth;
+    });
+    await queueing.between();
+    const second = host.api.session(PARAMS, host.signal, (s) => Promise.resolve(s.halfWidth));
+    await queueing.asked();
+    return { refused, first, second: await second };
+  },
   notAFunction: 3
+};
+
+/** What `resumes` waits on between its sessions; a test sets them. */
+const queueing: Record<"cleared" | "fill" | "between" | "asked", () => Promise<void>> = {
+  cleared: () => Promise.resolve(),
+  fill: () => Promise.resolve(),
+  between: () => Promise.resolve(),
+  asked: () => Promise.resolve()
 };
 
 /** `stays` keeps its session until a test opens this. */
@@ -565,15 +590,22 @@ describe("a hosted job's session", () => {
     const w = world();
     const order: string[] = [];
     const run = w.deps.queue.run.bind(w.deps.queue);
-    w.deps.queue.run = (signal, work) =>
-      run(signal, async (s) => {
-        order.push("in");
-        try {
-          return await work(s);
-        } finally {
-          order.push("out");
-        }
-      });
+    w.deps.queue.run = (signal, work, share) =>
+      run(
+        signal,
+        async (s, away) => {
+          order.push("in");
+          try {
+            return await work(s, (job) => {
+              order.push("away");
+              return away(job);
+            });
+          } finally {
+            order.push("out");
+          }
+        },
+        share
+      );
     const r = await w.api.offload?.(job("twice", ROUTE), NEVER);
     expect(r).toEqual({
       ok: true,
@@ -584,8 +616,9 @@ describe("a hosted job's session", () => {
         second: { ok: true, value: "ok" }
       }
     });
-    // Two sessions and the check between them, then the session that threw.
-    expect(order).toEqual(["in", "out", "in", "out", "in", "out", "in", "out"]);
+    // Two sessions and the check between them, then the session that threw: each turn's work
+    // is in the request thread, so a query asked meanwhile need not wait for it.
+    expect(order).toEqual(Array.from({ length: 4 }, () => ["in", "away", "out"]).flat());
   });
 });
 
@@ -979,15 +1012,70 @@ describe("a hosted job", () => {
     expect(w.thread.state()).toBe("running");
   });
 
+  test("whose session is refused for a full queue is told when to ask again; once one had a turn, the next waits", async () => {
+    const w = world();
+    const gates: (() => void)[] = [];
+    const held: Promise<unknown>[] = [];
+    // A job of another caller that holds its place until released.
+    const hold = (): void => {
+      const opened = new Promise<void>((resolve) => gates.push(resolve));
+      held.push(w.deps.queue.run(NEVER, () => opened.then(() => ({ status: 200, body: null }))));
+    };
+    const release = async (): Promise<void> => {
+      gates.splice(0).forEach((open) => open());
+      await turns(20);
+    };
+    for (let i = 0; i <= MAX_WAITING; i++) {
+      hold();
+    }
+    queueing.cleared = release;
+    queueing.fill = () => {
+      for (let i = 0; i < MAX_WAITING; i++) {
+        hold();
+      }
+      return Promise.resolve();
+    };
+    // The first session ended: one of those runs and three wait; a fourth fills the places.
+    queueing.between = async () => {
+      await turns(20);
+      hold();
+    };
+    queueing.asked = async () => {
+      await turns(20);
+      await release();
+    };
+    const r = await w.api.offload?.(job("resumes"), NEVER);
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        refused: {
+          ok: false,
+          status: 503,
+          error: `busy: ${MAX_WAITING} requests are waiting; try again shortly`,
+          retryAfter: 2
+        },
+        first: { ok: true, value: expect.any(Number) },
+        second: { ok: true, value: expect.any(Number) }
+      }
+    });
+    expect((await Promise.all(held)).map((h) => (h as ApiReply).status)).toEqual(
+      Array.from({ length: 2 * MAX_WAITING + 2 }, () => 200)
+    );
+  });
+
   test("that ends with a session queued leaves the queue free, and the session never runs", async () => {
     const w = world();
     let turnsTaken = 0;
     const run = w.deps.queue.run.bind(w.deps.queue);
-    w.deps.queue.run = (signal, work) =>
-      run(signal, (s) => {
-        turnsTaken++;
-        return work(s);
-      });
+    w.deps.queue.run = (signal, work, share) =>
+      run(
+        signal,
+        (s, away) => {
+          turnsTaken++;
+          return work(s, away);
+        },
+        share
+      );
     expect(await w.api.offload?.(job("leaves"), NEVER)).toEqual({ ok: true, value: "left" });
     expect((await routeCheck(ROUTE, w.deps)).status).toBe(200);
     // The session that held the turn and the check: the one that waited was refused.
@@ -1047,11 +1135,15 @@ describe("a hosted job", () => {
     const w = world();
     let turnsTaken = 0;
     const run = w.deps.queue.run.bind(w.deps.queue);
-    w.deps.queue.run = (signal, work) =>
-      run(signal, (s) => {
-        turnsTaken++;
-        return work(s);
-      });
+    w.deps.queue.run = (signal, work, share) =>
+      run(
+        signal,
+        (s, away) => {
+          turnsTaken++;
+          return work(s, away);
+        },
+        share
+      );
     const nested = expect.stringMatching(/^asked from within a session's job: it would wait/);
     // Awaited by the job that holds the turn, either would wait for itself: here they would
     // not end, which is why this job is not run against the API on this thread.
@@ -1120,7 +1212,7 @@ describe("a hosted job", () => {
     }
     const sent = w.loops[0]?.sent.flatMap((m) =>
       m.t === "session" && m.admitted.ok
-        ? [[m.admitted.index.mount !== undefined, m.admitted.index.adjust?.length]]
+        ? [[m.admitted.index.mount !== undefined, m.admitted.index.adjust?.set.length]]
         : []
     );
     expect(sent).toEqual([

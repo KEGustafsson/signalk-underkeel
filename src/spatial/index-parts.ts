@@ -42,6 +42,7 @@ export function indexParts(b: BuiltIndex): IndexParts {
  */
 export function adoptIndex(p: IndexParts): ChartIndex {
   const pyramid = NodeStore.fromColumns(p.minZoom, p.leafZoom, p.cols);
+  pyramid.indexChildren();
   pyramid.cellCount = p.catalogue.cells.length;
   return {
     catalogue: p.catalogue,

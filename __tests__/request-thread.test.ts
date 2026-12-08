@@ -135,6 +135,32 @@ describe("work in the request thread", () => {
     expect(w.thread.state()).toBe("running");
   });
 
+  test("a route service marks the wait for the thread as away, so a query need not wait for it", async () => {
+    const w = fresh();
+    const marked: string[] = [];
+    const queue = w.deps.queue as RequestQueue;
+    const run = queue.run.bind(queue);
+    queue.run = (signal, job, share) =>
+      run(
+        signal,
+        (s, away) =>
+          job(s, (work) => {
+            marked.push("away");
+            return away(work);
+          }),
+        share
+      );
+    const body = route(FAIRWAY);
+    expect((await routeCheck(body, w.deps)).status).toBe(200);
+    expect((await routeRepair(body, w.deps)).status).toBe(200);
+    const window = { ...body, horizon: 3600, step: 1800 };
+    expect((await departureWindowReply(window, w.deps)).status).toBe(200);
+    expect(marked).toEqual(["away", "away", "away"]);
+    // Done on the server's thread, none is away.
+    expect((await routeCheck(body, w.inline)).status).toBe(200);
+    expect(marked).toHaveLength(3);
+  });
+
   test("the index goes to the thread once, and the living chart's soundings when they change", async () => {
     const w = fresh(fixtureIndex(), 3.6);
     const body = route([
@@ -144,8 +170,8 @@ describe("work in the request thread", () => {
     const first = await routeCheck(body, w.deps);
     await routeCheck(body, w.deps);
     const runs = () => (w.loops[0]?.sent ?? []).flatMap((m) => (m.t === "run" ? [m.index] : []));
-    expect(runs().map((r) => [r.mount !== undefined, r.adjust?.length])).toEqual([
-      [true, 0],
+    expect(runs().map((r) => [r.mount !== undefined, r.adjust])).toEqual([
+      [true, { full: true, set: [] }],
       [false, undefined]
     ]);
     // An own sounding of 1 m on the leg: the thread's answer takes it, as the inline one does.
@@ -156,22 +182,25 @@ describe("work in the request thread", () => {
     const lat = (60.0102 * Math.PI) / 180;
     const y = Math.floor(((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2) * n);
     const { tileKey } = await import("../src/foundation/geo");
+    const key = tileKey(z, x, y);
+    const values = { dMin: 1, sigmaD: 0.2, sigmaP: 5, flags: 0, cellRef: 0 };
     try {
-      store.adjustments.set(tileKey(z, x, y), {
-        dMin: 1,
-        sigmaD: 0.2,
-        sigmaP: 5,
-        flags: 0,
-        cellRef: 0
-      } as never);
+      store.adjustments.set(key, values as never);
       const sounded = await routeCheck(body, w.deps);
-      expect(runs()[2]?.adjust).toHaveLength(1);
+      // Only the key written goes, and the thread keeps the rest it holds.
+      expect(runs()[2]?.adjust).toEqual({ set: [[key, values]] });
       expect(sounded).toEqual(await routeCheck(body, w.inline));
       expect(sounded).not.toEqual(first);
+      store.adjustments.delete(key);
+      expect(await routeCheck(body, w.deps)).toEqual(first);
+      expect(runs()[3]?.adjust).toEqual({ set: [], drop: [key] });
+      store.adjustments.set(key, values as never);
     } finally {
       store.adjustments.clear();
     }
+    // Cleared, the map logs nothing from before: all of it goes, in place of what is held.
     expect(await routeCheck(body, w.deps)).toEqual(first);
+    expect(runs()[4]?.adjust).toEqual({ full: true, set: [] });
   });
 
   test("holds at most three indexes, the least recently used let go", async () => {

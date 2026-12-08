@@ -5,7 +5,8 @@ import type { CellInfo } from "./ingest/cells";
 import type { Bbox } from "./ingest/wfs";
 import type { HeldBox, PlanningBoxes } from "./planning-box";
 import type { Claim } from "./planning-held";
-import { carryAdjustments, holds, regionError } from "./planning-box";
+import { carryAdjustments, regionError } from "./planning-box";
+import { boxHolds, boxOf, onIndexInUse } from "./planning-in-use";
 import type { PlanningDefaults } from "./planning-defaults";
 import { planningDefaults } from "./planning-defaults";
 import { inRegion } from "./planning-levels";
@@ -14,14 +15,13 @@ import type { Raster } from "./planning-raster";
 import { offloadOver, snapshotOf } from "./planning-offload";
 import { sessionFor } from "./planning-session";
 import type { HostedJob } from "./request-thread-protocol";
+import type { Away, QueueShare } from "./request-queue";
 import type { RouteQueue, RouteServiceDeps } from "./route-service";
 import { pauseFor, routeCheck, vesselFor } from "./route-service";
 import type { ChartIndex } from "./spatial/chart-index";
 import { hullBuffer } from "./model/vessel";
 import type { SurveyResult } from "./planning-survey";
 import { corridorError, surveyOver } from "./planning-survey";
-import { growBbox } from "./spatial/build-box";
-import { MAX_CHART_BUFFER } from "./spatial/chart-position";
 
 /**
  * Planning API v1: the in-process interface signalk-route-planner searches against
@@ -99,8 +99,12 @@ export interface Session {
   pause(): Promise<void>;
 }
 
+/**
+ * A session's value, or why there is none. A refusal for a busy queue carries `retryAfter`, the
+ * seconds after which to ask again, as the REST services' `Retry-After` header does.
+ */
 export type SessionResult<T> =
-  { ok: true; value: T } | { ok: false; status: number; error: string };
+  { ok: true; value: T } | { ok: false; status: number; error: string; retryAfter?: number };
 
 /**
  * An index prepared for a region (`prepare`): the chart box around the vessel when it covers
@@ -270,6 +274,8 @@ export interface Admitted {
   params: SessionParams;
   /** Aborts when the caller's signal does or the plugin stops. */
   signal: AbortSignal;
+  /** Marks work awaited in the request thread, which the server's thread need not wait for. */
+  away: Away;
 }
 
 type Refused = Extract<SessionResult<never>, { ok: false }>;
@@ -298,14 +304,16 @@ function ready(d: RouteServiceDeps, p: SessionParams): Pick<Admitted, "index" | 
  * Admits a session over what `deps` gives now and runs `run` at its turn in the request queue:
  * 503 without an index, 400 for bad parameters, 422 without a draft. `run` gets the index and
  * the values checked at admission; with `atTurn`, those `deps` gives when the turn comes,
- * checked again, so a session that waited runs on the index in use then.
+ * checked again, so a session that waited runs on the index in use then. `share` is the
+ * queue's share it waits in, in place of the caller's own.
  */
 export async function admitted<T>(
   deps: () => RouteServiceDeps,
   params: SessionParams,
   signal: AbortSignal,
   run: (a: Admitted) => Promise<T>,
-  atTurn = false
+  atTurn = false,
+  share?: QueueShare
 ): Promise<SessionResult<T>> {
   const d = deps();
   // One copy at admission: the job, after its wait in the queue, uses the values checked.
@@ -316,17 +324,25 @@ export async function admitted<T>(
   }
   const scoped = AbortSignal.any([signal, d.queue.stopSignal]);
   let value: { v: T } | undefined;
-  const reply = await d.queue.run(scoped, async (s) => {
-    const now = atTurn ? deps() : d;
-    const at = atTurn ? ready(now, p) : first;
-    if ("ok" in at) {
-      return { status: at.status, body: { errors: [at.error] } };
-    }
-    value = { v: await run({ deps: now, ...at, params: p, signal: s }) };
-    return { status: 200, body: null };
-  });
-  return value && reply.status === 200
-    ? { ok: true, value: value.v }
+  const reply = await d.queue.run(
+    scoped,
+    async (s, away) => {
+      const now = atTurn ? deps() : d;
+      const at = atTurn ? ready(now, p) : first;
+      if ("ok" in at) {
+        return { status: at.status, body: { errors: [at.error] } };
+      }
+      value = { v: await run({ deps: now, ...at, params: p, signal: s, away }) };
+      return { status: 200, body: null };
+    },
+    share
+  );
+  if (value && reply.status === 200) {
+    return { ok: true, value: value.v };
+  }
+  const retry = Number(reply.headers?.["Retry-After"]);
+  return Number.isFinite(retry)
+    ? { ok: false, status: reply.status, error: errorOf(reply), retryAfter: retry }
     : { ok: false, status: reply.status, error: errorOf(reply) };
 }
 
@@ -336,44 +352,6 @@ function sessionOver(deps: () => RouteServiceDeps): PlanningApiV1["session"] {
     admitted(deps, params, signal, (a) =>
       job(sessionFor(a.deps, a.index, a.input, a.params, pauseFor(a.signal)))
     );
-}
-
-/** `box` less the band inside its edge where a query still reads past it. */
-const inside = (box: Bbox): Bbox => growBbox(box, -MAX_CHART_BUFFER / 1000);
-
-/** Whether the chart box `box` judges every query in `region` on the charts. */
-const boxHolds = (box: Bbox, region: Bbox): boolean => {
-  const b = inside(box);
-  return b[0] < b[2] && b[1] < b[3] && holds(b, region);
-};
-
-/** The box the index in use was built in: the box service's, else the one saved with it. */
-const boxOf = (d: RouteServiceDeps): Bbox | undefined => d.chartBox?.() ?? d.indexBox?.();
-
-const OFF_REGION = "the chart box around the vessel no longer covers the region; prepare it again";
-
-/**
- * The route services over the index in use, while it still covers `region`. `on` is what the
- * region was prepared on: the index, and the box it was built in, none for a whole index.
- * While that index is in use it serves the region whatever box is named: the box service
- * names a new box while the index built in it is not yet in use. Once another index is in
- * use, its box must hold the region, also when a whole index was prepared. The index is held
- * weakly: a region kept after its index was replaced does not keep that index in memory.
- */
-function onIndexInUse(
-  deps: () => RouteServiceDeps,
-  region: Bbox,
-  on: { index: WeakRef<ChartIndex>; box: Bbox | undefined }
-) {
-  return (): RouteServiceDeps => {
-    const d = deps();
-    if (d.index !== undefined && d.index === on.index.deref()) {
-      return d;
-    }
-    const now = boxOf(d);
-    const held = now === undefined ? on.box === undefined : boxHolds(now, region);
-    return held ? d : { ...d, index: undefined, indexReason: OFF_REGION };
-  };
 }
 
 const refused = (error: string): ApiReply => ({ status: 503, body: { errors: [error] } });
@@ -402,24 +380,30 @@ function onPlanningBox(
       get stopSignal() {
         return d.queue.stopSignal;
       },
-      run: (signal, job) =>
-        d.queue.run(signal, async (s) => {
-          const main = deps().index;
-          if (!claim.live || !held.begin()) {
-            return refused(RELEASED);
-          }
-          try {
-            if (!main) {
-              return refused(deps().indexReason ?? "no chart index loaded");
+      run: (signal, job, share) =>
+        d.queue.run(
+          signal,
+          async (s, away) => {
+            const main = deps().index;
+            if (!claim.live || !held.begin()) {
+              return refused(RELEASED);
             }
-            if (!carryAdjustments(main, held.index)) {
-              return refused("the living chart's soundings cannot be carried to the planning box");
+            try {
+              if (!main) {
+                return refused(deps().indexReason ?? "no chart index loaded");
+              }
+              if (!carryAdjustments(main, held.index)) {
+                return refused(
+                  "the living chart's soundings cannot be carried to the planning box"
+                );
+              }
+              return await job(s, away);
+            } finally {
+              held.end();
             }
-            return await job(s);
-          } finally {
-            held.end();
-          }
-        })
+          },
+          share
+        )
     };
     return {
       ...d,

@@ -192,40 +192,68 @@ describe("tile walk equality (property)", () => {
 
   test("stopping at certain land keeps every value but flags, σ and cells", () => {
     const risk = fc.record({ threshold: uniform(-1, 12), sigmaExtra: uniform(0.05, 1.5) });
-    let stopped = 0;
+    type Query = [
+      typeof footprintArb extends fc.Arbitrary<infer T> ? T : never,
+      typeof optionsArb extends fc.Arbitrary<infer T> ? T : never,
+      typeof risk extends fc.Arbitrary<infer T> ? T : never
+    ];
+    /** The queries' stopping walks checked against the full ones; how many stopped early. */
+    const stoppedIn = (c: Chart, queries: Query[]): number => {
+      const store = storeOf(c);
+      let n = 0;
+      for (const [f, opts, r] of queries) {
+        const geom = footprintGeom(ring(f));
+        const full = opts.chartPosition
+          ? minDepthOver(store, geom, { ...opts, risk: r })
+          : referenceMinDepthOver(store, geom, { ...opts, risk: r });
+        const fast = minDepthOver(store, geom, { ...opts, risk: r, stopWhenCertain: true });
+        const fields = (x: typeof full) => ({
+          dMin: x.dMin,
+          cellRef: x.cellRef,
+          coveredDMin: x.coveredDMin,
+          maxRisk: x.maxRisk,
+          riskTile: x.riskTile,
+          worst: x.worst
+        });
+        expect(fields(fast)).toEqual(fields(full));
+        expect(fast.flags & ~full.flags).toBe(0);
+        expect(fast.visits).toBeLessThanOrEqual(full.visits);
+        if (fast.visits < full.visits) {
+          n++;
+        } else {
+          expect(fast).toEqual(full);
+        }
+      }
+      return n;
+    };
+    // A walk that stops on every seed, pinned outside the property so its 60 runs stay random:
+    // a 100 m hull on land, with and without chart position.
+    const onLand: Chart = {
+      areas: [],
+      lands: [[22.01, 60.005, 22.02, 60.01]],
+      rocks: [],
+      zones: [],
+      gap: false,
+      adjust: []
+    };
+    const hull = { x: 0.5, y: 0.5, heading: 0, length: 100, beam: 20 };
+    const plain = { bufferMetres: 0, clearAbove: undefined, risk: undefined, chartOnly: false };
+    const certain = { threshold: 2, sigmaExtra: 0.3 };
+    expect(
+      stoppedIn(onLand, [
+        [hull, { ...plain, chartPosition: false }, certain],
+        [hull, { ...plain, chartPosition: true }, certain]
+      ])
+    ).toBe(2);
     fc.assert(
       fc.property(
         chart.map((c) => ({ ...c, lands: [...c.lands, c.areas[0]?.[0] ?? DOMAIN] })),
         fc.array(fc.tuple(footprintArb, optionsArb, risk), { minLength: 1, maxLength: 8 }),
         (c, queries) => {
-          const store = storeOf(c);
-          for (const [f, opts, r] of queries) {
-            const geom = footprintGeom(ring(f));
-            const full = opts.chartPosition
-              ? minDepthOver(store, geom, { ...opts, risk: r })
-              : referenceMinDepthOver(store, geom, { ...opts, risk: r });
-            const fast = minDepthOver(store, geom, { ...opts, risk: r, stopWhenCertain: true });
-            const fields = (x: typeof full) => ({
-              dMin: x.dMin,
-              cellRef: x.cellRef,
-              coveredDMin: x.coveredDMin,
-              maxRisk: x.maxRisk,
-              riskTile: x.riskTile,
-              worst: x.worst
-            });
-            expect(fields(fast)).toEqual(fields(full));
-            expect(fast.flags & ~full.flags).toBe(0);
-            expect(fast.visits).toBeLessThanOrEqual(full.visits);
-            if (fast.visits < full.visits) {
-              stopped++;
-            } else {
-              expect(fast).toEqual(full);
-            }
-          }
+          stoppedIn(c, queries);
         }
       ),
       { numRuns: 60 }
     );
-    expect(stopped).toBeGreaterThan(0);
   });
 });

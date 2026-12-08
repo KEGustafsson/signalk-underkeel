@@ -248,7 +248,50 @@ describe("graded walk equality (property)", () => {
   test("behind CATZOC B water the shadowed weights equal the 118913f walk's", () => {
     const at: LonLat = [W + SPAN_LON / 2, S + SPAN_LAT / 3];
     const north = (m: number): number => at[1] + m / 111195;
-    let shadowed = 0;
+    type Query = [Footprint, typeof optionsArb extends fc.Arbitrary<infer T> ? T : never];
+    /** The queries' walks checked against the reference; how many the shadow weighted. */
+    const shadowedIn = (edge: number, bank: number, depth: number, queries: Query[]): number => {
+      const store = buildPyramid(
+        [
+          coverage(DOMAIN),
+          quality([DOMAIN[0], DOMAIN[1], DOMAIN[2], north(edge)], 3),
+          quality([DOMAIN[0], north(edge), DOMAIN[2], DOMAIN[3]], 5),
+          area(DOMAIN, 15),
+          area([DOMAIN[0], north(bank), DOMAIN[2], north(bank + 100)], depth)
+        ],
+        { minZoom: 12, leafZoom: 18 }
+      );
+      let n = 0;
+      for (const [f, o] of queries) {
+        // Footprints within 100 m of `at`.
+        const near = { ...f, x: 0.5 + (f.x - 0.5) * 0.2, y: 1 / 3 + (f.y - 0.5) * 0.4 };
+        const geom = footprintGeom(ring(near));
+        const opts = {
+          ...o,
+          chartPosition: true,
+          risk: o.risk ?? { threshold: 2, sigmaExtra: 0.3 }
+        };
+        const got = minDepthOver(store, geom, opts);
+        n += got.riskTile?.chart?.shadow ? 1 : 0;
+        expect(got).toEqual(referenceGradedWalk(store, geom, opts));
+      }
+      return n;
+    };
+    // The shadowed case on every seed, pinned outside the property so its 30 runs stay random:
+    // B water to 100 m north of the footprint, then a bank in D water 300 m or 600 m north.
+    const hull = { x: 0.5, y: 0.5, heading: 0, length: 12, beam: 4, run: 50 };
+    const plain = {
+      bufferMetres: 0,
+      clearAbove: undefined,
+      risk: undefined,
+      chartOnly: false,
+      stopWhenCertain: false
+    };
+    const pinned = [
+      shadowedIn(100, 300, 0, [[hull, plain]]),
+      shadowedIn(100, 600, 2, [[hull, plain]])
+    ];
+    expect(pinned).toEqual([1, 1]);
     fc.assert(
       fc.property(
         uniform(0, 400),
@@ -256,34 +299,11 @@ describe("graded walk equality (property)", () => {
         uniform(-2, 3),
         fc.array(fc.tuple(footprintArb, optionsArb), { minLength: 1, maxLength: 6 }),
         (edge, bank, depth, queries) => {
-          const store = buildPyramid(
-            [
-              coverage(DOMAIN),
-              quality([DOMAIN[0], DOMAIN[1], DOMAIN[2], north(edge)], 3),
-              quality([DOMAIN[0], north(edge), DOMAIN[2], DOMAIN[3]], 5),
-              area(DOMAIN, 15),
-              area([DOMAIN[0], north(bank), DOMAIN[2], north(bank + 100)], depth)
-            ],
-            { minZoom: 12, leafZoom: 18 }
-          );
-          for (const [f, o] of queries) {
-            // Footprints within 100 m of `at`.
-            const near = { ...f, x: 0.5 + (f.x - 0.5) * 0.2, y: 1 / 3 + (f.y - 0.5) * 0.4 };
-            const geom = footprintGeom(ring(near));
-            const opts = {
-              ...o,
-              chartPosition: true,
-              risk: o.risk ?? { threshold: 2, sigmaExtra: 0.3 }
-            };
-            const got = minDepthOver(store, geom, opts);
-            shadowed += got.riskTile?.chart?.shadow ? 1 : 0;
-            expect(got).toEqual(referenceGradedWalk(store, geom, opts));
-          }
+          shadowedIn(edge, bank, depth, queries);
         }
       ),
       { numRuns: 30 }
     );
-    expect(shadowed).toBeGreaterThan(0);
   });
 });
 

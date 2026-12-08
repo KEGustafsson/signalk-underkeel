@@ -1,6 +1,29 @@
 import type { Bbox } from "./ingest/wfs";
 import type { ChartIndex } from "./spatial/chart-index";
-import type { HeldBox } from "./planning-box";
+
+/** A built planning index and the region its queries are judged on the charts in. */
+export interface HeldBox {
+  /** The region asked for: every query whose corridor lies in it reads charted tiles. */
+  readonly region: Bbox;
+  /** The box the index was built in: the region grown by the chart position reach. */
+  readonly bbox: Bbox;
+  /**
+   * A corridor's boxes, when one was asked for: the index judges queries on the charts in
+   * them alone, and in `region` (their box) past them reads no coverage.
+   */
+  readonly parts: readonly Bbox[] | undefined;
+  readonly index: ChartIndex;
+  /** False once released: its index is no longer the one held. */
+  readonly live: boolean;
+  /**
+   * Counts a job reading the index from its turn in the request queue to its end; false once
+   * released. A new build waits for every counted job to end before it replaces the files.
+   */
+  begin(): boolean;
+  end(): void;
+  /** A prepared handle over the index (`Claim`). */
+  claim(): Claim;
+}
 
 /** A planning index held, its readers counted, and the waits planning jobs make. */
 

@@ -56,13 +56,14 @@ type Measured = Pick<BoxJobDeps, "config" | "index" | "cellsDir">;
 export function boxMeasure(
   deps: Measured,
   bbox: Bbox,
-  parts?: readonly Bbox[]
+  parts?: readonly Bbox[],
+  listed?: ListedCells
 ): { km2: number; wfs: boolean; corridor: boolean } {
   const wfs = "url" in deps.config;
   // The cells the build reads: those of the index in use, and any S-57 cell in cellsDir now.
   const cells =
     deps.index()?.catalogue.cells.some((c) => !isAdvisorySource(c.source)) === true ||
-    (parts !== undefined && cellSources(deps.cellsDir).length > 0);
+    (parts !== undefined && (listed?.of(deps.cellsDir) ?? cellSources(deps.cellsDir)).length > 0);
   const corridor = parts !== undefined && wfs && !cells;
   const km2 = corridor ? parts.reduce((sum, p) => sum + bboxKm2(p), 0) : bboxKm2(bbox);
   return { km2, wfs, corridor };
@@ -88,9 +89,10 @@ export function tooLarge(
   deps: Measured,
   maxKm2: number,
   bbox: Bbox,
-  parts?: readonly Bbox[]
+  parts?: readonly Bbox[],
+  listed?: ListedCells
 ): string | undefined {
-  const { km2, wfs, corridor } = boxMeasure(deps, bbox, parts);
+  const { km2, wfs, corridor } = boxMeasure(deps, bbox, parts, listed);
   if (km2 > maxKm2) {
     return `the planning box would be ${Math.round(km2)} km²${corridor ? " in its corridor" : " with its reach"}; at most ${Math.round(maxKm2)} km² on this machine`;
   }
@@ -110,4 +112,61 @@ export function covers(
 ): boolean {
   const have = held.parts ?? [held.region];
   return (parts ?? [region]).every((p) => have.some((q) => holds(q, p)));
+}
+
+/**
+ * The chart cells as a `prepare` call's loop last listed them (`cellSources`), so its checks
+ * while it waits for the chart box list them once (`turn` starts each pass of the loop). Before
+ * a build starts the caller drops a list read in an earlier pass (`dropStale`) and checks again,
+ * so a build is measured by the cells there then.
+ */
+export class ListedCells {
+  private list: string[] | undefined;
+  private passes = 0;
+  private readAt = 0;
+
+  turn(): void {
+    this.passes++;
+  }
+
+  of(cellsDir: string | undefined): string[] {
+    if (!this.list) {
+      this.list = cellSources(cellsDir);
+      this.readAt = this.passes;
+    }
+    return this.list;
+  }
+
+  /** Drops a list read in an earlier pass; true when there was one. */
+  dropStale(): boolean {
+    const stale = this.list !== undefined && this.readAt !== this.passes;
+    if (stale) {
+      this.list = undefined;
+    }
+    return stale;
+  }
+}
+
+/**
+ * Why a planning box of `bbox` (or `parts`) over `deps` is not built at `maxKm2`: 413 too
+ * large, 503 when the chart cells cannot be read (their area, held to the cap, is then unknown).
+ */
+export function sizeRefusal(
+  deps: Measured,
+  maxKm2: number,
+  bbox: Bbox,
+  parts: readonly Bbox[] | undefined,
+  listed?: ListedCells
+): { ok: false; status: number; error: string } | undefined {
+  let why: string | undefined;
+  try {
+    why = tooLarge(deps, maxKm2, bbox, parts, listed);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 503,
+      error: `the chart cells could not be read: ${(err as Error).message}`
+    };
+  }
+  return why === undefined ? undefined : { ok: false, status: 413, error: why };
 }

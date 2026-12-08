@@ -1,148 +1,37 @@
 import { float32AtMost } from "../foundation/float32";
 import { tileKey } from "../foundation/geo";
-import type { ChartPosition, NodeValues } from "./node-values";
-import { FLAGS, NO_DATA, surveyOnly } from "./node-values";
+import type { Level } from "./node-levels";
+import {
+  appendKey,
+  emptyLevel,
+  indexLevel,
+  NO_CHILDREN,
+  nodeAt,
+  sortLevel,
+  unpackChildren
+} from "./node-levels";
+import type { BlockSource, StandIn } from "./block-source";
+import { AdjustmentMap } from "./adjustment-map";
+import type { ChartPosition, NodeFacts, NodeValues } from "./node-values";
+import { clearFacts, FLAGS, NO_DATA, surveyOnly } from "./node-values";
 
-export type { ChartPosition, NodeValues } from "./node-values";
-export { combine, EMPTY, FLAGS, flagNames, joinPosition, NO_DATA, surveyOnly } from "./node-values";
-
-/**
- * The living-chart cells of a store. Every write bumps `revision` in the same
- * call, so a cache of tiles drawn from them can tell that one may have
- * changed without comparing every cell. Values are replaced, never changed
- * in place.
- */
-export class AdjustmentMap extends Map<number, NodeValues> {
-  revision = 0;
-
-  override set(key: number, value: NodeValues): this {
-    this.revision++;
-    return super.set(key, value);
-  }
-
-  override delete(key: number): boolean {
-    this.revision++;
-    return super.delete(key);
-  }
-
-  override clear(): void {
-    this.revision++;
-    super.clear();
-  }
-}
+export type { BlockSource, StandIn } from "./block-source";
+export { AdjustmentMap } from "./adjustment-map";
+export type { ChartPosition, NodeFacts, NodeValues } from "./node-values";
+export {
+  combine,
+  EMPTY,
+  FLAGS,
+  flagNames,
+  joinPosition,
+  NO_DATA,
+  noFacts,
+  surveyOnly,
+  UNINDEXED
+} from "./node-values";
 
 /** Zoom of living-chart cells (plan §4.13), capped at the leaf zoom. */
 export const ADJUST_ZOOM = 18;
-
-/**
- * One zoom level's tiles: tile keys and their node indices, searched by
- * bisection once sorted by key. A Map per level cost about 65 bytes of heap
- * per node and V8 refuses one beyond 16.7 M entries; these cost 12, and a
- * loaded level only the 8 of its key.
- */
-interface Level {
-  keys: Float64Array;
-  /** Node index per key; undefined when key j belongs to node `offset + j`. */
-  nodes: Int32Array | undefined;
-  offset: number;
-  n: number;
-  /** Keys were added in increasing order, so `keys[0..n)` can be bisected. */
-  sorted: boolean;
-}
-
-const emptyLevel = (): Level => ({
-  keys: new Float64Array(0),
-  nodes: new Int32Array(0),
-  offset: 0,
-  n: 0,
-  sorted: true
-});
-
-const nodeAt = (level: Level, j: number): number =>
-  level.nodes ? (level.nodes[j] as number) : level.offset + j;
-
-function append(level: Level, key: number, node: number): void {
-  if (level.n === level.keys.length || !level.nodes) {
-    const keys = new Float64Array(Math.max(16, level.n * 2));
-    const nodes = new Int32Array(keys.length);
-    keys.set(level.keys.subarray(0, level.n));
-    for (let j = 0; j < level.n; j++) {
-      nodes[j] = nodeAt(level, j);
-    }
-    Object.assign(level, { keys, nodes, offset: 0 });
-  }
-  if (level.n > 0 && !(key > (level.keys[level.n - 1] as number))) {
-    level.sorted = false;
-  }
-  level.keys[level.n] = key;
-  (level.nodes as Int32Array)[level.n] = node;
-  level.n++;
-}
-
-/** Orders the level by key; of a tile added more than once the last add stays, as in a Map. */
-function sortLevel(level: Level): void {
-  const order = Array.from({ length: level.n }, (_, j) => j).sort(
-    (a, b) => (level.keys[a] as number) - (level.keys[b] as number) || a - b
-  );
-  const keys = new Float64Array(level.n);
-  const nodes = new Int32Array(level.n);
-  let n = 0;
-  for (const j of order) {
-    const key = level.keys[j] as number;
-    n = n > 0 && keys[n - 1] === key ? n - 1 : n;
-    keys[n] = key;
-    nodes[n] = nodeAt(level, j);
-    n++;
-  }
-  Object.assign(level, { keys, nodes, offset: 0, n, sorted: true });
-}
-
-/**
- * What a split node at a block store's cut zoom stands for while the block
- * holding its subtree is not loaded: with its own values (the subtree's
- * shallowest depth, widest σ and every flag) these bound what any query
- * over the subtree could read from it (`pyramid.ts`, `tile-walk.ts`).
- */
-export interface StandIn {
-  /** Shallowest dMin of the leaves under the node without NO_DEPTH; Infinity when none. */
-  covered: number;
-  /** Narrowest σD of those leaves. */
-  sigmaDMin: number;
-}
-
-/**
- * The nodes finer than `cutZoom` of a store read from a file block by block
- * (`block-cache.ts`). Node indices it hands out are never reused, so one
- * held past an eviction reads as NO_DATA rather than as another tile.
- */
-export interface BlockSource {
-  readonly cutZoom: number;
-  readonly blockZoom: number;
-  /** Bumped whenever a block is loaded or dropped. */
-  readonly revision: number;
-  /** Tile keys at `blockZoom` of the blocks loaded or dropped after `revision`. */
-  changedSince(revision: number): number[];
-  /** How many times a query reached a block of the file and did not get it. */
-  readonly misses: number;
-  /** How many times a block was set aside, to read as its stand-ins, because its read failed. */
-  readonly failures: number;
-  /** Whether a block is too large to read where a query reaches it, so loads behind it. */
-  readonly deferred: boolean;
-  find(z: number, x: number, y: number): number;
-  values(i: number): NodeValues;
-  /** `values(i)` written into `out`, which it returns. */
-  valuesInto(i: number, out: NodeValues): NodeValues;
-  isSplit(i: number): boolean;
-  surveySigma(i: number): number;
-  topoSigma(i: number): number;
-  bathyDMin(i: number): number;
-  topoDMin(i: number): number;
-  /** For split node i at (cutZoom, x, y): undefined once its block is loaded, else its stand-in. */
-  standIn(i: number, x: number, y: number): StandIn | undefined;
-  /** Whether a block in the file holding part of tile (z, x, y)'s subtree is not loaded. */
-  unloadedUnder(z: number, x: number, y: number): boolean;
-  entries(z: number): Generator<[number, number, number]>;
-}
 
 /** The columns `NodeStore.fromColumns` adopts, one entry per node; `key` is the tileKey. */
 export interface NodeColumns {
@@ -197,6 +86,8 @@ export class NodeStore {
   /** Nodes in this store's own columns. */
   private own = 0;
   private source: BlockSource | undefined;
+  /** Each node's children's indices, packed (`indexChildren`); undefined until indexed. */
+  private kids: Uint32Array | undefined;
   dMin = new Float64Array(1024);
   sigmaD = new Float32Array(1024);
   sigmaP = new Float32Array(1024);
@@ -401,8 +292,77 @@ export class NodeStore {
     this.flags[i] = v.flags;
     this.cellRef[i] = v.cellRef;
     this.split[i] = split ? 1 : 0;
-    append(level, tileKey(z, x, y), i);
+    appendKey(level, tileKey(z, x, y), i);
     return i;
+  }
+
+  /**
+   * Records where each split node's children are, so a walk reads them without a lookup
+   * (`readInto`, `findAt`); returns the bytes it holds. One pass over the store's own columns,
+   * for a store made of columns in file order (`fromColumns`) and not yet indexed, else 0. A
+   * node whose four children are not all stored where that order puts them, or lie too far
+   * apart to pack, stays UNINDEXED and its children are looked up by tile.
+   */
+  indexChildren(): number {
+    if (this.kids !== undefined || this.levels.some((l) => l.nodes !== undefined || !l.sorted)) {
+      return 0;
+    }
+    const last = this.levels[this.levels.length - 1] as Level;
+    const kids = new Uint32Array(last.offset).fill(NO_CHILDREN);
+    for (let k = 0; k + 1 < this.levels.length; k++) {
+      indexLevel(
+        this.levels[k] as Level,
+        this.levels[k + 1] as Level,
+        this.minZoom + k,
+        this.split,
+        kids
+      );
+    }
+    this.kids = kids;
+    return kids.byteLength;
+  }
+
+  /**
+   * `find`, for a tile whose node index a walk took from its parent's facts (`readInto`):
+   * `hint`, or UNINDEXED to look it up. A block's node is answered with the same block lookup
+   * `find` makes, so the cache counts the read alike.
+   */
+  findAt(z: number, x: number, y: number, hint: number): number {
+    if (hint < 0) {
+      return this.find(z, x, y);
+    }
+    if (this.source !== undefined && z > this.source.cutZoom) {
+      return this.source.findAt(z, x, y, hint);
+    }
+    return hint;
+  }
+
+  /**
+   * Node i's values into `out` and its other fields into `facts`, with one lookup of its block:
+   * what `valuesInto`, `isSplit`, `surveySigma`, `topoSigma`, `bathyDMinOf` and `topoDMinOf`
+   * return, and where its children are when the store is indexed (`indexChildren`).
+   */
+  readInto(i: number, out: NodeValues, facts: NodeFacts): void {
+    if (!(i >= 0 && i < this.own)) {
+      if (this.source) {
+        this.source.readInto(i, out, facts);
+        return;
+      }
+      Object.assign(out, NO_DATA);
+      clearFacts(facts);
+      return;
+    }
+    out.dMin = this.dMin[i] as number;
+    out.sigmaD = this.sigmaD[i] as number;
+    out.sigmaP = this.sigmaP[i] as number;
+    out.flags = this.flags[i] as number;
+    out.cellRef = this.cellRef[i] as number;
+    facts.split = this.split[i] === 1;
+    facts.surveySigma = this.surveySigmaP[i] as number;
+    facts.topoSigma = this.topoSigmaP[i] as number;
+    facts.bathyDMin = this.bathyDMin[i] as number;
+    facts.topoDMin = this.topoDMin[i] as number;
+    unpackChildren(this.kids?.[i] ?? NO_CHILDREN, facts);
   }
 
   /** Node index of tile (z, x, y), or -1 when it was never stored. */

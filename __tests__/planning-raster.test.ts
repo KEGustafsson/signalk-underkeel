@@ -278,6 +278,117 @@ describe("sessionRaster", () => {
   });
 });
 
+describe("a raster kept and the living chart's soundings", () => {
+  const base = fixtureIndex();
+  const store = base.pyramid;
+  const SIDE = 12;
+  const b = blockAt(base, ROCK, SIDE);
+  const sounding = { dMin: 2, sigmaD: 0.3, sigmaP: 3, flags: FLAGS.LIVECHART_ADJUSTED, cellRef: 0 };
+  // At zoom 18 a living-chart cell is a raster cell.
+  const keyAt = (dx: number, dy: number): number => tileKey(store.adjustZoom, b.x0 + dx, b.y0 + dy);
+  const same = (a: Raster, c: Raster): boolean =>
+    Buffer.from(a.cells).equals(Buffer.from(c.cells)) &&
+    Buffer.from(a.flags).equals(Buffer.from(c.flags)) &&
+    JSON.stringify(a.flagSets) === JSON.stringify(c.flagSets);
+
+  afterEach(() => store.adjustments.clear());
+
+  test("a kept block serves while the soundings that meet it stay; one meeting it paints it again", () => {
+    expect(store.adjustZoom).toBe(store.leafZoom);
+    const kept = { ...base };
+    const first = sessionRaster(kept, input(), WINDOW, b);
+    expect(first.work).toBeGreaterThan(QUERY_WORK);
+    // Two cells off the block: it does not meet it.
+    store.adjustments.set(keyAt(-2, 3), sounding);
+    const off = sessionRaster(kept, input(), WINDOW, b);
+    expect(off.work).toBe(QUERY_WORK);
+    expect(off.cells).toBe(first.cells);
+    // The cell beside it meets it at the edge: those cells ask the exact check.
+    store.adjustments.set(keyAt(-1, 3), sounding);
+    const edge = sessionRaster(kept, input(), WINDOW, b);
+    expect(edge.work).toBeGreaterThan(QUERY_WORK);
+    expect(same(edge, sessionRaster({ ...base }, input(), WINDOW, b))).toBe(true);
+    expect(same(edge, first)).toBe(false);
+    // Another value at a cell it met: still where it was.
+    store.adjustments.set(keyAt(-1, 3), { ...sounding, dMin: 1 });
+    expect(sessionRaster(kept, input(), WINDOW, b).cells).toBe(edge.cells);
+    // Cleared, the map logs nothing from before: the cells that meet it are compared whole.
+    store.adjustments.clear();
+    const cleared = sessionRaster(kept, input(), WINDOW, b);
+    expect(cleared.work).toBeGreaterThan(QUERY_WORK);
+    expect(same(cleared, first)).toBe(true);
+    store.adjustments.set(keyAt(-2, 3), sounding);
+    store.adjustments.clear();
+    expect(sessionRaster(kept, input(), WINDOW, b).cells).toBe(cleared.cells);
+    // As many meet it as before, but others.
+    store.adjustments.set(keyAt(-1, 3), sounding);
+    const one = sessionRaster(kept, input(), WINDOW, b);
+    store.adjustments.clear();
+    store.adjustments.set(keyAt(SIDE, 8), sounding);
+    const other = sessionRaster(kept, input(), WINDOW, b);
+    expect(other.work).toBeGreaterThan(QUERY_WORK);
+    expect(same(other, one)).toBe(false);
+  });
+
+  type Change = (
+    | { t: "set"; dx: number; dy: number; d: number }
+    | { t: "delete"; dx: number; dy: number }
+    | { t: "clear" }
+  ) & { look: boolean };
+  // Cells in and around the block, two deep beyond each edge.
+  const near = fc.integer({ min: -2, max: SIDE + 1 });
+  const look = fc.boolean();
+  const change: fc.Arbitrary<Change> = fc.oneof(
+    {
+      weight: 6,
+      arbitrary: fc.record({
+        t: fc.constant("set" as const),
+        dx: near,
+        dy: near,
+        d: fc.nat(4),
+        look
+      })
+    },
+    {
+      weight: 4,
+      arbitrary: fc.record({ t: fc.constant("delete" as const), dx: near, dy: near, look })
+    },
+    { weight: 1, arbitrary: fc.record({ t: fc.constant("clear" as const), look }) }
+  );
+
+  test("the raster served is the one painted afresh, however the soundings change (property)", () => {
+    let served = 0;
+    fc.assert(
+      fc.property(fc.array(change, { minLength: 1, maxLength: 12 }), (changes) => {
+        // Each sequence from no soundings and nothing kept: a new index object keeps none.
+        store.adjustments.clear();
+        const kept = { ...base };
+        for (const c of changes) {
+          if (c.t === "set") {
+            store.adjustments.set(keyAt(c.dx, c.dy), { ...sounding, dMin: c.d });
+          } else if (c.t === "delete") {
+            store.adjustments.delete(keyAt(c.dx, c.dy));
+          } else {
+            store.adjustments.clear();
+          }
+          // Asked after some changes only, so a clear and the writes after it are read at once.
+          if (c.look || c === changes[changes.length - 1]) {
+            const got = sessionRaster(kept, input(), WINDOW, b);
+            served += got.work === QUERY_WORK ? 1 : 0;
+            if (!same(got, sessionRaster({ ...base }, input(), WINDOW, b))) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }),
+      { numRuns: 100 }
+    );
+    // Kept blocks were served, not only painted.
+    expect(served).toBeGreaterThan(50);
+  });
+});
+
 describe("a raster kept and the depth blocks loaded", () => {
   const base = fixtureIndex();
   const FILE = serializePyramid(base.pyramid, { residentZoom: 15, blockZoom: 13 });

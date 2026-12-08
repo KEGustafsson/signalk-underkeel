@@ -4,6 +4,54 @@ All notable changes to signalk-underkeel are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Chart position walks (route checks, planning sessions, the look-ahead) are faster, for the
+  same answers and the same work. A walk reads each tile's node with one lookup of its block,
+  goes to a split tile's children by an index each block makes when it loads (about 3 bytes per
+  node, counted in the 32 MB block budget) instead of a search, and the survey shadow reuses the
+  walk's footprint layout and makes no objects per tile. On 3 000 corridor footprints over a
+  synthetic chart on a Jetson Orin a walk takes 40–44 µs where it took 58–60 µs.
+- An index whose rules hold a wide area (a restricted area of an overview cell) loads without
+  holding the server's thread: an area meeting more than 64 of the rule grid's 2 km cells is
+  tested by its bounds on each lookup instead of being filed under every cell. A 600 km square
+  area took 70–120 ms and 15–20 MB of heap to index; it now takes under 1 ms and no grid.
+- The pilotage watch no longer measures a leg's room inside one look-ahead tick: a tick reads no
+  further corridor piece once 20 ms have passed, going on at the next, and leaves the pilotage
+  notification as it was while the leg the boat is on is measured; each swept test stops at the
+  first corridor piece, or span held to a fairway gap strip, that is not swept. The room is the
+  same; on a long swept leg its verdict can come a few seconds after the boat reaches the leg.
+  Back on a leg already measured, a measure of another leg left part done no longer keeps an
+  earlier warning up.
+- `POST /route-repair` lets other work in after each corridor query of its first check of each
+  leg, where it checked every leg at once, and checks the repaired route again from the first
+  leg whose first check it does not keep. It keeps the first checks of the legs before the first
+  leg given waypoints, up to the first leg that read a stand-in of a depth block loading behind
+  or whose water levels (the low water, and the high water a bridge's clearance is held to) read
+  otherwise at the end of the repair; it keeps none when a living-chart sounding was written or
+  a depth block read failed during the request. A route with no leg to repair, all its checks
+  kept, is read once instead of twice.
+- A planning raster kept for a session is painted again only when a living-chart sounding that
+  meets its block changed, where any sounding anywhere on the index dropped every kept block.
+  The living-chart cells a kept block met count against the 32 MiB kept per index, 64 bytes each;
+  the block kept last stays even when it alone counts more.
+  The request thread and a planning box are sent only the soundings written since they last took
+  them, not every one each time one changes.
+- `POST /query` no longer waits for a route check, repair, departure window or planner session
+  whose work runs in the request thread: it runs beside it. Behind work on the server's thread
+  it still waits its turn.
+- A planner's job running in the request thread (`offload`) is no longer refused `busy` on a
+  later session because four other requests queued meanwhile: once one of its sessions had a
+  turn, the next ones wait in places of their own. A session refused for a full queue now says
+  when to ask again (`retryAfter`, seconds), as the REST services' `Retry-After` does.
+- A saved planning index is read back while the chart box around the vessel is being built:
+  `prepare` with `how.held` no longer answers 404 then, and `prepare` no longer waits out the
+  build for a read-back that takes about a second. A planning build still waits for it.
+- A planner's `prepare` reads the chart cells' headers once for its look at the saved planning
+  indexes instead of once for each, and a corridor waiting for the chart box lists the cells
+  directory once for its wait instead of every second. A build's own before and after stamps are
+  still read when it reads and commits.
+
 ### Fixed
 
 - `POST /query` with a footprint ring that overlaps itself (a ring traced twice, a lasso) no

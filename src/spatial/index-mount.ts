@@ -54,6 +54,7 @@ export function mountedIndex(m: IndexMount, cache?: CacheOptions): ChartIndex {
     "file" in m.pyramid
       ? openPyramidAs(m.pyramid.file, cache)
       : NodeStore.fromColumns(m.minZoom, m.leafZoom, m.pyramid.cols);
+  pyramid.indexChildren();
   return countedCells({
     catalogue: m.catalogue,
     pyramid,

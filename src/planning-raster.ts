@@ -9,10 +9,11 @@ import { PREFERENCE_CLASSES } from "./ingest/rule-features";
 import type { WaterLevel } from "./model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "./model/uncertainty";
 import { vesselTerms } from "./model/vessel";
+import { adjustmentsMeeting, keepRaster, keptRaster, MEET_BYTES } from "./planning-raster-kept";
 import type { ChartIndex } from "./spatial/chart-index";
 import { chartReach, chartSigma } from "./spatial/chart-position";
 import type { NodeStore } from "./spatial/node-store";
-import { FLAGS, flagNames, NO_DATA } from "./spatial/node-store";
+import { ADJUST_ZOOM, FLAGS, flagNames, NO_DATA } from "./spatial/node-store";
 
 /**
  * A planning session's raster (planning API feature "raster"): the status every cell of a block
@@ -78,6 +79,19 @@ export interface Raster {
 
 /** A block holds at most this many cells: its walk runs without a pause. */
 export const MAX_RASTER_CELLS = 2 ** 20;
+
+/**
+ * The most bytes one kept block counts (`keptBytes`, planning-raster-kept.ts), which the block
+ * kept last holds whatever KEPT_BYTES says: MAX_RASTER_CELLS cells at a byte each and a byte of
+ * flags, and a living-chart cell met wherever one can be. A raster cell is no larger than a
+ * living-chart cell (`NodeStore.adjustZoom` is at most the leaf zoom), and n of them in a row
+ * meet at most n + 2 living-chart cells, those touching the ends included. So the most are met
+ * at the leaf zoom ADJUST_ZOOM, by a block the grid's full width, 2^ADJUST_ZOOM cells, and
+ * MAX_RASTER_CELLS / 2^ADJUST_ZOOM rows: 2^ADJUST_ZOOM × (rows + 2) of them. Checked against
+ * every block shape at every leaf zoom in `planning-raster-kept.test.ts`.
+ */
+export const KEPT_WORST_CASE_BYTES =
+  2 * MAX_RASTER_CELLS + 2 ** ADJUST_ZOOM * (MAX_RASTER_CELLS / 2 ** ADJUST_ZOOM + 2) * MEET_BYTES;
 
 /** The most flag sets a block names; a block with more answers ASK where the others lie. */
 const MAX_FLAG_SETS = 255;
@@ -364,6 +378,8 @@ export function sessionRaster(
   // failed read is in it: from then on a query reads that depth block's stand-ins, so every
   // block kept before is painted again. Where a depth block loads behind the query, a verdict
   // reads its stand-ins meanwhile, and the raster says what a verdict would: the revision stays.
+  // The living chart's soundings are not in it either: a raster reads which of them meet the
+  // block (`adjustmentsMeeting`), and a kept one serves while those are the same.
   const key = [
     x0,
     y0,
@@ -375,67 +391,23 @@ export function sessionRaster(
     s.sigmaLeast,
     s.probability,
     wl.degraded === undefined ? 0 : 1,
-    store.adjustments.revision,
     store.readFailures,
     store.loadsBehind ? store.loadRevision : 0
   ].join("|");
-  const held = keptFor(index);
-  const hit = held.blocks.get(key);
+  const hit = keptRaster(index, key, bounds);
   if (hit) {
-    // Read again last, so the blocks least lately read go first.
-    held.blocks.delete(key);
-    held.blocks.set(key, hit);
-    return { ...hit, work: QUERY_WORK };
+    return hit;
   }
   const standIns = store.standInReads;
-  const out = paintRaster(index, s, { ...block, z, bounds }, wl.degraded !== undefined);
+  const revision = store.adjustments.revision;
+  const meets = adjustmentsMeeting(store, bounds);
+  const out = paintRaster(index, s, { ...block, z, bounds }, wl.degraded !== undefined, meets);
   // Painted over a stand-in, it is what a query reads until that depth block has loaded and
   // not after: it is not kept, so the next one asked is painted from the block.
   if (store.standInReads === standIns) {
-    keep(held, key, out);
+    keepRaster(index, key, { raster: out, revision, meets: new Set(meets) });
   }
   return out;
-}
-
-/** Rasters kept per index, least lately read first; a planner must not write to their arrays. */
-const kept = new WeakMap<ChartIndex, Kept>();
-
-interface Kept {
-  blocks: Map<string, Raster>;
-  /** The bytes of the blocks' `cells` and `flags`. */
-  bytes: number;
-}
-
-/** Blocks kept per index: about 130 kB each at 256 cells a side. */
-const KEPT_BLOCKS = 160;
-
-/**
- * Bytes kept per index: 160 blocks at 256 cells a side, or 16 of the largest (2 MiB each). With
- * the chart box and a planning box held, 64 MiB on the server's thread, of the 1 GB a Cerbo GX
- * has, and as much again for those indexes in the request thread, which holds at most
- * MAX_MOUNTS and drops one its owner let go (`RequestThread.forget`).
- */
-const KEPT_BYTES = 32 * 2 ** 20;
-
-const bytesOf = (r: Raster): number => r.cells.byteLength + r.flags.byteLength;
-
-function keep(held: Kept, key: string, out: Raster): void {
-  held.blocks.set(key, out);
-  held.bytes += bytesOf(out);
-  while (held.blocks.size > 1 && (held.blocks.size > KEPT_BLOCKS || held.bytes > KEPT_BYTES)) {
-    const [first, r] = held.blocks.entries().next().value as [string, Raster];
-    held.blocks.delete(first);
-    held.bytes -= bytesOf(r);
-  }
-}
-
-function keptFor(index: ChartIndex): Kept {
-  let held = kept.get(index);
-  if (!held) {
-    held = { blocks: new Map(), bytes: 0 };
-    kept.set(index, held);
-  }
-  return held;
 }
 
 /** The flag of a verdict taken at a fallback water level (`verdictStatus`, route-check.ts). */
@@ -463,7 +435,8 @@ function paintRaster(
   index: ChartIndex,
   s: Scoring,
   block: { x0: number; y0: number; cols: number; rows: number; z: number; bounds: Rect },
-  degraded: boolean
+  degraded: boolean,
+  adjusted: readonly number[]
 ): Raster {
   const store = index.pyramid;
   const { x0, y0, cols, rows, z, bounds } = block;
@@ -506,20 +479,10 @@ function paintRaster(
       ask(out, geomBounds(f.geom));
     }
   }
-  if (store.adjustments.size > 0) {
-    const az = store.adjustZoom;
-    const n = 2 ** az;
-    for (const key of store.adjustments.keys()) {
-      const r = tileRect(az, Math.floor(key / n), key % n);
-      const meets =
-        r.maxX >= bounds.minX &&
-        r.minX <= bounds.maxX &&
-        r.maxY >= bounds.minY &&
-        r.minY <= bounds.maxY;
-      if (meets) {
-        ask(out, r);
-      }
-    }
+  const az = store.adjustZoom;
+  const n = 2 ** az;
+  for (const key of adjusted) {
+    ask(out, tileRect(az, Math.floor(key / n), key % n));
   }
   return out;
 }

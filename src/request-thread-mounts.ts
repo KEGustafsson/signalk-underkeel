@@ -1,6 +1,7 @@
-import type { MountRef } from "./request-thread-protocol";
+import type { AdjustSend, MountRef } from "./request-thread-protocol";
 import type { ChartIndex } from "./spatial/chart-index";
 import { mountOf } from "./spatial/index-mount";
+import type { AdjustmentMap } from "./spatial/node-store";
 
 /** Indexes the thread holds at most: the index in use, a planning box, and one being replaced. */
 export const MAX_MOUNTS = 3;
@@ -40,8 +41,9 @@ export class Mounts {
     }
     const adjustments = index.pyramid.adjustments;
     const { revision } = adjustments;
-    if (this.held.get(id)?.revision !== revision) {
-      ref.adjust = [...adjustments];
+    const taken = held ? this.held.get(id)?.revision : undefined;
+    if (taken !== revision) {
+      ref.adjust = adjustSend(adjustments, taken);
     }
     const sent = (): void => {
       ref.drop?.forEach((d) => this.held.delete(d));
@@ -69,4 +71,26 @@ export class Mounts {
   clear(): void {
     this.held.clear();
   }
+}
+
+/**
+ * What the thread, holding `adjustments` as of revision `taken`, lacks of them: the keys written
+ * since, where the map still logs them, else all of them.
+ */
+function adjustSend(adjustments: AdjustmentMap, taken: number | undefined): AdjustSend {
+  const changed = taken === undefined ? undefined : adjustments.changedSince(taken);
+  if (!changed) {
+    return { full: true, set: [...adjustments] };
+  }
+  const set: AdjustSend["set"] = [];
+  const drop: number[] = [];
+  for (const key of changed) {
+    const values = adjustments.get(key);
+    if (values) {
+      set.push([key, values]);
+    } else {
+      drop.push(key);
+    }
+  }
+  return drop.length > 0 ? { set, drop } : { set };
 }

@@ -423,12 +423,13 @@ export class RequestThread {
       return;
     }
     const { sid } = m;
-    const refuse = (status: number, error: string): void => {
+    const refuse = (status: number, error: string, retryAfter?: number): void => {
+      const admitted = { ok: false, status, error } as const;
       this.send(h, {
         t: "session",
         sid,
         api: serve.snapshot(),
-        admitted: { ok: false, status, error }
+        admitted: retryAfter === undefined ? admitted : { ...admitted, retryAfter }
       });
     };
     let handed = false;
@@ -460,7 +461,11 @@ export class RequestThread {
       (r) => {
         job.ops.delete(sid);
         if (!handed) {
-          refuse(r.ok ? 503 : r.status, r.ok ? "the session could not be handed over" : r.error);
+          if (r.ok) {
+            refuse(503, "the session could not be handed over");
+          } else {
+            refuse(r.status, r.error, r.retryAfter);
+          }
         }
       },
       (err: unknown) => {

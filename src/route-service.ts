@@ -24,7 +24,7 @@ import type { Work } from "./request-thread-protocol";
 import { describe } from "./request-thread-protocol";
 import type { ChartIndex } from "./spatial/chart-index";
 import type { CellInfo } from "./ingest/cells";
-import type { RouteQueue } from "./request-queue";
+import type { Away, RouteQueue } from "./request-queue";
 import { aborted } from "./request-queue";
 
 export type { RouteQueue } from "./request-queue";
@@ -227,11 +227,12 @@ async function inThread<T>(
   deps: RouteServiceDeps,
   p: PreparedCheck,
   work: Work,
-  signal: AbortSignal
+  signal: AbortSignal,
+  away: Away
 ): Promise<{ value: T } | ApiReply | undefined> {
   const thread = deps.thread?.();
   const desc = thread && describe(p.input, deps.now());
-  const r = thread && desc && (await thread.run<T>(work, p.index, desc, signal));
+  const r = thread && desc && (await away(thread.run<T>(work, p.index, desc, signal)));
   if (!r) {
     return undefined;
   }
@@ -251,8 +252,8 @@ export async function routeCheck(
     return p;
   }
   const halfWidth = p.input.xteLimit + p.input.hullBuffer;
-  return deps.queue.run(scoped, async (signal) => {
-    const off = await inThread<RouteCheckResult>(deps, p, { kind: "check" }, signal);
+  return deps.queue.run(scoped, async (signal, away) => {
+    const off = await inThread<RouteCheckResult>(deps, p, { kind: "check" }, signal, away);
     if (off && isReply(off)) {
       return off;
     }
@@ -275,9 +276,9 @@ export async function routeRepair(
   if (isReply(p)) {
     return p;
   }
-  return deps.queue.run(scoped, async (signal) => {
+  return deps.queue.run(scoped, async (signal, away) => {
     const checkedAt = new Date(deps.now()).toISOString();
-    const off = await inThread<Repaired>(deps, p, { kind: "repair" }, signal);
+    const off = await inThread<Repaired>(deps, p, { kind: "repair" }, signal, away);
     if (off && isReply(off)) {
       return off;
     }
@@ -313,8 +314,8 @@ export async function departureWindowReply(
   const from = p.input.departure;
   const to = from + opts.value.horizon * 1000;
   const step = opts.value.step * 1000;
-  return deps.queue.run(scoped, async (signal) => {
-    const off = await inThread<unknown>(deps, p, { kind: "window", from, to, step }, signal);
+  return deps.queue.run(scoped, async (signal, away) => {
+    const off = await inThread<unknown>(deps, p, { kind: "window", from, to, step }, signal, away);
     if (off && isReply(off)) {
       return off;
     }

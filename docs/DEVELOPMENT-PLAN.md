@@ -771,7 +771,12 @@ A cell with land objects is unchanged: its land holds every leaf it reaches.
   then tile key, so the inflated columns are the store as they are, and a lookup bisects its
   zoom's key column: 38 bytes per node, against 110–160 with a Map per zoom (which V8 also
   caps at 16.7 M entries). `dMin` stays a 64-bit float, so a stored depth is never rounded
-  deeper. On 64 copies of the Nauvo pair (13.5 M nodes, 448 blocks) the resident nodes are
+  deeper. A block, the resident nodes and a pyramid held whole index on load where each split
+  node's four children lie (from 2026-12-07): keys go by column, then row, so one pass finds
+  them, packed in 4 bytes per node above the leaf zoom (about 3 bytes per node, 8 % of a block,
+  counted in the cache's budget; under 3 MB for a pyramid held whole). A walk reads a node's fields with one lookup of its block (`readInto`) and descends
+  to its children without bisecting; a node whose children are not stored in that order is
+  looked up by tile as before. On 64 copies of the Nauvo pair (13.5 M nodes, 448 blocks) the resident nodes are
   34 k (1.6 MB) and a block at most 50 k nodes (1.9 MB inflated, 140 kB compressed); a whole z10
   root reaches 505 k nodes (19 MB), too much to hold the four a look-ahead can straddle. Those
   counts are of z12 blocks.
@@ -1633,7 +1638,19 @@ leg fail, also on a changing water level; it never re-checks the leg's own chord
 checked as `fail` or `marginal` from that time. A path that still fails is reported with a
 reason and no waypoints. Legs are repaired in route order, each checked at the arrival time the
 detours before it give, and the response's `route` is the whole route with
-every suggested waypoint inserted, checked again. Both `/route-repair` and `/departure-window` take
+every suggested waypoint inserted, checked again from the first leg whose first check is not kept
+(from 2026-12-07). The legs before the first leg given waypoints are the route's own at the same
+times, and keep their first check up to the first that read a stand-in of a block loading behind
+or whose water levels read otherwise at the end of the repair; none keeps it when a living-chart
+cell was written or a block read failed during the request, so a route with no leg to repair can
+still be checked again. Before, every leg was checked twice, the first time without yielding.
+Decision (kept legs' inputs, 2026-12-08; invariant 4): a leg's check records every call it makes
+to the input's functions, the low water and the high water a clearance is held to, with its
+arguments and answer (`CheckedLeg.reads`), and a leg is kept only while each reads the same again
+(`readsSame`). Comparing the low water alone kept a leg under a 6 m bridge `ok` at 0.2 m high
+water after the high water rose to 2 m during a later leg's repair, where it fails. The recorded
+functions are typed as every function key of `RouteCheckInput`, so one added to the input does
+not compile until its reads are recorded too. Both `/route-repair` and `/departure-window` take
 the `/route-check` body; the window adds `horizon` (default 48 h, at most 7 days) and `step`
 (default 15 min, at least 5 min, at most 1000 departures). Each leg takes the lowest level from
 its arrival until one step after it leaves, so a sampled `ok` departure also holds for every
@@ -1680,7 +1697,8 @@ its area, so a route check, repair or window is refused when the route's length 
 corridor width (2 × (xteLimit + half the beam)) exceeds 200 km², and a window when its
 departures times that area exceed 1600 km² or its departures times legs exceed 20 000, since a
 leg check costs a corridor query however short the leg is. All three yield to the event loop
-after each corridor query (the route check and the repaired route's re-check), each leg check
+after each corridor query (the route check, route repair's check of each leg and the repaired
+route's re-check), each leg check
 or each departure, and route repair also every 256 cells its search expands and after each
 simplification check, so look-ahead ticks keep running during a long request. They and
 `POST /query` run through one queue after validation: one at a time, at most 4 waiting, and 503
@@ -1689,7 +1707,18 @@ Decision 2026-12-07: the waiting places are shared out (`request-queue.ts`, `Que
 callers, readonly clients among them, wait in 3 places of their own, at most 2 per client
 address, and in-process callers (the planning API, signalk-route-planner's searches) in 4 others.
 Before, one readonly client re-checking long routes in a loop kept all 4 places full, and every
-plan and route check answered `busy` for as long as it ran. The order of turns is unchanged. A
+plan and route check answered `busy` for as long as it ran. The order of turns is unchanged.
+Decision 2026-12-07 (queue and the request thread): a job holding the turn marks the work it
+awaits in the request thread (`Away`: a route check, repair or window there, a hosted job's
+session), and `POST /query`, a light job of at most some milliseconds done in one go, runs
+beside it then, also one that was waiting; behind a job on the server's thread it waits its turn
+as before. Before, a query waited for a whole session or route check whose work left the
+server's thread idle. Once a session of a hosted job (`offload`) has had a turn, the job's later
+sessions wait in a share of their own (`RESUMED`), unbounded but for the sessions the job asks
+at once: before, a plan with most of its work done was refused `busy` on its next session when
+four other requests had queued meanwhile. They take no turn ahead of those. A session refused
+for a full queue says when to ask again (`retryAfter`, 2 s, as the REST services'
+`Retry-After`), through the request thread too; before, the planning API dropped it. A
 request is aborted at its next pause when its client disconnects or the plugin stops, and
 answers 503 with the reason, never a partial result. On a laptop a
 corridor over 3000 shoals costs 1–3.5 ms per km². `POST /query` is refused when its bounding
@@ -1735,7 +1764,10 @@ keep their statuses from the check (its invariants 1 and 4). Each cell's `BRIDGE
 `PIPOHD`, `CONVYR` (conveyors and aerial cableways, from 2026-12-07), `RESARE` and `TSSLPT`
 objects are read beside its depth features
 (`src/ingest/rule-features.ts`) and kept apart from them, in the index's `rules.json` with a grid
-lookup (`src/spatial/rules.ts`), through every build path the hazards take (survey, reuse, region
+lookup (`src/spatial/rules.ts`; 2 km cells, and from 2026-12-07 a feature meeting more than 64
+of them is tested by its bounds on every lookup instead: filed under every cell, a 600 km
+restricted area took 349 160 cells, 37 MB and 614 ms on the server's thread at each load),
+through every build path the hazards take (survey, reuse, region
 builds, the build process's hand-over). An index saved before `rules.json` is not current and is
 rebuilt, never read as one with no bridges. `src/engine/rule-check.ts` judges every corridor a
 route check, a box or a leg queries, and its status can only worsen the depth status:
@@ -1910,7 +1942,14 @@ again offline. An index that fails to load when read back loses its record (a re
 may pass, such as EMFILE, keeps it), so it is neither tried again nor kept by the build that
 follows. The
 cells' stamps are taken as the build begins to read them; a build that finds them changed once it
-has committed records nothing, so an index read back never holds a cell older than its stamp.
+has committed records nothing, so an index read back never holds a cell older than its stamp. Each
+stamp lists the cells directory and reads every cell's header, on the server's thread. From
+2026-12-07 one pass of `prepare` reads them once (`onePass`) for the saved index, the kept
+ones it looks at and the index a build replaces, where it read them for each; the build's stamps
+before it reads and after it commits are read afresh, the latter once for the record and its
+change check (a `prepare` that builds lists the cells 4 times, was 6). The size check a
+corridor's `prepare` repeats each second while it waits for the chart box lists the cells once
+for the wait, and again before a build starts (`ListedCells`).
 The WFS depths read back are those downloaded then: 7 days bounds their age, where the box around
 the vessel is downloaded again as the boat moves. The index a build is about to replace is copied
 first, with its record, to `planning-index.kept/<when it was built>` (`src/planning-kept.ts`): up
@@ -1920,7 +1959,16 @@ built last that serves it, under the same conditions, from its own directory; a 
 region, one in another and the first again then costs one build of each, where it built the first
 twice (53 s in the running server, 2.8 s read back). The copy is flushed before its record is
 written, so a record never describes a copy cut short, and a build that fails leaves the index
-it was replacing among the kept ones. With `how.held` (feature `held`), `prepare` answers only with what serves without a
+it was replacing among the kept ones. Decision 2026-12-07 (read back beside a chart box build; touches no
+invariant): a read-back runs while the chart box builds, from `how.held` and from `prepare`
+(once a call, before its wait); only a build waits for the chart box. A read-back uses no build
+process, and before, a plan asked during the rebuild every few minutes under way got 404 from
+`how.held`, then waited out the rebuild for a second's load. Its memory beside a build: the four
+kept planning indexes on the test server (0.75 to 5.7 M nodes, 6 to 26 MB on disk) loaded with
+3 to 8 MB of heap and 1 to 2 MB outside it live afterwards, and raised the server's RSS by 45 to
+88 MB at its peak (verifying every block), on a Jetson Orin. A build process's old generation
+alone is capped at 256 MB on a 1 GB machine, and the index read back would take the same memory
+once the build ended; the box it replaces is released first. Judged acceptable on 1 GB. With `how.held` (feature `held`), `prepare` answers only with what serves without a
 build, the index in use, the box held or the one read back, and 404 otherwise: a planner plans
 on what is there before it asks for more. A planning box's download tries a layer the WFS broke off again
 (`WfsDownload.retry`), as a corridor's groups are, the FTIA's lines and swept areas among them:
@@ -1971,11 +2019,33 @@ With each cell's flags and the raster's `reach`, the chart position reach of the
 corridor and that reach passes, since a verdict is the worst of the tiles it counts and a cell's
 window holds any part of it; it does not where a `STUCK` cell lies in the corridor; else it asks.
 The verdict of every leg offered is still the route check's. Painted blocks are kept per index
-(160 of them and 32 MiB of cells and flags, least lately read dropped) under the scoring's own
-values, the living chart's revision and the count of failed depth-block reads, so a plan's
-sessions, which differ in their corridor alone, paint a block once. A block costs its walk's
-visits in work units, a kept one a query's fixed work. Invariants: a raster changes no verdict
-(2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
+(160 of them and 32 MiB of cells, flags and the living-chart cells each met, least lately read
+dropped) under the scoring's own values and the count of failed depth-block reads, each with the
+living chart's cells that meet it, so a plan's sessions, which differ in their corridor alone,
+paint a block once. The 32 MiB is a soft limit: the block kept last stays whatever it counts, so
+one block alone can hold more, at most `KEPT_WORST_CASE_BYTES` (`planning-raster.ts`): its
+`MAX_RASTER_CELLS` cells and flags, and a living-chart cell everywhere it meets one, edges
+included. At a zoom 18 leaf a block 2^18 cells wide and 4 high meets 2^18 × 6 of them, 98 MiB
+in all; a 1024 × 1024 block meets at most 1026², about 66 MiB (corrected 2026-12-08: the
+66 MiB was stated as the most). A test checks the bound against every block shape at every leaf
+zoom. A block costs its walk's visits in work units, a kept one a query's fixed work.
+Invariants: a raster changes no verdict (2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
+
+**A kept block and the living chart** (decision, 2026-12-07; touches invariant 5). The key held
+the adjustments' revision, so a sounding anywhere dropped every kept block of the index, while
+a raster reads of the soundings only which cells of theirs meet the block (each asks the exact
+check there; `planning-raster.ts` reads no value of them). A kept block now carries the cells
+that met it and the revision it was checked at, and serves while the cells meeting it are the
+same: by the keys written since that revision (`AdjustmentMap.changedSince`, a log of the
+latest 2 048 to 4 096 writes, emptied by `clear`), else by comparing all of them. A test paints
+each block served afresh and compares, under random writes, deletes and clears in and around it
+(`planning-raster.test.ts`). The same log sends the request thread, and a planning box
+(`carryAdjustments`), the keys written since the revision it took instead of every cell; a
+thread or box that holds no revision the log reaches takes them all, in place of its own. The
+cells a kept block met count against its index's 32 MiB at 64 bytes each (`MEET_BYTES`; a Set of
+zoom 18 keys took 37–49 bytes an entry on Node 26), and a block comes off by the bytes counted when
+it was kept (2026-12-08): before, they were not counted, and `keepRaster` under a key already held
+counted both blocks.
 
 **A kept block and the depth blocks loaded** (decision, 2026-12-06; touches invariants 1, 3 and
 4). The key held the block cache's revision, which every depth block loaded or dropped bumps.
@@ -2060,6 +2130,21 @@ how far the swept water reaches past the hull (`engine/room.ts`, found by halvin
 the least position buffer), is held to the live fix: kp · σ of the fix wider than the room, or a
 failing integrity check, raises `notifications.navigation.underKeel.pilotage` at `warn`: steer by
 the marks and slow down.
+
+Decision (pilotage measure, 2026-12-07): a leg's room is measured over the ticks after the boat
+reaches it, each tick reading corridor pieces until `MEASURE_MS` has passed and going on from
+where the last left off (a read under way when that time passes ends first: the limit is checked
+between reads, 2026-12-08), and each swept test ends at the first corridor piece that is not
+swept; through a fairway gap, at the first stretch or span held to the strip that is not
+(2026-12-08: the read went on past an unswept held span). Until the room is measured the leg has
+no verdict and the pilotage notification stays as it was. A measure belongs to one leg: on any
+other leg it is dropped before that leg is read (2026-12-08), so a boat back on a leg measured
+wide or not swept clears the notification; before, the other leg's measure stayed pending there
+and kept an earlier warning up. Before, the first
+tick on a leg measured all of it at once, inside the tick: about seven corridor reads per
+kilometre of swept water, for an active route of any length (a hand-drawn route meets no route
+check limit), and once more after every index swap. The room is the same; on a long swept leg its
+warning comes some ticks later. The test fixture's first measure of a 280 m leg took 69 ms.
 
 Decided, on the same ground: nothing a plan reads is a measurement of the moment. Its wave
 allowance is the request's `waveHeight` or the configured **Planned significant wave height**,
@@ -2734,7 +2819,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
     height, the Signal K tide readings, the FMI forecast and observation, a region's
     forecasts), the datum uses, and which of the lowest and the highest is asked. The thread
     answers with the functions the water-level service uses (`model/level-over.ts`);
-  - the living chart's adjustments, sent again only when their revision changed;
+  - the living chart's adjustments, sent again only when their revision changed, and then
+    only the keys written since the revision the thread took (2026-12-07), or all of them where
+    the map's log no longer reaches it;
   - for a hosted job's session, the boat's own tracks, sent again only when the list is not
     the array the thread took last (`LivechartService.ownTracks` makes a new one when a
     sounding is added).

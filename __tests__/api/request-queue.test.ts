@@ -109,6 +109,50 @@ describe("request queue", () => {
     expect(counter.max).toBe(1);
   });
 
+  test("a query runs beside a job whose work is in the request thread, and waits behind one that is not", async () => {
+    const queue = new RequestQueue();
+    const order: string[] = [];
+    const light = (name: string) =>
+      queue.light(never(), () => {
+        order.push(name);
+        return Promise.resolve(OK);
+      });
+    let back = (): void => undefined;
+    const inThread = new Promise<void>((resolve) => (back = resolve));
+    let gone = (): void => undefined;
+    const went = new Promise<void>((resolve) => (gone = resolve));
+    let resume = (): void => undefined;
+    const resumed = new Promise<void>((resolve) => (resume = resolve));
+    const holder = queue.run(never(), async (_signal, away) => {
+      // On the server's thread first: a query asked now waits.
+      await went;
+      order.push("away");
+      await away(inThread);
+      order.push("back");
+      await resumed;
+      order.push("done");
+      return OK;
+    });
+    const early = light("waited");
+    const after = queue.run(never(), () => {
+      order.push("next");
+      return Promise.resolve(OK);
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(order).toEqual([]);
+    gone();
+    // The holder awaits the thread: the query that waited runs, and one asked now at once.
+    expect(await early).toEqual(OK);
+    expect(await light("beside")).toEqual(OK);
+    back();
+    await new Promise((r) => setImmediate(r));
+    // Back on the server's thread: a query waits its turn again, behind the job asked before.
+    const late = light("late");
+    resume();
+    expect(await Promise.all([holder, after, late])).toEqual([OK, OK, OK]);
+    expect(order).toEqual(["away", "waited", "beside", "back", "done", "next", "late"]);
+  });
+
   test("a job whose client is gone before it asks never waits for a turn", async () => {
     const queue = new RequestQueue();
     const gone = AbortSignal.abort(new Error("client disconnected"));

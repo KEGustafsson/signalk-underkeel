@@ -487,6 +487,35 @@ describe("carryAdjustments", () => {
     carryAdjustments(from, to);
     expect(to.pyramid.adjustments.size).toBe(0);
   });
+
+  test("takes only the keys written since it last carried, and all of them after a write of its own", () => {
+    const from = fixtureIndex();
+    const to = reversedIndex();
+    const z = Math.min(ADJUST_ZOOM, from.pyramid.leafZoom);
+    const v = { dMin: 1, sigmaD: 0.1, sigmaP: 1, flags: 0, cellRef: 0 };
+    try {
+      for (let x = 0; x < 50; x++) {
+        from.pyramid.adjustments.set(tileKey(z, x, 2), v);
+      }
+      expect(carryAdjustments(from, to)).toBe(true);
+      const rev = to.pyramid.adjustments.revision;
+      from.pyramid.adjustments.set(tileKey(z, 7, 2), { ...v, dMin: 0.5 });
+      from.pyramid.adjustments.delete(tileKey(z, 8, 2));
+      expect(carryAdjustments(from, to)).toBe(true);
+      // Two writes, not a clear and 49.
+      expect(to.pyramid.adjustments.revision).toBe(rev + 2);
+      expect(to.pyramid.adjustments.get(tileKey(z, 7, 2))?.dMin).toBe(0.5);
+      expect(to.pyramid.adjustments.has(tileKey(z, 8, 2))).toBe(false);
+      // Written to on its own, it takes all of them again.
+      to.pyramid.adjustments.delete(tileKey(z, 9, 2));
+      expect(carryAdjustments(from, to)).toBe(true);
+      expect([...to.pyramid.adjustments.keys()].sort()).toEqual(
+        [...from.pyramid.adjustments.keys()].sort()
+      );
+    } finally {
+      from.pyramid.adjustments.clear();
+    }
+  });
 });
 
 /** The same cells in the other order: each cell has another catalogue reference there. */

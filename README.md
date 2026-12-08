@@ -559,7 +559,8 @@ with entry restricted or to be avoided, and lanes, are named in the flags. The r
 schemas are in [`schemas/navigation-safety/`](schemas/navigation-safety/README.md), which also
 lists the size limits that can refuse a valid request (for example route length times corridor
 width at most 200 km²). Route checks, repairs, departure windows and queries run one at a time
-with at most four more waiting; beyond that a request gets 503 with `Retry-After`, and a request
+with at most four more waiting; beyond that a request gets 503 with `Retry-After`. A query runs
+at once while the request ahead of it works in the plugin's request thread. A request
 whose client disconnects, or that is running when the plugin stops, is abandoned between two of
 its steps.
 
@@ -631,7 +632,8 @@ cap (`boxMaxRadiusKm`, or the automatic cap for the machine's memory), within th
 span when that source is on, and is released after 10 minutes unused. Its files stay: for up to
 7 days, while the charts and settings it was built from, the Open Data Charts in its box
 included, are unchanged, a region it covers is
-served by reading it back, in about a second, also after a restart. The indexes of up to four
+served by reading it back, in about a second, also after a restart and while the chart box
+around the vessel is being built. The indexes of up to four
 regions built before it are kept beside it and read back the same way, so a plan back in an
 earlier region builds nothing. Planning boxes are off when
 their directories overlap the configured `indexDir`.
@@ -686,7 +688,10 @@ or the shore a point was put on, is not crossed while the leg leaves it about th
 Underway, on a leg of the active route in swept water, the live fix is held to the leg's room, how
 far the swept water reaches past the hull: kp times its σ (2σ by default) wider than the room, or
 a failing integrity check, raises `notifications.navigation.underKeel.pilotage` at `warn`, to steer by the marks and
-slow down.
+slow down. A leg's room is measured when the boat first reaches the leg, a few corridor reads at
+each look-ahead tick, the tick going on to the next read until a set time has passed, so on a
+long swept leg the verdict can come a few seconds after the boat reaches it; meanwhile the
+notification stays as it was.
 
 A trip longer than a planning box holds is planned in a corridor. With the Traficom WFS depth
 source on, a planner first asks for a coarse depth survey of the trip's region, downloaded tile by
