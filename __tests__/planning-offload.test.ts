@@ -1085,7 +1085,7 @@ describe("a hosted job", () => {
     }
     const sent = w.loops[0]?.sent.flatMap((m) =>
       m.t === "session" && m.admitted.ok
-        ? [[m.admitted.index.mount !== undefined, m.admitted.index.adjust?.length]]
+        ? [[m.admitted.index.mount !== undefined, m.admitted.index.adjust?.set.length]]
         : []
     );
     expect(sent).toEqual([

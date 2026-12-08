@@ -21,8 +21,18 @@ export interface MountRef {
   /** The index itself, the first time the thread is to use it. */
   mount?: IndexMount;
   /** The living chart's adjustments, when they changed since the thread last took them. */
-  adjust?: [key: number, values: NodeValues][];
+  adjust?: AdjustSend;
   /** Indexes the thread holds and is to let go. */
+  drop?: number[];
+}
+
+/**
+ * The living chart's adjustments sent: those set and those deleted since the revision the
+ * thread last took, or, `full`, all of them in place of what it holds.
+ */
+export interface AdjustSend {
+  full?: true;
+  set: [key: number, values: NodeValues][];
   drop?: number[];
 }
 

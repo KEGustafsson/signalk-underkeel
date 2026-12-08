@@ -144,8 +144,8 @@ describe("work in the request thread", () => {
     const first = await routeCheck(body, w.deps);
     await routeCheck(body, w.deps);
     const runs = () => (w.loops[0]?.sent ?? []).flatMap((m) => (m.t === "run" ? [m.index] : []));
-    expect(runs().map((r) => [r.mount !== undefined, r.adjust?.length])).toEqual([
-      [true, 0],
+    expect(runs().map((r) => [r.mount !== undefined, r.adjust])).toEqual([
+      [true, { full: true, set: [] }],
       [false, undefined]
     ]);
     // An own sounding of 1 m on the leg: the thread's answer takes it, as the inline one does.
@@ -156,22 +156,25 @@ describe("work in the request thread", () => {
     const lat = (60.0102 * Math.PI) / 180;
     const y = Math.floor(((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2) * n);
     const { tileKey } = await import("../src/foundation/geo");
+    const key = tileKey(z, x, y);
+    const values = { dMin: 1, sigmaD: 0.2, sigmaP: 5, flags: 0, cellRef: 0 };
     try {
-      store.adjustments.set(tileKey(z, x, y), {
-        dMin: 1,
-        sigmaD: 0.2,
-        sigmaP: 5,
-        flags: 0,
-        cellRef: 0
-      } as never);
+      store.adjustments.set(key, values as never);
       const sounded = await routeCheck(body, w.deps);
-      expect(runs()[2]?.adjust).toHaveLength(1);
+      // Only the key written goes, and the thread keeps the rest it holds.
+      expect(runs()[2]?.adjust).toEqual({ set: [[key, values]] });
       expect(sounded).toEqual(await routeCheck(body, w.inline));
       expect(sounded).not.toEqual(first);
+      store.adjustments.delete(key);
+      expect(await routeCheck(body, w.deps)).toEqual(first);
+      expect(runs()[3]?.adjust).toEqual({ set: [], drop: [key] });
+      store.adjustments.set(key, values as never);
     } finally {
       store.adjustments.clear();
     }
+    // Cleared, the map logs nothing from before: all of it goes, in place of what is held.
     expect(await routeCheck(body, w.deps)).toEqual(first);
+    expect(runs()[4]?.adjust).toEqual({ full: true, set: [] });
   });
 
   test("holds at most three indexes, the least recently used let go", async () => {

@@ -249,10 +249,15 @@ class Runtime {
       this.mounts.set(ref.id, index);
     }
     if (ref.adjust) {
-      // Only when they changed: the raster kept for a store is keyed by their revision.
+      // Only what changed: a raster kept for a store reads those that meet it.
       const to = index.pyramid.adjustments;
-      to.clear();
-      for (const [key, values] of ref.adjust) {
+      if (ref.adjust.full) {
+        to.clear();
+      }
+      for (const key of ref.adjust.drop ?? []) {
+        to.delete(key);
+      }
+      for (const [key, values] of ref.adjust.set) {
         to.set(key, values);
       }
     }

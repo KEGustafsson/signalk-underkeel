@@ -11,10 +11,12 @@ import {
   unpackChildren
 } from "./node-levels";
 import type { BlockSource, StandIn } from "./block-source";
+import { AdjustmentMap } from "./adjustment-map";
 import type { ChartPosition, NodeFacts, NodeValues } from "./node-values";
 import { clearFacts, FLAGS, NO_DATA, surveyOnly } from "./node-values";
 
 export type { BlockSource, StandIn } from "./block-source";
+export { AdjustmentMap } from "./adjustment-map";
 export type { ChartPosition, NodeFacts, NodeValues } from "./node-values";
 export {
   combine,
@@ -27,31 +29,6 @@ export {
   surveyOnly,
   UNINDEXED
 } from "./node-values";
-
-/**
- * The living-chart cells of a store. Every write bumps `revision` in the same
- * call, so a cache of tiles drawn from them can tell that one may have
- * changed without comparing every cell. Values are replaced, never changed
- * in place.
- */
-export class AdjustmentMap extends Map<number, NodeValues> {
-  revision = 0;
-
-  override set(key: number, value: NodeValues): this {
-    this.revision++;
-    return super.set(key, value);
-  }
-
-  override delete(key: number): boolean {
-    this.revision++;
-    return super.delete(key);
-  }
-
-  override clear(): void {
-    this.revision++;
-    super.clear();
-  }
-}
 
 /** Zoom of living-chart cells (plan §4.13), capped at the leaf zoom. */
 export const ADJUST_ZOOM = 18;

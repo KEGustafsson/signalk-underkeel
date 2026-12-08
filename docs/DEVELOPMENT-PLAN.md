@@ -1949,10 +1949,22 @@ corridor and that reach passes, since a verdict is the worst of the tiles it cou
 window holds any part of it; it does not where a `STUCK` cell lies in the corridor; else it asks.
 The verdict of every leg offered is still the route check's. Painted blocks are kept per index
 (160 of them and 32 MiB of cells and flags, least lately read dropped) under the scoring's own
-values, the living chart's revision and the count of failed depth-block reads, so a plan's
-sessions, which differ in their corridor alone, paint a block once. A block costs its walk's
+values and the count of failed depth-block reads, each with the living chart's cells that meet
+it, so a plan's sessions, which differ in their corridor alone, paint a block once. A block costs its walk's
 visits in work units, a kept one a query's fixed work. Invariants: a raster changes no verdict
 (2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
+
+**A kept block and the living chart** (decision, 2026-12-07; touches invariant 5). The key held
+the adjustments' revision, so a sounding anywhere dropped every kept block of the index, while
+a raster reads of the soundings only which cells of theirs meet the block (each asks the exact
+check there; `planning-raster.ts` reads no value of them). A kept block now carries the cells
+that met it and the revision it was checked at, and serves while the cells meeting it are the
+same: by the keys written since that revision (`AdjustmentMap.changedSince`, a log of the
+latest 2 048 to 4 096 writes, emptied by `clear`), else by comparing all of them. A test paints
+each block served afresh and compares, under random writes, deletes and clears in and around it
+(`planning-raster.test.ts`). The same log sends the request thread, and a planning box
+(`carryAdjustments`), the keys written since the revision it took instead of every cell; a
+thread or box that holds no revision the log reaches takes them all, in place of its own.
 
 **A kept block and the depth blocks loaded** (decision, 2026-12-06; touches invariants 1, 3 and
 4). The key held the block cache's revision, which every depth block loaded or dropped bumps.
@@ -2715,7 +2727,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
     height, the Signal K tide readings, the FMI forecast and observation, a region's
     forecasts), the datum uses, and which of the lowest and the highest is asked. The thread
     answers with the functions the water-level service uses (`model/level-over.ts`);
-  - the living chart's adjustments, sent again only when their revision changed;
+  - the living chart's adjustments, sent again only when their revision changed, and then
+    only the keys written since the revision the thread took (2026-12-07), or all of them where
+    the map's log no longer reaches it;
   - for a hosted job's session, the boat's own tracks, sent again only when the list is not
     the array the thread took last (`LivechartService.ownTracks` makes a new one when a
     sounding is added).

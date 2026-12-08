@@ -24,6 +24,10 @@ All notable changes to signalk-underkeel are documented here.
   leg, where it checked every leg at once, and checks the repaired route again only from its
   first leg given waypoints: the legs before it keep their first check. A route with no leg to
   repair is read once instead of twice.
+- A planning raster kept for a session is painted again only when a living-chart sounding that
+  meets its block changed, where any sounding anywhere on the index dropped every kept block.
+  The request thread and a planning box are sent only the soundings written since they last took
+  them, not every one each time one changes.
 
 ### Fixed
 
