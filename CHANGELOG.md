@@ -68,8 +68,9 @@ All notable changes to signalk-underkeel are documented here.
   rebuild that reuses saved cells spans from the charted geometry, never extending a line twice.
 - `navigation.datetime` is subscribed: while the system clock differs from GNSS time by more
   than 60 s, an FMI or Signal K tide level is the marked fallback with the reason, since it would
-  be the level of another time. A `navigation.datetime` stamped more than 60 s before it is
-  received, as the last value of a receiver that has stopped, is not taken as GNSS time.
+  be the level of another time. GNSS time is taken from two deliveries of
+  `navigation.datetime` that advance with the time between them, so the last value of a
+  receiver that has stopped, replayed on subscribe, is no clock fault.
 - With the Signal K tide source and no `timeLow` or `timeHigh`, the next low or high water
   bounds the level for 6 h after it was read; before, each new `heightNow` extended the bound
   of a `heightLow` or `heightHigh` that was no longer sent.
