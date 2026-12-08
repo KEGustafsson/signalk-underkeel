@@ -1479,7 +1479,9 @@ and raw errors off the wire. The CSB export, the boat's time-stamped track with 
 is not such a read: it needs readwrite (decision 2026-12-07). Every route is registered through
 one guard (`guarded`), so a handler that throws answers 500 through `fail` and never reaches
 Express's default handler, which answers with the stack outside production. `GET /status` reports no index directory. Its reasons
-(`index.reason`, `engine.reason`, `wfs.lastError`, `chartBox.lastError`), a 5xx reply's reasons
+(`index.reason`, `engine.reason`, `wfs.lastError`, `chartBox.lastError`), its replaced settings
+and mooring zone errors (`settings.replaced`, `mooringZones.errors`, 2026-12-08: a saved setting
+may hold a file path and a resource provider's error may name a file), a 5xx reply's reasons
 and every notification message go through one sanitizer, `publicReason`
 (`src/foundation/public-text.ts`): the text after `failed:` becomes "failed (see the server
 log)", where the plugin error already holds it, and each absolute POSIX, Windows (`C:\`, `C:/`)

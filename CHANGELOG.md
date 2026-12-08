@@ -188,7 +188,9 @@ All notable changes to signalk-underkeel are documented here.
   form and `POST /settings` refuse such values. The manual water height takes ±20 m (was
   ±10 m); a draft, length, beam or air height of 0 is refused. A replaced risk level or time
   window is named with the value used after the levels and windows are put in order (a warn
-  level of 5 beside an alert level of 0.8 reads "0.8 used", not "0.05 used").
+  level of 5 beside an alert level of 0.8 reads "0.8 used", not "0.05 used"). `GET /status`
+  shows a file path in a replaced setting, or in a mooring zone error, as `<path>`; the server
+  log keeps it.
 
 ## [0.14.0] - 2026-12-07
 

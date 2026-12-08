@@ -70,6 +70,24 @@ describe("settings in the running plugin", () => {
     }
   });
 
+  test("a replaced setting naming a file is logged whole and reported without the path", () => {
+    const { f, r, plugin } = started({
+      ...chartsProviderAt(CELLS),
+      boxRadiusKm: 0,
+      leafZoom: 18,
+      vessel: { draft: "/srv/captain/private/draft.json" }
+    });
+    try {
+      const why = 'vessel.draft "/srv/captain/private/draft.json" is not a number: left unset';
+      expect(f.errors).toContain(`setting replaced: ${why}`);
+      expect(r.call("/v1/status").body).toMatchObject({
+        settings: { replaced: ['vessel.draft "<path>" is not a number: left unset'] }
+      });
+    } finally {
+      plugin.stop();
+    }
+  });
+
   test("a version 1 configuration is saved migrated, with a backup, and started with", () => {
     const v1 = {
       cellsDir: CELLS,
