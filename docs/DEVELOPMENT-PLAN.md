@@ -1813,7 +1813,13 @@ never 7); bridges at the lowest clearance the bridge register and the waterway s
 across the line under them. The Traficom WFS cell reads the same layers and makes the same objects
 (`ingest/ftia-contract.ts`): `fixtures/ftia-contract.json` is a copy of that repository's
 `tests/data/ftia-contract.json`, input and objects, and both test against it, so a boat on either
-source holds a leg to the same bridge at the same clearance. Numbers are rounded halves up in both
+source holds a leg to the same bridge at the same clearance. The WFS cell leaves out, before the
+contract, a feature whose geometry the contract cannot read as it reads its layer
+(`GEOMETRY_READ`): the whole geometry of a line, leading line, restriction or opening bridge,
+which it writes, and only the first position of a bridge or clearance sign, which is all it reads
+of one (2026-12-08). Before, a bridge or sign whose geometry the index could not read past its
+first position was left out too, and a 3 m sign drawn as a one-position line left the 6 m bridge
+at the same point at 6 m. Numbers are rounded halves up in both
 (Python's `round` takes halves to even). The Open Data Charts cell now reads every rule and
 preference class the tiles carry (`ODC_LAYERS`, `ODC_READING` 7): a track that states a draught or
 a fairway class is a fairway's navigation line, written as `NAVLINE` like the WFS cell's, its tile

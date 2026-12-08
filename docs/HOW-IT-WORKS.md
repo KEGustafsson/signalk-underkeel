@@ -886,8 +886,8 @@ flowchart TD
   bridges at the lowest clearance the bridge register and the waterway signs state. A route
   check holds a leg to the bridges and areas, and signalk-route-planner keeps to the lines. A
   layer that fails to download is left out and named with the feature counts of `GET /status`'s
-  `wfs` section (`failed`). A feature or object with no readable geometry is left out and
-  counted there (`malformed`: the count and the first reason), and the rest of the register is
+  `wfs` section (`failed`). A feature or object with no readable geometry (a bridge or clearance
+  sign: no readable first position, the only part of it read) is left out and counted there (`malformed`: the count and the first reason), and the rest of the register is
   read. Open Data Charts carries the same register in Finland, and both
   sources make the same objects from it.
 - **Never safe:** every index cell from the WFS carries `NOT_FOR_NAVIGATION`. Where the
