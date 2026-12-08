@@ -688,9 +688,10 @@ or the shore a point was put on, is not crossed while the leg leaves it about th
 Underway, on a leg of the active route in swept water, the live fix is held to the leg's room, how
 far the swept water reaches past the hull: kp times its σ (2σ by default) wider than the room, or
 a failing integrity check, raises `notifications.navigation.underKeel.pilotage` at `warn`, to steer by the marks and
-slow down. A leg's room is measured when the boat first reaches the leg, at most 20 ms each
-second, so on a long swept leg the verdict can come a few seconds after the boat reaches it;
-meanwhile the notification stays as it was.
+slow down. A leg's room is measured when the boat first reaches the leg, a few corridor reads at
+each look-ahead tick, the tick going on to the next read until a set time has passed, so on a
+long swept leg the verdict can come a few seconds after the boat reaches it; meanwhile the
+notification stays as it was.
 
 A trip longer than a planning box holds is planned in a corridor. With the Traficom WFS depth
 source on, a planner first asks for a coarse depth survey of the trip's region, downloaded tile by

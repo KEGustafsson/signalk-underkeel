@@ -67,8 +67,9 @@ function activeHref(app: App): string | undefined {
 export const ROUTE_RETRY_MS = 30_000;
 
 /**
- * How long one tick measures a leg's room at most, ms: a leg swept all through takes about seven
- * corridor reads per kilometre, so a long one is measured over several ticks.
+ * How long, ms, one tick goes on reading a leg's room: no corridor read starts after it, and one
+ * under way ends first. A leg swept all through takes about seven corridor reads per kilometre,
+ * so a long one is measured over several ticks.
  */
 export const MEASURE_MS = 20;
 
@@ -85,7 +86,7 @@ export class PilotageWatch {
   private measuring?: { leg: number; steps: Steps<number | undefined> };
 
   /**
-   * @param measureMs how long one `check` measures a room at most, ms (MEASURE_MS); 0 reads one
+   * @param measureMs how long one `check` goes on reading a room, ms (MEASURE_MS); 0 reads one
    *   corridor piece a check
    */
   constructor(
@@ -155,8 +156,8 @@ export class PilotageWatch {
   }
 
   /**
-   * Measures leg i's room for up to `measureMs`, from where the last check left it; true once
-   * it is measured.
+   * Measures leg i's room from where the last check left it, reading no further corridor piece
+   * once `measureMs` has passed; true once it is measured.
    */
   private measured(
     i: number,
