@@ -1360,9 +1360,12 @@ and a queued search dropped.
   planned region's FMI points, the Signal K tide) is held back (`heldBack`): the level is the
   marked fallback with the reason "system clock N s ahead of/behind GNSS time
   (navigation.datetime)", on the request thread too. A manual level is not timed. Before the
-  first `navigation.datetime` nothing is checked. A value stamped more than 60 s before its
-  receipt is not taken: the server replays its last value on subscribe, and from a receiver
-  that has stopped that value is old, not GNSS time now. Reason: a Raspberry Pi without a real-time
+  first `navigation.datetime` nothing is checked. GNSS time is taken only from a live
+  receiver: a value that advanced from the one before by the monotonic time between their
+  arrivals, within 2 s. The server replays its last value on subscribe, and from a receiver
+  that has stopped that value is old, not GNSS time now; it is one delivery and does not
+  advance. Its age cannot tell it apart: with the system clock running ahead, a live value looks
+  as old. Reason: a Raspberry Pi without a real-time
   clock or time sync boots on a stale clock, and a forecast or tide feed then gives the level
   of another time with no mark. A receiver with a wrong date makes the level the fallback;
   that is the cautious side.
