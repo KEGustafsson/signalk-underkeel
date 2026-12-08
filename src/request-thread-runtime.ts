@@ -178,6 +178,9 @@ class Runtime {
       case "stop":
         this.stops.get(m.id)?.();
         break;
+      case "drop":
+        m.ids.forEach((id) => this.mounts.delete(id));
+        break;
     }
   }
 

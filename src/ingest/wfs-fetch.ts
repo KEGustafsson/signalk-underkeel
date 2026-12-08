@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 /**
  * The HTTP side of the Traficom WFS download: page requests with a byte cap and an idle
  * timeout, a shared limit on requests in flight, and the paging of one layer.
@@ -167,11 +168,23 @@ const tooManyPages = (typeName: string): Error =>
 const repeated = (typeName: string): Error =>
   new WfsRefusal(`${typeName}: the same feature on more than one page`);
 
-/** Appends without a spread: a spread of more than ~100 000 features overflows the call stack. */
-function append(out: WfsFeature[], features: WfsFeature[]): void {
-  for (const f of features) {
-    out.push(f);
-  }
+/**
+ * A check of each page's features against those of the pages before it: a server or proxy that
+ * ignores startIndex answers every page with the first, which would otherwise read as a whole
+ * layer. Every paging path runs its pages through one.
+ */
+function onePerPage(typeName: string): (features: readonly WfsFeature[]) => void {
+  const seen = new Set<string>();
+  return (features) => {
+    for (const f of features) {
+      if (typeof f.id === "string") {
+        if (seen.has(f.id)) {
+          throw repeated(typeName);
+        }
+        seen.add(f.id);
+      }
+    }
+  };
 }
 
 /**
@@ -222,27 +235,61 @@ export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
     );
   }
   // A server that ignores startIndex returns the first page to every run.
-  const ids = out.map((f) => f.id);
-  if (ids.every((id) => typeof id === "string") && new Set(ids).size !== ids.length) {
-    throw repeated(r.typeName);
-  }
+  onePerPage(r.typeName)(out);
   return out;
 }
 
-/** Page by page to numberMatched when the server reports it, else to an empty page. */
+/** Page by page, pageSize features asked each (`eachPage`). */
 async function fetchSequential(r: LayerRequest): Promise<WfsFeature[]> {
   const out: WfsFeature[] = [];
+  const count = WFS_LIMITS.pageSize;
+  await eachPage(
+    r,
+    count,
+    (start) => readPage(r, start, count),
+    (features) => append(out, features)
+  );
+  return out;
+}
+
+/**
+ * The paging both `fetchSequential` and `forEachPage` run: the pages of one layer from
+ * startIndex 0, each page's features checked against those before them (`onePerPage`) and the
+ * feature cap, then given to `onPage`. Ends at an empty page, or once the features read reach
+ * numberMatched. That count is the last one a page reported: a page that reports none keeps
+ * it, so a layer whose first page reported 3 and whose second came back empty with no count
+ * is short, not whole. Features read that do not make the count are refused. Resolves with the
+ * features read.
+ */
+async function eachPage(
+  r: LayerRequest,
+  count: number,
+  read: (start: number) => Promise<Page>,
+  onPage: (features: WfsFeature[]) => void
+): Promise<number> {
+  const check = onePerPage(r.typeName);
+  const maxPages = WFS_LIMITS.maxPages * Math.ceil(WFS_LIMITS.pageSize / count);
+  let total = 0;
+  let matched: number | undefined;
   for (let pages = 1; ; pages++) {
-    const page = await readPage(r, out.length, WFS_LIMITS.pageSize);
-    if (out.length + page.features.length > WFS_LIMITS.maxFeatures) {
-      throw tooMany(r.typeName);
-    }
-    append(out, page.features);
-    if (page.features.length === 0 || (page.matched !== undefined && out.length >= page.matched)) {
-      return out;
-    }
-    if (pages >= WFS_LIMITS.maxPages) {
+    if (pages > maxPages) {
       throw tooManyPages(r.typeName);
+    }
+    const page = await read(total);
+    matched = page.matched ?? matched;
+    if (page.features.length > 0) {
+      check(page.features);
+      total += page.features.length;
+      if (total > WFS_LIMITS.maxFeatures) {
+        throw tooMany(r.typeName);
+      }
+      onPage(page.features);
+    }
+    if (page.features.length === 0 || (matched !== undefined && total >= matched)) {
+      if (matched !== undefined && total !== matched) {
+        throw new Error(`${r.typeName}: ${total} features read, ${matched} matched`);
+      }
+      return total;
     }
   }
 }
@@ -405,49 +452,16 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
  * `onPage` and dropped before the next is asked for, so a box of tens of thousands of large
  * areas takes one page's memory. One request at a time: the WFS stalls concurrent ones at
  * times. A page that fails is asked for again (`retried`). More than maxFeatures features, as
- * many pages as maxPages of pageSize would take, or a feature on two pages (a server that
- * ignores startIndex) is a refusal. Resolves with the features read.
+ * many pages as maxPages of pageSize would take, a feature on two pages (a server that ignores
+ * startIndex) or features that do not make the reported count is a refusal (`eachPage`).
+ * Resolves with the features read.
  */
-export async function forEachPage(
+export function forEachPage(
   r: LayerRequest,
   count: number,
   onPage: (features: WfsFeature[]) => void
 ): Promise<number> {
-  const seen = new Set<unknown>();
-  const maxPages = WFS_LIMITS.maxPages * Math.ceil(WFS_LIMITS.pageSize / count);
-  let read = 0;
-  let matched: number | undefined;
-  for (let pages = 1; ; pages++) {
-    if (pages > maxPages) {
-      throw tooManyPages(r.typeName);
-    }
-    const start = read;
-    const page = await retried(() => readPage(r, start, count), r.signal);
-    matched = page.matched ?? matched;
-    if (page.features.length === 0) {
-      // Short of the count the server reported: the layer was not read whole.
-      if (matched !== undefined && read < matched) {
-        throw new Error(`${r.typeName}: ${read} features read, ${matched} matched`);
-      }
-      return read;
-    }
-    for (const f of page.features) {
-      if (typeof f.id === "string") {
-        if (seen.has(f.id)) {
-          throw repeated(r.typeName);
-        }
-        seen.add(f.id);
-      }
-    }
-    read += page.features.length;
-    if (read > WFS_LIMITS.maxFeatures) {
-      throw tooMany(r.typeName);
-    }
-    onPage(page.features);
-    if (matched !== undefined && read >= matched) {
-      return read;
-    }
-  }
+  return eachPage(r, count, (start) => retried(() => readPage(r, start, count), r.signal), onPage);
 }
 
 /** A LineString of at least two positions, each two finite numbers. */

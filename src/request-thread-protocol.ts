@@ -147,7 +147,9 @@ export type ToThread =
    * The request of job `id` was aborted. The flag is read at a pause; this reaches a job that
    * waits for its signal without one.
    */
-  | { t: "stop"; id: number };
+  | { t: "stop"; id: number }
+  /** The server's side let these indexes go (`RequestThread.forget`): their mounts are dropped. */
+  | { t: "drop"; ids: number[] };
 
 export type FromThread =
   | { t: "done"; id: number; ok: true; value: unknown }

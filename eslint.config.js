@@ -111,7 +111,24 @@ module.exports = [
       "max-lines": ["warn", { max: 400, skipBlankLines: true, skipComments: true }],
       "max-lines-per-function": ["warn", { max: 80, skipBlankLines: true, skipComments: true }],
       "max-statements": ["warn", 30],
-      complexity: ["warn", 15]
+      complexity: ["warn", 15],
+      // A spread passes each item as a call argument and throws RangeError past about
+      // 125 000 items; use append, minOf and maxOf from src/foundation/arrays.ts.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.property.name=/^(push|unshift|splice)$/] > SpreadElement",
+          message:
+            "Spread into push/unshift/splice overflows the stack on large lists: use append()."
+        },
+        {
+          selector:
+            "CallExpression[callee.object.name='Math'][callee.property.name=/^(min|max)$/] > SpreadElement",
+          message:
+            "Spread into Math.min/max overflows the stack on large lists: use minOf()/maxOf()."
+        }
+      ]
     }
   },
   ...layerBoundaries

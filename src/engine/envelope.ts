@@ -1,3 +1,4 @@
+import { maxOf, minOf } from "../foundation/arrays";
 import { splitLine, splitRing } from "../foundation/antimeridian";
 import type { LonLat } from "../foundation/geo";
 import { wrapLon } from "../foundation/geo";
@@ -236,7 +237,7 @@ function segmentFeature(
   const ring = simplify(outline(run, all, start), planar(first.center)).map(qp);
   ring.push(ring[0] as number[]);
   const means = run.map((f) => f.mean).filter((u): u is number => u !== null);
-  const minMean = means.length > 0 ? Math.min(...means) : null;
+  const minMean = means.length > 0 ? minOf(means) : null;
   return {
     type: "Feature",
     geometry: { type: "Polygon", coordinates: [ring] },
@@ -246,7 +247,7 @@ function segmentFeature(
       from: first.t,
       to: last.t,
       minUkc: minMean !== null && Number.isFinite(minMean) ? cm(minMean) : null,
-      maxRisk: Math.round(Math.max(...run.map((f) => f.risk)) * 10000) / 10000
+      maxRisk: Math.round(maxOf(run.map((f) => f.risk)) * 10000) / 10000
     }
   };
 }

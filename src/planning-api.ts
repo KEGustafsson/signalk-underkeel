@@ -4,6 +4,7 @@ import type { LonLat } from "./foundation/geo";
 import type { CellInfo } from "./ingest/cells";
 import type { Bbox } from "./ingest/wfs";
 import type { HeldBox, PlanningBoxes } from "./planning-box";
+import type { Claim } from "./planning-held";
 import { carryAdjustments, holds, regionError } from "./planning-box";
 import type { PlanningDefaults } from "./planning-defaults";
 import { planningDefaults } from "./planning-defaults";
@@ -378,16 +379,21 @@ function onIndexInUse(
 const refused = (error: string): ApiReply => ({ status: 503, body: { errors: [error] } });
 
 /**
- * The route services over the planning box `held`. Each queued job, at its turn and before it
- * reads anything, takes the living chart's adjustments as they are then (invariant 5) and is
- * counted on `held`, so a new planning build waits for it before it replaces the files; a job
- * whose turn comes after the box was released is refused. Water levels relate to the planning
- * box's own cells' datums.
+ * The route services over the planning box `held`, for the prepared handle `claim`. Each queued
+ * job, at its turn and before it reads anything, takes the living chart's adjustments as they
+ * are then (invariant 5) and is counted on `held`, so a new planning build waits for it before
+ * it replaces the files; a job whose turn comes after the handle or the box was released is
+ * refused. Water levels relate to the planning box's own cells' datums.
  */
-function onPlanningBox(deps: () => RouteServiceDeps, held: HeldBox, boxes: PlanningBoxes) {
+function onPlanningBox(
+  deps: () => RouteServiceDeps,
+  held: HeldBox,
+  claim: Claim,
+  boxes: PlanningBoxes
+) {
   return (): RouteServiceDeps => {
     const d = deps();
-    if (!held.live) {
+    if (!claim.live) {
       return { ...d, index: undefined, indexReason: RELEASED };
     }
     boxes.touch(held);
@@ -399,7 +405,7 @@ function onPlanningBox(deps: () => RouteServiceDeps, held: HeldBox, boxes: Plann
       run: (signal, job) =>
         d.queue.run(signal, async (s) => {
           const main = deps().index;
-          if (!held.begin()) {
+          if (!claim.live || !held.begin()) {
             return refused(RELEASED);
           }
           try {
@@ -432,7 +438,8 @@ const noop = (): void => undefined;
 
 /**
  * `over` prepared for `region`, held to the region's own water levels (`inRegion`); refused,
- * and released, when the request was aborted while they were fetched.
+ * and its handle released, when the request was aborted while they were fetched: the box
+ * itself goes only when no other prepared handle holds it.
  */
 async function preparedIn(
   base: PlanningApiV1,
@@ -511,13 +518,14 @@ function prepareOver(
       return got;
     }
     const { held } = got;
+    const claim = held.claim();
     const release = (): void => {
-      if (b.current() === held) {
+      if (claim.release() && b.current() === held) {
         b.release();
       }
     };
     const built = { cells: held.index.catalogue.cells, coverage: held.bbox, release };
-    return preparedIn(api, onPlanningBox(deps, held, b), r, built, signal);
+    return preparedIn(api, onPlanningBox(deps, held, claim, b), r, built, signal);
   };
 }
 

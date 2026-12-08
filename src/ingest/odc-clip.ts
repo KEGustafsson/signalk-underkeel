@@ -72,13 +72,16 @@ function clipLine(line: Position[], box: Bbox): Position[][] {
   return out;
 }
 
-/** Half open, so a point on the edge two tiles share is kept by one of them. */
+/**
+ * Closed: a point on the edge two tiles share is kept by both, and the cell keeps one
+ * (`repeats.ts`). Half open, it was kept by one tile alone and lost when that tile was not read.
+ */
 const pointIn = (p: Position, [w, s, e, n]: Bbox): boolean =>
-  (p[0] as number) >= w && (p[0] as number) < e && (p[1] as number) >= s && (p[1] as number) < n;
+  (p[0] as number) >= w && (p[0] as number) <= e && (p[1] as number) >= s && (p[1] as number) <= n;
 
 /**
  * `g` cut to `box`, its lines and areas to `reach` (`box` and some past it); null when nothing
- * of it is inside. Points stay in `box` alone, so no sounding is read by two tiles.
+ * of it is inside. Points stay in `box` alone, edges included.
  */
 function clipGeometry(g: GeoJsonGeometry, box: Bbox, reach: Bbox): GeoJsonGeometry | null {
   const c = g.coordinates;

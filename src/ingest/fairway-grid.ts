@@ -1,3 +1,4 @@
+import { append, minOf } from "../foundation/arrays";
 import type { XY } from "../foundation/geo";
 import type { PolygonGeom } from "../foundation/geometry";
 
@@ -179,7 +180,7 @@ function zhangSuen(g: Grid): void {
       for (const p of now) {
         on[p] = 0;
       }
-      gone.push(...now);
+      append(gone, now);
     }
     const next: number[] = [];
     const enqueue = (p: number): void => {

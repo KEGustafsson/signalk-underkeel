@@ -8,7 +8,6 @@ import type {
   Described,
   FromThread,
   HostedJob,
-  MountRef,
   Port,
   SessionDescribed,
   ToThread,
@@ -16,7 +15,9 @@ import type {
 } from "./request-thread-protocol";
 import { abortText, message } from "./request-thread-protocol";
 import type { ChartIndex } from "./spatial/chart-index";
-import { mountOf } from "./spatial/index-mount";
+import { Mounts } from "./request-thread-mounts";
+
+export { MAX_MOUNTS } from "./request-thread-mounts";
 
 /**
  * The request thread, from the server's side (plan §6). The route services' long work (a route
@@ -33,10 +34,15 @@ import { mountOf } from "./spatial/index-mount";
  * open. After MAX_FAILURES deaths in a row the thread is left off until the plugin restarts.
  */
 
-/** Indexes the thread holds at most: the index in use, a planning box, and one being replaced. */
-export const MAX_MOUNTS = 3;
 /** Deaths in a row after which the thread is not started again. */
 const MAX_FAILURES = 3;
+/**
+ * How long a job may run on after its abort or stop before the worker is taken as lost and
+ * terminated (`start`): abort is cooperative, and a job that reads neither its flag nor its
+ * signal would hold its sessions' queue turns until the plugin restarts. Well over the
+ * longest step without a pause: a 25 km² box query or a 2^20-cell raster on a Raspberry Pi 4.
+ */
+export const STOP_GRACE_MS = 30_000;
 
 /** The worker as this module uses it; a test gives a channel in the same thread. */
 export interface ThreadHandle extends Port<ToThread, FromThread> {
@@ -110,17 +116,15 @@ export class RequestThread {
   private off = false;
   private failures = 0;
   private nextId = 1;
-  private nextIndex = 1;
-  private readonly ids = new WeakMap<ChartIndex, number>();
-  /** The indexes the thread holds, least recently used first, each with the adjustments' revision sent. */
-  private readonly held = new Map<number, number | undefined>();
+  private readonly mounts = new Mounts();
   /** The boat's own tracks the thread took last: the array itself, a changed list being a new one. */
   private tracks: SessionDescribed["tracks"];
   private readonly jobs = new Map<number, Job>();
 
   constructor(
     private readonly spawn: () => ThreadHandle | undefined = spawnRequestThread,
-    private readonly log: (message: string) => void = () => undefined
+    private readonly log: (message: string) => void = () => undefined,
+    private readonly stopGraceMs: number = STOP_GRACE_MS
   ) {}
 
   /** "off" once it cannot run here, "running" while the worker lives, else "idle". */
@@ -143,7 +147,7 @@ export class RequestThread {
     if (!h) {
       return undefined;
     }
-    const { ref, sent } = this.ref(index);
+    const { ref, sent } = this.mounts.ref(index);
     const started = this.start(h, signal, undefined, (id, abort) => ({
       t: "run",
       id,
@@ -168,7 +172,7 @@ export class RequestThread {
       return { ok: true, value: o.value as T };
     }
     if (o.unmounted) {
-      this.held.delete(ref.id);
+      this.mounts.unmounted(ref.id);
       return undefined;
     }
     throw new Error(o.error);
@@ -213,12 +217,24 @@ export class RequestThread {
     return { ok: false, status: 500, error: o.error };
   }
 
+  /**
+   * The owner of `index` let it go (a chart box replaced, a planning box released and drained):
+   * the thread drops its copy now, with its block cache and kept rasters, instead of when a
+   * fourth index is offered. A job still running over it keeps it until the job ends.
+   */
+  forget(index: ChartIndex): void {
+    const id = this.mounts.forget(index);
+    if (id !== undefined && this.handle) {
+      this.send(this.handle, { t: "drop", ids: [id] });
+    }
+  }
+
   /** Terminates the worker; work in it ends as lost, and nothing starts it again. */
   stop(): void {
     this.off = true;
     const h = this.handle;
     this.handle = undefined;
-    this.held.clear();
+    this.mounts.clear();
     this.tracks = undefined;
     this.end("plugin stopped");
     void h?.terminate();
@@ -260,14 +276,23 @@ export class RequestThread {
     );
   }
 
-  private lost(h: ThreadHandle, why: string): void {
+  /**
+   * The worker `h` is gone, or given up. `counted` false for one terminated because a job did
+   * not stop: that is the job's fault, and counted toward MAX_FAILURES it would move the job
+   * that does not stop onto the server's thread, where it would never end.
+   */
+  private lost(h: ThreadHandle, why: string, counted = true): void {
     if (this.handle !== h) {
       return;
     }
     this.handle = undefined;
-    this.held.clear();
+    this.mounts.clear();
     this.tracks = undefined;
-    this.failed(why);
+    if (counted) {
+      this.failed(why);
+    } else {
+      this.log(`underkeel request thread: ${why}; a new one starts at the next request`);
+    }
     this.end(why);
     void h.terminate();
   }
@@ -278,40 +303,6 @@ export class RequestThread {
       job.stop();
       job.settle({ lost: why });
     }
-  }
-
-  /**
-   * `index` for the thread: its number, and whatever of it the thread does not hold yet. One
-   * the thread does not hold is offered under a new number, so what the thread tells of a
-   * number (`unmounted`) is of that offer alone, however late it comes.
-   * `sent` records it as held once the message with it was posted; until then nothing here
-   * changes, so a message that could not be posted leaves the record as the thread is.
-   */
-  private ref(index: ChartIndex): { ref: MountRef; sent: () => void } {
-    const was = this.ids.get(index);
-    const held = was !== undefined && this.held.has(was);
-    const id = held ? was : this.nextIndex++;
-    const ref: MountRef = { id };
-    if (!held) {
-      ref.mount = mountOf(index);
-      const drop = [...this.held.keys()].slice(0, Math.max(0, this.held.size + 1 - MAX_MOUNTS));
-      if (drop.length > 0) {
-        ref.drop = drop;
-      }
-    }
-    const adjustments = index.pyramid.adjustments;
-    const { revision } = adjustments;
-    if (this.held.get(id) !== revision) {
-      ref.adjust = [...adjustments];
-    }
-    const sent = (): void => {
-      ref.drop?.forEach((d) => this.held.delete(d));
-      this.ids.set(index, id);
-      // Last in the map: the most recently used.
-      this.held.delete(id);
-      this.held.set(id, revision);
-    };
-    return { ref, sent };
   }
 
   /** Posts a job; undefined when it cannot be posted to a thread still there, else its outcome. */
@@ -325,6 +316,7 @@ export class RequestThread {
     const abort = new SharedArrayBuffer(4);
     const flag = new Int32Array(abort);
     const life = new AbortController();
+    let grace: ReturnType<typeof setTimeout> | undefined;
     const stop = (): void => {
       Atomics.store(flag, 0, 1);
       if (signal.aborted) {
@@ -333,32 +325,35 @@ export class RequestThread {
       // The flag is read at a pause; the message reaches a job that waits without one.
       if (this.handle === h) {
         this.send(h, { t: "stop", id });
+        // A job that still has not ended after the grace is given up with its worker.
+        grace ??= setTimeout(() => {
+          const s = Math.round(this.stopGraceMs / 1000);
+          this.lost(h, `a job did not stop within ${s} s of its abort`, false);
+        }, this.stopGraceMs);
+        grace.unref?.();
       }
     };
     const sessions = new Map<number, () => void>();
-    const outcome = new Promise<Outcome>((resolve) => {
-      this.jobs.set(id, {
-        life,
-        serve,
-        sessions,
-        ops: new Map(),
-        stop,
-        settle: (o) => {
-          signal.removeEventListener("abort", stop);
-          this.jobs.delete(id);
-          // A session still waiting for its turn is refused; one holding a turn gives it back.
-          life.abort(new Error("the job ended"));
-          [...sessions.values()].forEach((release) => release());
-          resolve(o);
-        }
-      });
-    });
+    let resolve: (o: Outcome) => void = () => undefined;
+    const outcome = new Promise<Outcome>((r) => (resolve = r));
+    // Every end of the job, posted or not, comes here: nothing of it outlives the job, the
+    // grace timer an abort armed included.
+    const settle = (o: Outcome): void => {
+      clearTimeout(grace);
+      signal.removeEventListener("abort", stop);
+      this.jobs.delete(id);
+      // A session still waiting for its turn is refused; one holding a turn gives it back.
+      life.abort(new Error("the job ended"));
+      [...sessions.values()].forEach((release) => release());
+      resolve(o);
+    };
+    this.jobs.set(id, { life, serve, sessions, ops: new Map(), stop, settle });
     // Known and heard before the job is posted, since copying it can run the caller's code: a
     // signal aborted there sets the flag the thread reads when it takes the job, and a stop
     // there ends the job as lost.
     signal.addEventListener("abort", stop, { once: true });
-    if (!this.send(h, make(id, abort)) && this.jobs.delete(id)) {
-      signal.removeEventListener("abort", stop);
+    if (!this.send(h, make(id, abort)) && this.jobs.has(id)) {
+      settle({ lost: "the job was not posted" });
       return undefined;
     }
     if (signal.aborted) {
@@ -385,7 +380,7 @@ export class RequestThread {
     if (m.t === "close" && m.unmounted !== undefined) {
       // That offer is not held after all: the next job over its index sends it again. Also
       // when the job is over, as when it ended while its session's admission was on the way.
-      this.held.delete(m.unmounted);
+      this.mounts.unmounted(m.unmounted);
     }
     const job = this.jobs.get(m.id);
     if (!job) {
@@ -444,7 +439,7 @@ export class RequestThread {
           release();
           return;
         }
-        const { ref, sent } = this.ref(index);
+        const { ref, sent } = this.mounts.ref(index);
         // The tracks go only when they are not the list the thread took last.
         const { tracks, ...rest } = desc;
         const held = tracks === this.tracks;

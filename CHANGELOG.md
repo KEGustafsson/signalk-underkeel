@@ -80,6 +80,65 @@ All notable changes to signalk-underkeel are documented here.
   bounds the level for 6 h after it was read; before, each new `heightNow` extended the bound
   of a `heightLow` or `heightHigh` that was no longer sent.
 
+- A chart cell with more than about 125 000 features of one class (soundings, depth areas), a
+  box with that many named hazards, or a large fairway grid is read and built; before, the build
+  failed with "Maximum call stack size exceeded". Lists are appended by a loop
+  (`src/foundation/arrays.ts`), and ESLint refuses a spread into `push`, `unshift`, `splice`,
+  `Math.min` or `Math.max` in `src/`.
+- A depth block whose read off the event loop fails while it is inserted is set aside, as one
+  read on the spot is, instead of an unhandled rejection. An inflate short of memory
+  (`Z_MEM_ERROR`) is tried again after 5 s; before, the block read as no coverage until the
+  index was loaded again.
+
+- A planning box build aborted, or given way to the chart box, while it waited for a reader of
+  the box it replaces no longer loses the saved index: its record is dropped only once the index
+  has been kept. A saved planning index that fails to load loses its record and is not kept.
+- `Prepared.release` releases a planning box only when the last plan that prepared it lets go,
+  and a `prepare` aborted while its region's water levels were fetched no longer releases the
+  box another plan is using. A released handle's sessions and route checks answer 503 at once,
+  also while another plan still holds the box.
+- The request thread drops its copy of a chart index the plugin let go (a chart box replaced, a
+  planning box released) at once, and of one no longer held anywhere at the next request;
+  before, it held up to two such indexes, each with its block cache and kept rasters, until a
+  fourth index came.
+- A planner's job in the request thread that has not stopped 30 s after its request was
+  aborted is given up with the thread: its sessions give their queue turns back and the next
+  request starts a new thread. Before, every route check and plan answered `busy` until the
+  plugin restarted. A job whose request was aborted as it was copied to the thread, and that
+  could not be copied, holds no such timer: it never gives up the thread, and the jobs in it,
+  30 s later.
+
+- A Traficom WFS layer read page by page (no count from the hits request) is held to the last
+  count a page reported: a page that reports none, the empty last page included, no longer
+  drops it, so a layer short of its count fails the download instead of passing incomplete.
+  The depth survey pages the same way and now also refuses a layer whose pages hold more
+  features than the count.
+
+- A Traficom WFS download or box build no longer fails on one malformed FTIA register feature
+  (a geometry missing, empty or of NaN positions): the feature is left out and counted in
+  `GET /status`'s `wfs` section (`malformed`, with the first reason), and the rest of the
+  register is read. A contract that throws all the same leaves the register out, named in
+  `failed`, and the depths stand, with the features left out before it still counted in
+  `malformed`. A bridge or clearance sign is left out only when its first
+  position, all of it the contract reads, is not two finite numbers: a 3 m clearance sign drawn
+  as a one-position line holds the 6 m bridge at the same point to 3 m.
+- An Open Data Charts tile of version 1, on fewer than 1024 units, with a polygon that begins
+  with an interior ring, or that unzips to more than 16 MiB is refused with the reason; before,
+  a version 1 tile's rings could be read inside out and a large tile could use all memory.
+- A point on a tile's east or north edge is kept when the tile beside it is not read; before,
+  it was dropped as the neighbour's.
+- An object Open Data Charts writes as several records (the same LNAM, attributes and geometry
+  under another record id) is read once. Before, in the Helsinki box (900 tiles) 492 of 14 007
+  features were repeats (185 dredged areas, 307 leading lines), 307 of them among the 1 794 rule
+  features; in the Turku box (2 754 tiles) 463 of 43 728, 302 of 1 357 rule features. After,
+  none. Open Data Charts boxes are rewritten (reading 9). Two records are the same object
+  whatever order their tiles list the attributes in. A record is compared only with those that
+  start at its first position: 125 000 soundings of one depth took about 90 s to check, now
+  0.5 s. A sounding group two tiles cut keeps the point on their shared edge once.
+- A WFS layer paged without a count, or whose server returns one page again or fewer features
+  than it said match, fails with the reason instead of being read with features repeated or
+  missing.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

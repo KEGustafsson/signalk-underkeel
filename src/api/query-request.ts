@@ -1,3 +1,4 @@
+import { maxOf, minOf } from "../foundation/arrays";
 import type { LonLat } from "../foundation/geo";
 import { haversine, toMercator } from "../foundation/geo";
 import { ringSelfIntersects } from "../foundation/geometry";
@@ -44,8 +45,8 @@ function position(p: unknown): LonLat | undefined {
 function withinSpan(ring: LonLat[]): boolean {
   const lons = ring.map((p) => p[0]);
   const lats = ring.map((p) => p[1]);
-  const sw: LonLat = [Math.min(...lons), Math.min(...lats)];
-  const ne: LonLat = [Math.max(...lons), Math.max(...lats)];
+  const sw: LonLat = [minOf(lons), minOf(lats)];
+  const ne: LonLat = [maxOf(lons), maxOf(lats)];
   return ne[0] - sw[0] <= 180 && haversine(sw, ne) <= QUERY_LIMITS.maxPolygonMetres;
 }
 
@@ -53,7 +54,7 @@ function withinSpan(ring: LonLat[]): boolean {
 function areaKm2(ring: LonLat[], buffer: number): number {
   const lons = ring.map((p) => p[0]);
   const lats = ring.map((p) => p[1]);
-  const [w, e, s, n] = [Math.min(...lons), Math.max(...lons), Math.min(...lats), Math.max(...lats)];
+  const [w, e, s, n] = [minOf(lons), maxOf(lons), minOf(lats), maxOf(lats)];
   // The box is widest at its edge nearest the equator.
   const wide = s > 0 ? s : n < 0 ? n : 0;
   const width = haversine([w, wide], [e, wide]);

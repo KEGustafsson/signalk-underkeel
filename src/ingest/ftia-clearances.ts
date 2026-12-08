@@ -1,3 +1,4 @@
+import { minOf } from "../foundation/arrays";
 import type { FtiaFeature, FtiaGeometry, FtiaObject, Position } from "./ftia-common";
 import {
   compare,
@@ -143,7 +144,8 @@ function clearancePoints(
   for (const f of bridges) {
     const p = propsOf(f);
     const clearance = positive(p.alittav_vayla_korkraj_vesiv);
-    if (clearance === undefined || !f.geometry) {
+    const point = firstPoint(f.geometry);
+    if (clearance === undefined || point === undefined) {
       continue;
     }
     const name = text(p.nimi);
@@ -151,7 +153,7 @@ function clearancePoints(
       rank: 0,
       source: "register",
       id: idOf(p.id),
-      point: firstPoint(f.geometry),
+      point,
       clearance,
       ...(name !== "" && { name })
     });
@@ -159,7 +161,8 @@ function clearancePoints(
   for (const f of signs) {
     const p = propsOf(f);
     const clearance = positive(p.rajoitusarvo);
-    if (p.vlmlajityyppi !== CLEARANCE_SIGN || clearance === undefined || !f.geometry) {
+    const point = firstPoint(f.geometry);
+    if (p.vlmlajityyppi !== CLEARANCE_SIGN || clearance === undefined || point === undefined) {
       continue;
     }
     const name = text(p.nimifi).replace(/\?+$/, "").trim();
@@ -167,7 +170,7 @@ function clearancePoints(
       rank: 1,
       source: "sign",
       id: idOf(p.id),
-      point: firstPoint(f.geometry),
+      point,
       clearance,
       ...(name !== "" && { name })
     });
@@ -231,7 +234,7 @@ function polygonDistance(point: [number, number], g: FtiaGeometry): number {
   return best;
 }
 
-const lowest = (group: readonly Clearance[]): number => Math.min(...group.map((c) => c.clearance));
+const lowest = (group: readonly Clearance[]): number => minOf(group.map((c) => c.clearance));
 
 function vesselLimits(p: Record<string, unknown>): string | undefined {
   const length = positive(p.aluspituus);
@@ -290,7 +293,7 @@ export function clearanceObjects(
       group.some((c) => polygonDistance(c.point, g) <= SAME_BRIDGE_M) ? [k] : []
     );
     if (near.length > 0) {
-      attrs.VERCCL = tidy(Math.min(...near.map((k) => lowest(groups[k] as Clearance[]))));
+      attrs.VERCCL = tidy(minOf(near.map((k) => lowest(groups[k] as Clearance[]))));
       near.forEach((k) => used.add(k));
     }
     const height = positive(p.aluskorkeus);

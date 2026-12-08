@@ -560,7 +560,9 @@ soundings as they stood when its turn came. The thread holds a second copy of pa
 chart index it works on, three at most: the hazards and rules, and for an index read from its
 file a cache of depth blocks trimmed to 32 MB. The cache passes that while one step of a
 request reads more, and is trimmed when the step ends. A planning box held in memory is held
-whole a second time.
+whole a second time. An index the plugin lets go (a chart box replaced, a planning box
+released) is dropped from the thread at once. A planner's job that has not stopped 30 s after
+its request was aborted is given up with the thread, which starts again at the next request.
 Clearing **Run route work in a thread of its own** under Route check
 (`routeCheck.ownThread: false`) turns it off, and the work then runs on the server's thread.
 

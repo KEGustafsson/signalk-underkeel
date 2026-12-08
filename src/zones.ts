@@ -1,3 +1,4 @@
+import { append } from "./foundation/arrays";
 import type { Zone } from "./engine/acks";
 import type { LonLat } from "./foundation/geo";
 
@@ -62,7 +63,7 @@ export async function loadZones(
   const errors: string[] = [];
   for (const id of ids) {
     try {
-      zones.push(...zonesFromRegion(id, await getRegion(id)));
+      append(zones, zonesFromRegion(id, await getRegion(id)));
     } catch (err) {
       errors.push(`mooring zone ${id}: ${(err as Error).message}`);
     }

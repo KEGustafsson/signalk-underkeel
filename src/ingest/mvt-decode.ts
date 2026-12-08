@@ -28,6 +28,16 @@ const GEOM_LINE = 2;
 const GEOM_POLYGON = 3;
 
 const DEFAULT_EXTENT = 4096;
+/**
+ * The coarsest grid a layer may be drawn on, units across the tile. The cell's seam is a few
+ * grid steps (`odc.ts`, SEAM_STEPS): at 1024 units on z15 about 6 m, at 16 units 382 m, wide
+ * enough that a strait between two areas would read as a seam, not land.
+ */
+const MIN_EXTENT = 1024;
+/** Version 2 of the spec fixes the rings' winding; version 1, the default, does not. */
+const MIN_VERSION = 2;
+/** A tile unzipped past this is refused: tippecanoe's tiles are under 500 kB zipped. */
+export const MAX_TILE_BYTES = 16 * 2 ** 20;
 
 class Reader {
   pos = 0;
@@ -299,8 +309,12 @@ function geometryOf(
         if (area > 0) {
           polygons.push([ring.map(lonLat)]);
         } else if (area < 0) {
-          // A hole before any exterior ring is malformed and dropped with it.
-          polygons[polygons.length - 1]?.push(ring.map(lonLat));
+          const outer = polygons[polygons.length - 1];
+          if (!outer) {
+            // Read as an exterior it would cover the island it cuts out; the tile is refused.
+            throw new Error("vector tile: a polygon begins with an interior ring");
+          }
+          outer.push(ring.map(lonLat));
         }
       }
       if (polygons.length === 0) {
@@ -316,6 +330,7 @@ function geometryOf(
 }
 
 interface RawLayer {
+  version: number;
   name: string;
   raw: RawFeature[];
   keys: string[];
@@ -324,7 +339,14 @@ interface RawLayer {
 }
 
 function readRawLayer(r: Reader): RawLayer {
-  const layer: RawLayer = { name: "", raw: [], keys: [], values: [], extent: DEFAULT_EXTENT };
+  const layer: RawLayer = {
+    version: 1,
+    name: "",
+    raw: [],
+    keys: [],
+    values: [],
+    extent: DEFAULT_EXTENT
+  };
   while (r.more) {
     const tag = r.varint();
     const field = Math.floor(tag / 8);
@@ -339,6 +361,8 @@ function readRawLayer(r: Reader): RawLayer {
       layer.values.push(readValue(r.sub()));
     } else if (field === 5 && wire === WIRE_VARINT) {
       layer.extent = r.varint();
+    } else if (field === 15 && wire === WIRE_VARINT) {
+      layer.version = r.varint();
     } else {
       r.skip(wire);
     }
@@ -366,8 +390,11 @@ function readLayer(
   if (wanted && !wanted.has(layer.name)) {
     return undefined;
   }
-  if (!(layer.extent > 0)) {
+  if (!(layer.extent >= MIN_EXTENT)) {
     throw new Error(`vector tile: layer ${layer.name} has extent ${layer.extent}`);
+  }
+  if (layer.version < MIN_VERSION) {
+    throw new Error(`vector tile: layer ${layer.name} is version ${layer.version}`);
   }
   const lonLat = toLonLat(id, layer.extent);
   const features: GeoJsonFeature[] = [];
@@ -384,7 +411,10 @@ const isGzip = (data: Uint8Array): boolean => data[0] === 0x1f && data[1] === 0x
 
 /**
  * The features of the tile `data` at `id`, by layer, of the `wanted` layers or every one. Throws
- * on a body that is not a vector tile. With `grid`, its `extent` is set to the coarsest grid of
+ * on a body that is not a vector tile, one unzipped past MAX_TILE_BYTES, a wanted layer of
+ * version 1 (no winding stated) or drawn on fewer than MIN_EXTENT units, and a polygon that
+ * begins with an interior ring: the tile is then read as no coverage, as any tile that does
+ * not decode. With `grid`, its `extent` is set to the coarsest grid of
  * the layers read: the fewest units across the tile any of them is drawn on.
  */
 export function decodeTile(
@@ -393,7 +423,9 @@ export function decodeTile(
   wanted?: ReadonlySet<string>,
   grid?: { extent?: number }
 ): Map<string, GeoJsonFeature[]> {
-  const buf = isGzip(data) ? new Uint8Array(gunzipSync(data)) : data;
+  const buf = isGzip(data)
+    ? new Uint8Array(gunzipSync(data, { maxOutputLength: MAX_TILE_BYTES }))
+    : data;
   const r = new Reader(buf);
   const layers = new Map<string, GeoJsonFeature[]>();
   while (r.more) {

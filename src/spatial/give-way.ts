@@ -1,3 +1,4 @@
+import { minOf } from "../foundation/arrays";
 import type { ChartFeature } from "../ingest/features";
 import { FLAGS } from "./node-values";
 
@@ -57,7 +58,7 @@ export function sweptDepth<H extends Reaching>(
   if (!swept.some((h) => h.full) && !(swept.length > 1 && covers(swept))) {
     return undefined;
   }
-  return Math.min(...swept.map((h) => (h.item.f.role === "swept" ? h.item.f.depth : Infinity)));
+  return minOf(swept.map((h) => (h.item.f.role === "swept" ? h.item.f.depth : Infinity)));
 }
 
 /**

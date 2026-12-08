@@ -1,3 +1,4 @@
+import { maxOf } from "../foundation/arrays";
 import type { XY } from "../foundation/geo";
 import { MERCATOR_HALF_WORLD, mercatorYToLat, tileAt, tileSize } from "../foundation/geo";
 import type { Geom } from "../foundation/geometry";
@@ -122,7 +123,7 @@ export function spanned(store: NodeStore, geom: Geom): Geom {
   if (!inWater(store, centre)) {
     return geom;
   }
-  const r0 = Math.max(...vertices.map((v) => Math.hypot(v[0] - centre[0], v[1] - centre[1])));
+  const r0 = maxOf(vertices.map((v) => Math.hypot(v[0] - centre[0], v[1] - centre[1])));
   return grown(store, centre, r0);
 }
 

@@ -349,6 +349,71 @@ describe("prepare", () => {
     });
   });
 
+  test("a box two plans prepared is released when the last lets go; an aborted prepare keeps it", async () => {
+    const fake: Fake = { jobs: [], release: () => undefined };
+    const { b } = boxes({ fake });
+    const abortIn = new AbortController();
+    let armed = false;
+    const deps = routeDeps({
+      chartBox: () => FAR,
+      // The region's levels are fetched: a request aborted meanwhile is refused.
+      areaLevels: () => {
+        if (armed) {
+          abortIn.abort();
+        }
+        return Promise.resolve(undefined);
+      }
+    });
+    const api = planningApi(
+      () => deps,
+      "test",
+      () => b
+    );
+    const first = api.prepare(REGION, NEVER);
+    await flush();
+    fake.release();
+    const a = await first;
+    const c = await api.prepare(REGION, NEVER);
+    if (!a.ok || !c.ok) {
+      throw new Error("not prepared");
+    }
+    armed = true;
+    expect(await api.prepare(REGION, abortIn.signal)).toMatchObject({ ok: false, status: 503 });
+    expect(b.current()).toBeDefined();
+    const params = { departure: NOW, until: NOW + 1000, speed: 3 };
+    const asked = (p: typeof a.value): Promise<unknown> => p.session(params, NEVER, async () => 1);
+    const released = { ok: false, status: 503, error: expect.stringMatching(/released/) };
+    a.value.release();
+    a.value.release();
+    expect(b.current()).toBeDefined();
+    // The handle let go answers 503; the one still held goes on over the same box.
+    expect(await asked(a.value)).toEqual(released);
+    expect(await asked(c.value)).toEqual({ ok: true, value: 1 });
+    c.value.release();
+    expect(b.current()).toBeUndefined();
+    expect(await asked(c.value)).toEqual(released);
+    expect(fake.jobs).toHaveLength(1);
+  });
+
+  test("a released box no job reads is forgotten at once; one read is forgotten when it ends", async () => {
+    const fake: Fake = { jobs: [], release: () => undefined };
+    const forgotten: ChartIndex[] = [];
+    const { b } = boxes({ fake, forget: (index) => forgotten.push(index) });
+    const first = b.prepare(REGION, NEVER);
+    await flush();
+    fake.release();
+    const got = await first;
+    if (!got.ok) {
+      throw new Error(got.error);
+    }
+    expect(got.held.begin()).toBe(true);
+    b.release();
+    expect(forgotten).toEqual([]);
+    got.held.end();
+    await flush();
+    expect(forgotten).toEqual([got.held.index]);
+  });
+
   test("builds a planning box from the cells: charted inside, no coverage outside", async () => {
     const clock = fakeClock(NOW);
     const b = new PlanningBoxes({

@@ -397,7 +397,12 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    request; its pages are sorted by `IDENTIFIER` and read up to 4 at a time across the three
    layers, since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s
    instead of 82 s). A count over 50 000 is refused before any page, and pages holding more or
-   fewer features than the count, or one feature twice, fail the download. Each page is
+   fewer features than the count, or one feature twice, fail the download. Without a count
+   from hits, pages are read one at a time to an empty page or to the count a page reports; a
+   page with no count keeps the last one reported (2026-12-08: before, a first page reporting 3
+   and an empty second page with none passed 2 features). The survey's paging is the same
+   function (`eachPage` in `wfs-fetch.ts`), so it also refuses more features than the count,
+   which it used to accept. Each page is
    read as a stream: more than 64 MB, or 30 s without a byte, fails the download, which then
    waits 5 minutes as after any failure, and the previous index stays. The living chart is
    moved onto the new index in slices of 1 000 cells, each its own turn of the event loop, and
@@ -440,7 +445,29 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    open water's shore, so as land), and writes them as one cell directory, `OD1ODC01`, in the layer layout of the WFS cell
    (`ingest/odc.ts`). Its dredged and swept areas with a stated depth are read as dredged areas, by their S-57 class and depth alone, in any country's charts (decision, 2026-12-02, replacing the list of fairway authorities of 2026-12-01; `readAsDredged`): an area the charts class as dredged (DRGARE) or swept (SWPARE) with a depth (DRVAL1 > 0) is maintained or swept to it, as an ECDIS reads it on an ENC, so it is written as a dredged area, which the depth area under it gives way to, and a channel swept to 3.2 m through a 0 m area reads 3.2 m and `DREDGED`. The earlier rule read only the FTIA's fairways so (`FAIRWAY_AUTHORITIES`, by the source each area's LNAM names): a rule kept to a list of authorities works in the countries listed and nowhere else, while the charts' own classes are the same in Germany, Sweden or any other waters Open Data Charts cover. Who published the data is not what decides; the data is no surer for its publisher's name, and the user chooses to plan on the charts at all, at an assumed survey quality (`catzoc`). In the Turku archipelago every dredged or swept area the charts carry is one of the FTIA's fairways (168 in the 30 km box, each with a depth and a name), so the routes there are unchanged. It is not written as a swept area, so it keeps the cell's assumed CATZOC and not a sweep's σ: its depth may be below another reference level than the cell's, which states none. An area with no depth states no guarantee and stays a plain depth area. In the Turku archipelago the plain reading left GK Port–Stenskär with no way to its quay. The charts carried no navigation lines then, and a planner threads a swept fairway a few tens of metres wide only along one (the planner's fairway stage), so the cell carries the centre lines of its dredged and swept areas (from 2026-12-03 only of those no navigation line of the charts runs through, §4.11) as a `RECTRC` layer, one way and with no design draft, marked derived in `INFORM` (`ingest/fairway-centre.ts`): the areas are joined on a grid of 8 m squares (any square an area touches), thinned to lines one square wide, traced into lines meeting at shared junction points, the branches shorter than the water is wide at their junction pruned, and each point moved onto the middle of the water across it where that is at most 60 m to each side. They are a preference, never a depth: every leg along them is checked. In the Turku archipelago they lie within a metre of the FTIA's own navigation lines through the 22.6 m wide Haverö–Högen strait, and add about 3 s to writing a 30 km planning box's cell. Which of them are read as dredged is a setting (`dredgedAreas`): every one with a stated depth, the default, or none, where they only add caution (the shallowest depth wins), never displace another depth area and carry no σ of a sweep. The fairways read as dredged have their gaps bridged as the WFS cell's are (`ingest/odc-gaps.ts`, decision 2026-12-01): where the charts carry no navigation line through a fairway (one they carry bridges its gaps itself, §4.11), and two dead ends of the derived centre lines lie at most 150 m apart, each in an area of the same fairway, as the charts name it (OBJNAM; unnamed areas are never bridged), on the same reference level (the one INFORM states, else the cell's own), with no swept area anywhere between them (the straight way across, cut at every area edge, has no stretch in an area but those at its ends), a line is drawn across, the last 60 m of each, and `fairwayGaps` makes the strip along it (`FAIRWAYGAP`, at most 10 m each side, at the shallower swept depth either side), as for the WFS cell. Unlike the WFS cell's, where the FTIA's line states the gap's depth, the depth is inferred from the same fairway's sweeps on both sides. At Lillholmen, Pargas (boat route 3530, 2.7 m) this gives the one strip the WFS cell has, and Parainen–Nauvo plans the same on both: shortest 12.88 nm, every point within 10 m of the WFS route; with lines 13.05 nm against 13.11 nm, apart only where the boat route meets the Airisto fairway, whose junction the FTIA draws 600 m south of the areas' meeting. The cell's areas meet with hairlines between them (decision, 2026-12-02): each z15 tile's areas are simplified on the tile's 4096-unit grid apart, and a depth area cut along a fairway lies up to a few grid steps from the fairway's own outline. Read as the shore rule reads the WFS cell, within SEAM_TOLERANCE (0.5 Mercator metres), a sliver under 0.2 m wide in the swept fairway into Stenskär made a 5 m tile of land and closed it. The cell states a seam of its own in its DSID (`UK_SEAM`), five steps of the coarsest grid its tiles are drawn on (a tile's width over its layers' extent: 1.49 Mercator metres for z15 tiles of 4096 units; `SEAM_STEPS`, `FeatureBase.seam`), read where the area cover and the shore rule follow a gap across (`foundation/area-cover.ts`, `spatial/shore.ts`, `foundation/area-seam.ts`; decision 2026-12-02): each area carries its own cell's seam (`CoverAreas.seamOf`; SEAM_TOLERANCE for a cell that states none), and a gap beside an area's edge is a seam where the edge's outward normal, measured from the edge itself, enters an area within the seam of the edge's area or of the area entered (`seamOpenAt`), so a thin area within the seam closes it, an Open Data Charts cell's seam never closes a gap between two ENC areas, and no gap wider than its bounding areas' seam is closed. Where three areas meet with a hairline between each two, the normal from one runs along the hairline between the other two: the line a seam out crosses that hairline, and the stretch of it in no area, between where it leaves one area and enters another, closes when it is no longer than the seam of either (`crossSection`): never shorter than the hairline is wide, so a hairline closes only where it is crossed within a seam. A gap is entered only where the normal passes into an area, not where it touches a vertex, and the edge's own side takes the widest seam of the areas just inside it, so a coincident copy of a boundary reads it alike whichever comes first. The edge is cut where the answer can change (`seamCuts`: the band's vertices, its lines at each seam's distance, crossings of areas of different seams) and read at each piece's middle; cells that state no seam keep the SEAM_TOLERANCE rule. The charts draw their land (LNDARE), so a gap that narrow is no skerry; an ENC or the Traficom WFS cell, whose land is what its depth areas leave open, states no seam and keeps the SEAM_TOLERANCE rule (§4.4): the line 0.5 Mercator metres out from an edge must lie in an area. With it the Freeboard routes of the Turku archipelago plan alike on the Traficom WFS with the FTIA's lines and on the charts alone: shortest and fairway routes within 0.03 nm, but for GK Port–Stenskär's shortest, which the planner's harbour stage hands over differently (planner). How the cell is written from the tiles is versioned (`ODC_READING`, recorded with the box and in a planning index's stamp): a box or planning index built with an earlier reading is built again from the same charts rather than read back. Past a chart's coverage Charts Provider answers a missing tile from its
    nearest ancestor, a smaller-scale overview re-sliced to the tile asked for, so only covered
-   tiles of charts that state a maxzoom of 15 or more are read. From z15 a unit
+   tiles of charts that state a maxzoom of 15 or more are read. A tile inside a chart's bounds that its store lacks or holds blank
+   is answered the same way, and Charts Provider 2.30 (`readLocalTile`) marks neither, so such a
+   re-sliced tile reads as the chart's own (noted 2026-12-07; telling them apart needs a read of
+   stored tiles alone from the provider). Reading 9 (decision 2026-12-07): an object the charts
+   write as several S-57 records (another RCID, the same LNAM, attributes and geometry; the FTIA's
+   leading line 3473 as RCID 28614 and 28615) is written once (`ingest/repeats.ts`): 492 of 14 007
+   features of the Helsinki box and 463 of 43 728 of the Turku box were such repeats, among them
+   307 and 302 of the rule features, each drawn twice for a planner and checked twice. Two
+   records compare their attributes in key order, whatever order each tile lists its tags in
+   (2026-12-08). This does not raise `ODC_READING`: the 1 739 tiles of the Turku archipelago
+   box 22.0–22.4° E, 60.1–60.35° N (`Saaristomeri.mbtiles`) write 24 920 features at reading 9,
+   and no two of a layer are equal once their keys are sorted, so the cell of those tiles is
+   unchanged; a copy left in another box's cell is an exact copy of an object kept, one more
+   planner leg and rule lookup, and changes no depth, clearance or rule. A record is compared
+   only with records of its layer and identity that start at its first position (2026-12-08):
+   one bucket per depth made soundings without an LNAM quadratic, 3.5 s for 25 000 and 14.5 s
+   for 50 000 on the Jetson, now 0.46 s for 125 000. A MultiPoint is checked point by point, so a
+   sounding group cut to [p, q] by one tile and to [q] by the tile beside it keeps q once,
+   whichever tiles are read. Neither raises `ODC_READING`: the Turku box above writes the same
+   25 278 features with either, and holds no MultiPoint. A tile of
+   MVT version 1 (whose ring winding the decoder does not read), on fewer than 1024 units (a
+   seam of about 6 Mercator metres or more at z15) or whose polygon begins with an interior ring is
+   refused, as is one that unzips to more than 16 MiB. From z15 a unit
    holds every feature it draws deeper and drops no polygon as tiny. The cell is named as band 1 and
    ranked with the WFS cell below every band, so every ENC cell wins where both cover; its coverage is the tiles read; its survey quality an
    assumed CATZOC (configurable, default C, since the charts mix surveys with 100 m depth
@@ -1798,7 +1825,13 @@ never 7); bridges at the lowest clearance the bridge register and the waterway s
 across the line under them. The Traficom WFS cell reads the same layers and makes the same objects
 (`ingest/ftia-contract.ts`): `fixtures/ftia-contract.json` is a copy of that repository's
 `tests/data/ftia-contract.json`, input and objects, and both test against it, so a boat on either
-source holds a leg to the same bridge at the same clearance. Numbers are rounded halves up in both
+source holds a leg to the same bridge at the same clearance. The WFS cell leaves out, before the
+contract, a feature whose geometry the contract cannot read as it reads its layer
+(`GEOMETRY_READ`): the whole geometry of a line, leading line, restriction or opening bridge,
+which it writes, and only the first position of a bridge or clearance sign, which is all it reads
+of one (2026-12-08). Before, a bridge or sign whose geometry the index could not read past its
+first position was left out too, and a 3 m sign drawn as a one-position line left the 6 m bridge
+at the same point at 6 m. Numbers are rounded halves up in both
 (Python's `round` takes halves to even). The Open Data Charts cell now reads every rule and
 preference class the tiles carry (`ODC_LAYERS`, `ODC_READING` 7): a track that states a draught or
 a fairway class is a fairway's navigation line, written as `NAVLINE` like the WFS cell's, its tile
@@ -1834,7 +1867,14 @@ over it (`features` lists `prepare`):
 The box around the vessel comes first (invariant 3 needs it current): a planning build waits while
 a chart box builds, is stopped when one starts (the chart box warmer's `beforeBuild`), and starts
 again after it; two builds never run at once. One planning box is held at a time and released
-after 10 minutes unused; its files stay, so the next build reuses their tiles.
+after 10 minutes unused; its files stay, so the next build reuses their tiles. Each `prepare`
+over a held box takes a handle on it; `Prepared.release`, and a `prepare` refused because its
+request was aborted while the region's levels were fetched, give the handle back, and the box is
+released when the last handle is back (2026-12-07): before, one plan's release, or one aborted
+`prepare`, released the box another plan was using. A handle given back is released for its own
+plan at once (`Claim.live`, 2026-12-08): its sessions and route checks, and its queued jobs at
+their turn, answer 503 while another plan's handle keeps the box. Before, it went on working
+until the last handle was back.
 
 A planning index saved on disk is read back instead of built while it still serves
 (`src/planning-restore.ts`). A build that commits records beside the index directory
@@ -1847,7 +1887,13 @@ at most 7 days old (`RESTORE_MAX_AGE_MS`) and the index in the directory written
 in the box recorded, loads the index (0.3 s for 1.8 M nodes on a Jetson Orin) where the build it
 stands in for downloads and indexes the region again; so a planning box released after its 10
 minutes, or lost to a restart, costs a second, not minutes. A build drops the record before it
-replaces the files, so a failed one leaves none, and refuses to build (503) when it cannot. The
+replaces the files, so a failed one leaves none, and refuses to build (503) when it cannot. It
+drops the record only once the index has been kept, after the wait for readers of the released
+index (2026-12-07): dropped first, a build aborted or given way to the chart box during that wait
+left the files unchanged but no longer readable back, and a WFS region could not be downloaded
+again offline. An index that fails to load when read back loses its record (a read error that
+may pass, such as EMFILE, keeps it), so it is neither tried again nor kept by the build that
+follows. The
 cells' stamps are taken as the build begins to read them; a build that finds them changed once it
 has committed records nothing, so an index read back never holds a cell older than its stamp.
 The WFS depths read back are those downloaded then: 7 days bounds their age, where the box around
@@ -2646,7 +2692,12 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
     (inode, size, mtime), which the thread opens with a 32 MB block cache of its own; a
     pyramid held in memory copied as its columns. At most three indexes, the least recently
     used let go. The server's thread records an index as held, and another as let go, once
-    the message saying so was posted: one that could not be posted changes nothing;
+    the message saying so was posted: one that could not be posted changes nothing. An index
+    its owner lets go (a chart box replaced in use, a planning box released once no job reads
+    it) is dropped there at once (`RequestThread.forget`, a `drop` message), and one the
+    server's side no longer holds at all (a `WeakRef` per index) goes with the next offer
+    (2026-12-07): before, two of the three were often indexes no one could ask about again,
+    each with its block cache and kept rasters;
   - the water levels as plans (`model/level-plan.ts`): the provider's data (the manual
     height, the Signal K tide readings, the FMI forecast and observation, a region's
     forecasts), the datum uses, and which of the lowest and the highest is asked. The thread
@@ -2711,8 +2762,18 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   still waiting in the queue leave it; those running give their turn back then and stop at
   their next pause, so the next request can start while such a session is in an await that
   is not a pause. Abort is cooperative, as on the server's thread: `offload` answers when the
-  job's function settles, so one that awaits neither its signal nor a pause keeps its answer,
-  and its session the queue's turn, until then. The answer is 503 all the same, never 501.
+  job's function settles. One that has not settled 30 s after its abort or stop
+  (`STOP_GRACE_MS`) is given up with its worker (decision, 2026-12-07): the worker is
+  terminated, every job in it ends as lost (503), its sessions give their turns back, and the
+  next request starts a new worker. Before, a job that awaited neither its signal nor a pause
+  kept its session's turn, and every route check and plan answered `busy`, until the plugin
+  restarted. Such a loss is logged and not counted toward the three deaths that leave the
+  thread off: counted, a job that never stops would, on the fourth try, run on the server's
+  thread, which nothing could then free. 30 s is well over the longest step without a pause (a
+  25 km² box query, a 2^20-cell raster) on a Raspberry Pi 4. The answer is 503 all the same,
+  never 501. Every end of a job, one that could not be posted included, goes through its one
+  `settle`, which clears the timer (2026-12-08): before, a request aborted while its job was
+  copied, the copy then failing, left the timer to give up the worker and the jobs in it.
   `stop()` terminates the worker. An index, and the soundings, sent with a session's admission are
   taken by the thread also when the session was cancelled on the way, since the server's
   thread counts them as held there.

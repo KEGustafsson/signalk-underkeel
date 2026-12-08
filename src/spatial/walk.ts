@@ -1,3 +1,4 @@
+import { append } from "../foundation/arrays";
 import type { Rect, XY } from "../foundation/geo";
 import { tileKey, tileRange, tileRect } from "../foundation/geo";
 import type { Geom, MeasuredGeom } from "../foundation/geometry";
@@ -117,7 +118,10 @@ export class CellSet {
       }
     }
     if (this.rest) {
-      out.push(...[...this.rest].sort((a, b) => a - b));
+      append(
+        out,
+        [...this.rest].sort((a, b) => a - b)
+      );
     }
     return out;
   }

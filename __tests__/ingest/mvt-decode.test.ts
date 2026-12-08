@@ -104,6 +104,66 @@ describe("vector tile decoding", () => {
     near(point?.geometry?.coordinates, [W + ((E - W) * 10) / 4096, N - ((N - S) * 20) / 4096]);
   });
 
+  /** A tile of one layer "L" holding one feature of `type` with `geom`, as the wire has it. */
+  function raw(type: number, geom: number[], o: { version?: number; extent?: number } = {}) {
+    const varint = (n: number): number[] => {
+      const out: number[] = [];
+      for (; n >= 0x80; n = Math.floor(n / 128)) {
+        out.push((n % 128) | 0x80);
+      }
+      return [...out, n];
+    };
+    const bytes = (field: number, b: number[]) => [field * 8 + 2, ...varint(b.length), ...b];
+    const packed = geom.flatMap(varint);
+    const feature = [0x18, type, ...bytes(4, packed)];
+    const layer = [
+      ...(o.version === undefined ? [] : [0x78, ...varint(o.version)]),
+      ...bytes(1, [0x4c]),
+      ...bytes(2, feature),
+      ...(o.extent === undefined ? [] : [0x28, ...varint(o.extent)])
+    ];
+    return Uint8Array.from(bytes(3, layer));
+  }
+  const zz = (n: number): number => (n < 0 ? -2 * n - 1 : 2 * n);
+  /** A square ring from (a, a) to (b, b), clockwise on screen (exterior) or not. */
+  const ring = (a: number, b: number, exterior: boolean): number[] => {
+    const d = b - a;
+    const [p, q] = exterior
+      ? [
+          [d, 0],
+          [0, d]
+        ]
+      : [
+          [0, d],
+          [d, 0]
+        ];
+    const path = [p, q, [-(p[0] as number), -(p[1] as number)]] as [number, number][];
+    return [9, zz(a), zz(a), (3 << 3) | 2, ...path.flatMap(([x, y]) => [zz(x), zz(y)]), 15];
+  };
+
+  test("a layer of version 1, which states no winding, or on fewer than 1024 units, throws", () => {
+    const point = [9, zz(100), zz(100)];
+    expect(decodeTile(raw(1, point, { version: 2 }), ID).get("L")).toHaveLength(1);
+    expect(decodeTile(raw(1, point, { version: 2, extent: 1024 }), ID).get("L")).toHaveLength(1);
+    expect(() => decodeTile(raw(1, point), ID)).toThrow(/version 1/);
+    expect(() => decodeTile(raw(1, point, { version: 1 }), ID)).toThrow(/version 1/);
+    expect(() => decodeTile(raw(1, point, { version: 2, extent: 256 }), ID)).toThrow(/extent 256/);
+  });
+
+  test("a polygon that begins with an interior ring throws, never covering its hole", () => {
+    const holed = [...ring(100, 3000, true), ...ring(1000, 2000, false)];
+    const [ok] = decodeTile(raw(3, holed, { version: 2 }), ID).get("L") ?? [];
+    expect((ok?.geometry?.coordinates as unknown[]).length).toBe(2);
+    const reversed = [...ring(100, 3000, false), ...ring(1000, 2000, true)];
+    expect(() => decodeTile(raw(3, reversed, { version: 2 }), ID)).toThrow(/interior ring/);
+  });
+
+  test("a gzipped tile that unzips past 16 MiB throws", () => {
+    const bomb = gzipSync(Buffer.alloc(17 * 2 ** 20));
+    expect(bomb.length).toBeLessThan(100_000);
+    expect(() => decodeTile(bomb, ID)).toThrow();
+  });
+
   test("a body that is not a whole vector tile throws", () => {
     expect(() => decodeTile(tile.subarray(0, tile.length - 7), ID)).toThrow(/vector tile/);
     expect(() => decodeTile(Uint8Array.from([0x1a, 0x05, 0x0f]), ID)).toThrow(/vector tile/);

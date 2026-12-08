@@ -4,6 +4,17 @@ import type { HeldBox } from "./planning-box";
 
 /** A planning index held, its readers counted, and the waits planning jobs make. */
 
+/** One prepared handle over a held box: each `prepare` that returns the box takes its own. */
+export interface Claim {
+  /** False once this handle or the box is released: its sessions and route checks answer 503. */
+  readonly live: boolean;
+  /**
+   * Lets this handle go, counted once however often it is called; true when it was the last
+   * handle out, and only then is the box to be released.
+   */
+  release(): boolean;
+}
+
 export function realWait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -26,6 +37,8 @@ export class Held implements HeldBox {
   live = true;
   usedAt: number;
   private active = 0;
+  /** Prepared handles given out over this index and not yet released (`claim`). */
+  private handles = 0;
   private waiters: (() => void)[] = [];
   constructor(
     readonly region: Bbox,
@@ -50,6 +63,31 @@ export class Held implements HeldBox {
     if (this.active === 0) {
       this.waiters.splice(0).forEach((w) => w());
     }
+  }
+
+  /**
+   * A handle of one `prepare` over this index. Its release counts once however often it is
+   * called, and answers whether it was the last handle out: only then is the index released,
+   * so one plan letting go never releases the box another still plans on. A handle let go is
+   * not live, whatever other handles still hold the box.
+   */
+  claim(): Claim {
+    this.handles++;
+    let out = false;
+    const live = (): boolean => !out && this.live;
+    return {
+      get live() {
+        return live();
+      },
+      release: () => {
+        if (out) {
+          return false;
+        }
+        out = true;
+        this.handles--;
+        return this.handles === 0;
+      }
+    };
   }
 
   isIdle(): boolean {
