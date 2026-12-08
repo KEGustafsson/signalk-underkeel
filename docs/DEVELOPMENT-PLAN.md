@@ -1638,11 +1638,12 @@ leg fail, also on a changing water level; it never re-checks the leg's own chord
 checked as `fail` or `marginal` from that time. A path that still fails is reported with a
 reason and no waypoints. Legs are repaired in route order, each checked at the arrival time the
 detours before it give, and the response's `route` is the whole route with
-every suggested waypoint inserted, checked again from the first leg given waypoints (from
-2026-12-07): the legs before it are the route's own at the same times, and keep their first
-check when it read no stand-in of a block loading behind, no living-chart cell or block read
-changed during the request, and their water level reads the same. Before, every leg was checked
-twice, the first time without yielding.
+every suggested waypoint inserted, checked again from the first leg whose first check is not kept
+(from 2026-12-07). The legs before the first leg given waypoints are the route's own at the same
+times, and keep their first check up to the first that read a stand-in of a block loading behind
+or whose water levels read otherwise at the end of the repair; none keeps it when a living-chart
+cell was written or a block read failed during the request, so a route with no leg to repair can
+still be checked again. Before, every leg was checked twice, the first time without yielding.
 Decision (kept legs' inputs, 2026-12-08; invariant 4): a leg's check records every call it makes
 to the input's functions, the low water and the high water a clearance is held to, with its
 arguments and answer (`CheckedLeg.reads`), and a leg is kept only while each reads the same again

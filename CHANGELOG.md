@@ -24,10 +24,13 @@ All notable changes to signalk-underkeel are documented here.
   Back on a leg already measured, a measure of another leg left part done no longer keeps an
   earlier warning up.
 - `POST /route-repair` lets other work in after each corridor query of its first check of each
-  leg, where it checked every leg at once, and checks the repaired route again only from its
-  first leg given waypoints: the legs before it keep their first check while every water level
-  it read, the low water and the high water a bridge's clearance is held to, reads the same at
-  the end of the repair. A route with no leg to repair is read once instead of twice.
+  leg, where it checked every leg at once, and checks the repaired route again from the first
+  leg whose first check it does not keep. It keeps the first checks of the legs before the first
+  leg given waypoints, up to the first leg that read a stand-in of a depth block loading behind
+  or whose water levels (the low water, and the high water a bridge's clearance is held to) read
+  otherwise at the end of the repair; it keeps none when a living-chart sounding was written or
+  a depth block read failed during the request. A route with no leg to repair, all its checks
+  kept, is read once instead of twice.
 - A planning raster kept for a session is painted again only when a living-chart sounding that
   meets its block changed, where any sounding anywhere on the index dropped every kept block.
   The living-chart cells a kept block met count against the 32 MiB kept per index, 64 bytes each.
