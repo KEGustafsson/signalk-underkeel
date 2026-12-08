@@ -20,8 +20,8 @@ import {
   pointRectDistance,
   shiftGeom
 } from "../foundation/geometry";
-import type { NodeStore, NodeValues } from "./node-store";
-import { FLAGS, NO_DATA } from "./node-store";
+import type { NodeFacts, NodeStore, NodeValues } from "./node-store";
+import { FLAGS, NO_DATA, UNINDEXED } from "./node-store";
 import type { Walk } from "./walk";
 import { addsNothing, canStop, PRECISE_FLAGS, RISK_STOP_BELOW } from "./stop";
 import {
@@ -146,13 +146,16 @@ export function footprintGeom(ring: readonly LonLat[]): Geom {
   return { type: "polygon", polygons: [{ outer, holes: [] }] };
 }
 
-/** Mercator distance at which node i still counts; a split node's bounds its subtree's. */
-function reachOf(w: Walk, i: number): number {
+/**
+ * Mercator distance at which node i, of facts `f`, still counts; a split node's bounds its
+ * subtree's.
+ */
+function reachOf(w: Walk, i: number, f: NodeFacts): number {
   if (!w.graded || i < 0) {
     return w.buffer;
   }
-  const survey = w.store.surveySigma(i);
-  const ground = Math.max(chartReach(Math.max(survey, w.store.topoSigma(i))), flagReach(survey));
+  const survey = f.surveySigma;
+  const ground = Math.max(chartReach(Math.max(survey, f.topoSigma)), flagReach(survey));
   return w.reachBase + w.perMetre * ground;
 }
 
@@ -190,9 +193,9 @@ function bathyRisk(w: Walk, bathy: number, sigmaD: number, bound: boolean): numb
   return riskAt(w, bathy, sigmaD);
 }
 
-/** Whether node i's flags reach the footprint from `ground` metres beyond the buffer. */
-function flagsReach(w: Walk, i: number, ground: number): boolean {
-  return ground <= flagReach(w.store.surveySigma(i)) && !flagsShadowed(w.shadow, ground);
+/** Whether the flags of a node of facts `f` reach the footprint from `ground` metres beyond the buffer. */
+function flagsReach(w: Walk, f: NodeFacts, ground: number): boolean {
+  return ground <= flagReach(f.surveySigma) && !flagsShadowed(w.shadow, ground);
 }
 
 /** What `reachRisk` returns for a node that places no depth by its chart position. */
@@ -205,13 +208,13 @@ const NO_REACH = -1;
  * for a leaf, a bound for a split node; NO_REACH when it places no depth.
  * The source that gave it is left in `w.reachSource`.
  */
-function reachRisk(w: Walk, i: number, v: NodeValues, ground: number, bound: boolean): number {
-  const survey = w.store.surveySigma(i);
-  const topo = w.store.topoSigma(i);
+function reachRisk(w: Walk, f: NodeFacts, v: NodeValues, ground: number, bound: boolean): number {
+  const survey = f.surveySigma;
+  const topo = f.topoSigma;
   // The survey depth is never shallower than dMin, the least of every depth under the node,
   // but it is stored as a float32 rounded shallower and could read one ulp under dMin: a
   // tile just past the buffer would then read a higher P than within it.
-  const bathy = Math.max(w.store.bathyDMinOf(i), v.dMin);
+  const bathy = Math.max(f.bathyDMin, v.dMin);
   let best = NO_REACH;
   // The shadow is only searched for a P that could raise the footprint's, past
   // RISK_STOP_BELOW or the P found so far, as the walk only stops below one.
@@ -223,7 +226,7 @@ function reachRisk(w: Walk, i: number, v: NodeValues, ground: number, bound: boo
     w.reachSource = "survey";
   }
   // Land reads −Infinity, which v.dMin then is too; float32 rounding as for the survey depth.
-  const drawn = Math.max(w.store.topoDMinOf(i), v.dMin);
+  const drawn = Math.max(f.topoDMin, v.dMin);
   if (topo > 0 && drawn !== Infinity) {
     const risk = shadedRisk(w.shadow, ground, topo, bathyRisk(w, drawn, v.sigmaD, bound), floor);
     if (best === NO_REACH || risk > best) {
@@ -234,10 +237,10 @@ function reachRisk(w: Walk, i: number, v: NodeValues, ground: number, bound: boo
   return best;
 }
 
-/** Counts a leaf, or a stand-in, beyond the buffer by its chart position. */
+/** Counts a leaf, or a stand-in, of facts `f` beyond the buffer by its chart position. */
 function takeBeyond(
   w: Walk,
-  i: number,
+  f: NodeFacts,
   v: NodeValues,
   flags: number,
   ground: number,
@@ -246,24 +249,24 @@ function takeBeyond(
   x: number,
   y: number
 ): void {
-  if (flagsReach(w, i, ground)) {
+  if (flagsReach(w, f, ground)) {
     foldFlags(w, v, flags);
   }
-  const risk = w.risk ? reachRisk(w, i, v, ground, bound) : NO_REACH;
+  const risk = w.risk ? reachRisk(w, f, v, ground, bound) : NO_REACH;
   if (risk === NO_REACH || (w.riskTile !== undefined && !(risk > w.riskTile.risk))) {
     return;
   }
   // The source reachRisk took, weighed again with the same arguments for its explanation.
   const source = w.reachSource;
-  const sigma = source === "survey" ? w.store.surveySigma(i) : w.store.topoSigma(i);
-  const placed = source === "survey" ? w.store.bathyDMinOf(i) : w.store.topoDMinOf(i);
+  const sigma = source === "survey" ? f.surveySigma : f.topoSigma;
+  const placed = source === "survey" ? f.bathyDMin : f.topoDMin;
   const dMin = Math.max(placed, v.dMin);
   const p = bathyRisk(w, dMin, v.sigmaD, bound);
   const floor = Math.max(w.maxRisk, RISK_STOP_BELOW);
   const { weight, shadow } = shadedWeight(w.shadow, ground, sigma, p, floor);
   const sigmaD = source === "topography" && dMin === -Infinity ? 0 : v.sigmaD;
   w.riskTile = {
-    v: { ...v, dMin, sigmaD, flags },
+    v: { dMin, sigmaD, sigmaP: v.sigmaP, flags, cellRef: v.cellRef },
     z,
     x,
     y,
@@ -281,20 +284,21 @@ function takeBeyond(
 }
 
 /**
- * A tile beyond the buffer: its flags count within its survey's flag reach,
- * its P weighted by its chart position. A split tile is descended unless
- * its weighted bound cannot raise the footprint's P and its flags, if they
- * count, need no locating.
+ * A tile beyond the buffer, its node read into `w.values` and `w.facts`: its flags count within
+ * its survey's flag reach, its P weighted by its chart position. A split tile is descended
+ * unless its weighted bound cannot raise the footprint's P and its flags, if they count, need
+ * no locating.
  */
 function visitBeyond(w: Walk, i: number, ground: number, z: number, x: number, y: number): void {
-  // Read before the children are visited, which overwrite it.
-  const v = w.store.valuesInto(i, w.values);
-  if (!w.store.isSplit(i)) {
-    takeBeyond(w, i, v, v.flags, ground, false, z, x, y);
+  // Read before the children are visited, which overwrite them.
+  const v = w.values;
+  const f = w.facts;
+  if (!f.split) {
+    takeBeyond(w, f, v, v.flags, ground, false, z, x, y);
     return;
   }
-  const inFlags = flagsReach(w, i, ground);
-  const bound = w.risk ? reachRisk(w, i, v, ground, true) : NO_REACH;
+  const inFlags = flagsReach(w, f, ground);
+  const bound = w.risk ? reachRisk(w, f, v, ground, true) : NO_REACH;
   const settled = bound === NO_REACH || bound <= Math.max(w.maxRisk, RISK_STOP_BELOW);
   if (settled && (!inFlags || (v.flags & PRECISE_FLAGS) === 0)) {
     if (inFlags) {
@@ -304,18 +308,34 @@ function visitBeyond(w: Walk, i: number, ground: number, z: number, x: number, y
   }
   const s = w.store.standIn(i, z, x, y);
   if (s) {
-    takeBeyond(w, i, v, v.flags | FLAGS.NO_COVERAGE, ground, true, z, x, y);
+    takeBeyond(w, f, v, v.flags | FLAGS.NO_COVERAGE, ground, true, z, x, y);
     return;
   }
-  visit(w, z + 1, 2 * x, 2 * y, false);
-  visit(w, z + 1, 2 * x + 1, 2 * y, false);
-  visit(w, z + 1, 2 * x, 2 * y + 1, false);
-  visit(w, z + 1, 2 * x + 1, 2 * y + 1, false);
+  visitChildren(w, z, x, y, false, f.west, f.east);
 }
 
 /**
- * A tile not known to lie within the buffer: false when it lies beyond it
- * and has been counted there (or out of reach), true when it lies within.
+ * Visits the four children of split tile (z, x, y), whose nodes `west` and `east` are those of
+ * children (2x, 2y) and (2x + 1, 2y) when known (`NodeFacts`).
+ */
+function visitChildren(
+  w: Walk,
+  z: number,
+  x: number,
+  y: number,
+  inside: boolean,
+  west: number,
+  east: number
+): void {
+  visit(w, z + 1, 2 * x, 2 * y, inside, west);
+  visit(w, z + 1, 2 * x + 1, 2 * y, inside, east);
+  visit(w, z + 1, 2 * x, 2 * y + 1, inside, west < 0 ? UNINDEXED : west + 1);
+  visit(w, z + 1, 2 * x + 1, 2 * y + 1, inside, east < 0 ? UNINDEXED : east + 1);
+}
+
+/**
+ * A tile not known to lie within the buffer, its node read into `w.values` and `w.facts`: false
+ * when it lies beyond it and has been counted there (or out of reach), true when it lies within.
  * Beyond the buffer the distance is ground metres past it at the reach's
  * poleward edge, at least 0: never more than the true distance, so the
  * weight is never less (invariant 2). `gap` is the tile's `rectGap` to the footprint's bounds.
@@ -329,7 +349,7 @@ function takeOutside(
   x: number,
   y: number
 ): boolean {
-  const reach = reachOf(w, i);
+  const reach = reachOf(w, i, w.facts);
   if (gap > reach || negligible(w, i, gap)) {
     return false;
   }
@@ -359,44 +379,59 @@ function negligible(w: Walk, i: number, gap: number): boolean {
     return false;
   }
   const ground = (gap - w.reachBase) / w.perMetre;
-  if (flagsReach(w, i, ground)) {
+  const f = w.facts;
+  if (flagsReach(w, f, ground)) {
     return false;
   }
   if (!w.risk) {
     return true;
   }
-  const bound = reachRisk(w, i, w.store.valuesInto(i, w.values), ground, w.store.isSplit(i));
+  const bound = reachRisk(w, f, w.values, ground, f.split);
   return bound === NO_REACH || bound <= Math.max(w.maxRisk, RISK_STOP_BELOW);
 }
 
 /**
- * The node of a tile not known to lie within the buffer, counted by `takeOutside`; undefined
- * when the tile is out of reach. No node reaches past the walk's widest reach (`walkFor`): a
- * tile farther than that from the footprint's bounds is left out by `takeOutside` whatever it
- * holds, so it is not looked up. Three of a split tile's four children end there on the way
- * down to a footprint.
+ * The node of a tile not known to lie within the buffer, read into `w.values` and `w.facts` and
+ * counted by `takeOutside`; undefined when the tile is out of reach. No node reaches past the
+ * walk's widest reach (`walkFor`): a tile farther than that from the footprint's bounds is left
+ * out by `takeOutside` whatever it holds, so it is not looked up. Three of a split tile's four
+ * children end there on the way down to a footprint. `hint` is the node from the parent's facts.
  */
-function outsideNode(w: Walk, rect: Rect, z: number, x: number, y: number): number | undefined {
+function outsideNode(
+  w: Walk,
+  rect: Rect,
+  z: number,
+  x: number,
+  y: number,
+  hint: number
+): number | undefined {
   const gap = rectGap(w.bounds, rect);
   if (gap > w.farthest) {
     return undefined;
   }
-  const i = w.store.find(z, x, y);
+  const i = w.store.findAt(z, x, y, hint);
+  w.store.readInto(i, w.values, w.facts);
   return takeOutside(w, i, rect, gap, z, x, y) ? i : undefined;
 }
 
 /**
  * `inside`: the tile lies wholly within `w.buffer`, the least reach any
  * node gets, of the footprint, so it and every tile under it are in reach
- * without testing.
+ * without testing. `hint`: the tile's node from its parent's facts, or UNINDEXED.
  */
-function visit(w: Walk, z: number, x: number, y: number, inside: boolean): void {
+function visit(w: Walk, z: number, x: number, y: number, inside: boolean, hint: number): void {
   if (w.stopWhenCertain && certain(w)) {
     return;
   }
   // Read before the children are visited, which overwrite it.
   const rect = tileRectInto(z, x, y, w.rect);
-  const i = inside ? w.store.find(z, x, y) : outsideNode(w, rect, z, x, y);
+  let i: number | undefined;
+  if (inside) {
+    i = w.store.findAt(z, x, y, hint);
+    w.store.readInto(i, w.values, w.facts);
+  } else {
+    i = outsideNode(w, rect, z, x, y, hint);
+  }
   if (i === undefined) {
     return;
   }
@@ -405,11 +440,12 @@ function visit(w: Walk, z: number, x: number, y: number, inside: boolean): void 
     take(w, NO_DATA, z, x, y);
     return;
   }
-  // Read before the children are visited, which overwrite it: nothing below keeps `v`.
-  const v = w.store.valuesInto(i, w.values);
+  // Read before the children are visited, which overwrite them: nothing below keeps `v`.
+  const v = w.values;
+  const f = w.facts;
   // A split tile's SWEPT or DREDGED is its children's union: descended to tell which are.
   const sweptToTell = w.sweptOnly === true && !w.unswept && (v.flags & SWEPT_FLAGS) !== 0;
-  if (!w.store.isSplit(i) || (canStop(w, v) && !sweptToTell)) {
+  if (!f.split || (canStop(w, v) && !sweptToTell)) {
     take(w, v, z, x, y);
     return;
   }
@@ -421,13 +457,11 @@ function visit(w: Walk, z: number, x: number, y: number, inside: boolean): void 
   if (addsNothing(w, v, z, x, y)) {
     return;
   }
+  const { west, east } = f;
   // Only a tile inside the footprint's bounds grown by the buffer can lie within the buffer.
   const within =
     inside || (rectContainsRect(w.hold, rect) && measuredRectWithin(w.measured, rect, w.buffer));
-  visit(w, z + 1, 2 * x, 2 * y, within);
-  visit(w, z + 1, 2 * x + 1, 2 * y, within);
-  visit(w, z + 1, 2 * x, 2 * y + 1, within);
-  visit(w, z + 1, 2 * x + 1, 2 * y + 1, within);
+  visitChildren(w, z, x, y, within, west, east);
 }
 
 function vertexOf(g: Geom): XY | undefined {
@@ -468,7 +502,7 @@ function walked(store: NodeStore, geom: Geom, opts: QueryOptions, pooled: boolea
     const range = tileRange(store.minZoom, shifted);
     for (let x = range.minX; x <= range.maxX; x++) {
       for (let y = range.minY; y <= range.maxY; y++) {
-        visit(w, store.minZoom, x, y, false);
+        visit(w, store.minZoom, x, y, false, UNINDEXED);
       }
     }
     if (!opts.chartOnly) {

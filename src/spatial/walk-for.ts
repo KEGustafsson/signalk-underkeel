@@ -4,7 +4,7 @@ import type { Geom, MeasuredGeom } from "../foundation/geometry";
 import { emptyMeasured, geomBounds, measureGeom, measureGeomInto } from "../foundation/geometry";
 import { chartReach, chartSigma } from "./chart-position";
 import type { NodeStore } from "./node-store";
-import { EMPTY } from "./node-store";
+import { EMPTY, noFacts } from "./node-store";
 import type { QueryOptions } from "./pyramid";
 import { shadowFor } from "./survey-shadow";
 import type { Walk } from "./walk";
@@ -55,13 +55,14 @@ export function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions, pooled
   );
   const reachBase = graded ? perMetre * bufferMetres : maxReach;
   const toGround = (d: number): number => Math.max(0, (d - reachBase) / perMetre);
+  const measured = pooled ? measureGeomInto(geom, layout.m) : measureGeom(geom);
   // Every field from the start, the ones a walk fills in later included: one object shape for
   // every walk, whatever it is asked and finds. `visit` reads these fields for every tile, and
   // with several shapes the engine's guess at them changed from one process to the next.
   return {
     store,
     geom,
-    measured: pooled ? measureGeomInto(geom, layout.m) : measureGeom(geom),
+    measured,
     bounds,
     hold: bounds,
     vertex: undefined,
@@ -83,6 +84,7 @@ export function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions, pooled
     reachSource: "survey",
     result: { ...EMPTY },
     values: { ...EMPTY },
+    facts: noFacts(),
     rect: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
     coveredDMin: Infinity,
     cells: new CellSet(),
@@ -90,7 +92,7 @@ export function walkFor(store: NodeStore, geom: Geom, opts: QueryOptions, pooled
     riskTile: undefined,
     visits: 0,
     shadow: graded
-      ? shadowFor(store, geom, expandRect(bounds, maxReach), maxReach, toGround)
+      ? shadowFor(store, geom, measured, expandRect(bounds, maxReach), maxReach, toGround)
       : undefined
   };
 }

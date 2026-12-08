@@ -4,6 +4,15 @@ All notable changes to signalk-underkeel are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Chart position walks (route checks, planning sessions, the look-ahead) are faster, for the
+  same answers and the same work. A walk reads each tile's node with one lookup of its block,
+  goes to a split tile's children by an index each block makes when it loads (about 3 bytes per
+  node, counted in the 32 MB block budget) instead of a search, and the survey shadow reuses the
+  walk's footprint layout and makes no objects per tile. On 3 000 corridor footprints over a
+  synthetic chart on a Jetson Orin a walk takes 40–44 µs where it took 58–60 µs.
+
 ### Fixed
 
 - `POST /query` with a footprint ring that overlaps itself (a ring traced twice, a lasso) no

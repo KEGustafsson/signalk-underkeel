@@ -5,7 +5,7 @@ import type { Geom, MeasuredGeom } from "../foundation/geometry";
 import { measuredRectDistance } from "../foundation/geometry";
 import { probabilityBelowZero } from "../foundation/stats";
 import type { ChartReach } from "./pyramid";
-import type { NodeStore, NodeValues, StandIn } from "./node-store";
+import type { NodeFacts, NodeStore, NodeValues, StandIn } from "./node-store";
 import { FLAGS } from "./node-store";
 import type { ShadowOf } from "./survey-shadow";
 
@@ -49,6 +49,8 @@ export interface Walk {
    * copies.
    */
   values: NodeValues;
+  /** The other fields of the tile being visited, read with its values (`NodeStore.readInto`). */
+  facts: NodeFacts;
   /** Scratch bounds of the tile being visited. */
   rect: Rect;
   coveredDMin: number;

@@ -316,6 +316,28 @@ describe("the block cache", () => {
     expect(cache.loads).toBe(loads);
   });
 
+  test("a block counts its child index in the budget, and gives it all back when dropped", async () => {
+    const bytes = file();
+    const store = pyramidFromBuffer(bytes, { budgetBytes: 1, syncBytes: Infinity });
+    const cache = cacheOf(store);
+    if (!cache) {
+      throw new Error("no cache");
+    }
+    const block = parts(bytes).blocks[0] as Member & { key: number; nodes: number };
+    const cols = columnsOn(
+      gunzipSync(bytes.subarray(block.at, block.at + block.bytes)),
+      block.nodes
+    );
+    // One packed child index, 4 bytes, per node above the leaf zoom.
+    const above = cols.z.filter((z) => z < store.leafZoom).length;
+    expect(above).toBeGreaterThan(0);
+    cache.loadNow(block.key);
+    expect(cache.bytes).toBe(BYTES_PER_NODE * block.nodes + 4 * above);
+    await turn();
+    expect(cache.count).toBe(0);
+    expect(cache.bytes).toBe(0);
+  });
+
   test("a node index from a dropped block reads as no data, never as another block's node", () => {
     const store = pyramidFromBuffer(file(), { budgetBytes: 1, syncBytes: Infinity });
     const cache = cacheOf(store);

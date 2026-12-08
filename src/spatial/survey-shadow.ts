@@ -1,10 +1,11 @@
 import type { Rect } from "../foundation/geo";
-import { shiftRect, tileRange, tileRect, worldShifts } from "../foundation/geo";
+import { shiftRect, tileRange, tileRectInto, worldShifts } from "../foundation/geo";
 import type { Geom, MeasuredGeom } from "../foundation/geometry";
 import { measuredRectDistance, measureGeom, shiftGeom } from "../foundation/geometry";
 import { normalCdf } from "../foundation/stats";
 import { chartWeight, FLAG_SIGMAS, MAX_CHART_SIGMA } from "./chart-position";
 import type { NodeStore } from "./node-store";
+import { EMPTY, noFacts, UNINDEXED } from "./node-store";
 import { REACH_FLAGS } from "./walk";
 
 /**
@@ -51,23 +52,89 @@ interface Step {
   sigma: number;
 }
 
-interface Entry {
-  d: number;
-  z: number;
-  x: number;
-  y: number;
-}
+/** The tiles a search has queued, nearest first: a binary heap kept in one array per field. */
+class TileHeap {
+  /** Ground metres beyond the buffer, the heap's order. */
+  readonly d: number[] = [];
+  readonly z: number[] = [];
+  readonly x: number[] = [];
+  readonly y: number[] = [];
+  /** The tile's node index from its parent's facts, or UNINDEXED. */
+  readonly hint: number[] = [];
 
-/** The σ bound for a tile's subtree as the shadow reads it (MAX_CHART_SIGMA when not modelled). */
-function levelOf(store: NodeStore, i: number, z: number, x: number, y: number): number {
-  if (i < 0 || (store.isSplit(i) && store.standIn(i, z, x, y))) {
-    return MAX_CHART_SIGMA;
+  get size(): number {
+    return this.d.length;
   }
-  const sigma = store.surveySigma(i);
-  if (sigma <= 0 || (store.values(i).flags & REACH_FLAGS) !== 0) {
-    return MAX_CHART_SIGMA;
+
+  push(d: number, z: number, x: number, y: number, hint: number): void {
+    let i = this.d.length;
+    this.d.push(d);
+    this.z.push(z);
+    this.x.push(x);
+    this.y.push(y);
+    this.hint.push(hint);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if ((this.d[p] as number) <= d) {
+        break;
+      }
+      this.move(p, i);
+      i = p;
+    }
+    this.set(i, d, z, x, y, hint);
   }
-  return Math.min(sigma, MAX_CHART_SIGMA);
+
+  /** Removes the nearest tile, which the caller has read at index 0. */
+  pop(): void {
+    const n = this.d.length - 1;
+    const d = this.d.pop() as number;
+    const z = this.z.pop() as number;
+    const x = this.x.pop() as number;
+    const y = this.y.pop() as number;
+    const hint = this.hint.pop() as number;
+    if (n === 0) {
+      return;
+    }
+    let i = 0;
+    for (;;) {
+      const l = 2 * i + 1;
+      const r = l + 1;
+      let m = i;
+      let md = d;
+      if (l < n && (this.d[l] as number) < md) {
+        m = l;
+        md = this.d[l] as number;
+      }
+      if (r < n && (this.d[r] as number) < md) {
+        m = r;
+      }
+      if (m === i) {
+        break;
+      }
+      this.move(m, i);
+      i = m;
+    }
+    this.set(i, d, z, x, y, hint);
+  }
+
+  private move(from: number, to: number): void {
+    this.set(
+      to,
+      this.d[from] as number,
+      this.z[from] as number,
+      this.x[from] as number,
+      this.y[from] as number,
+      this.hint[from] as number
+    );
+  }
+
+  private set(i: number, d: number, z: number, x: number, y: number, hint: number): void {
+    this.d[i] = d;
+    this.z[i] = z;
+    this.x[i] = x;
+    this.y[i] = y;
+    this.hint[i] = hint;
+  }
 }
 
 /**
@@ -78,7 +145,7 @@ function levelOf(store: NodeStore, i: number, z: number, x: number, y: number): 
  * where it stopped.
  */
 export class SurveyShadow {
-  private readonly heap: Entry[] = [];
+  private readonly heap = new TileHeap();
   private readonly steps: Step[] = [];
   private level = 0;
   /** Every tile nearer than this has been read. */
@@ -86,64 +153,81 @@ export class SurveyShadow {
   /** The last answer of `at`, for `lastG`. */
   private lastG = NaN;
   private last: Shadow = UNSHADED;
-  private readonly measured: MeasuredGeom[];
+  /** Scratch for the tile being read and the one being measured. */
+  private readonly values = { ...EMPTY };
+  private readonly facts = noFacts();
+  private readonly rect: Rect = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
   /**
-   * @param geoms the footprint, and its copies one world over where its reach crosses ±180°
+   * @param measured the footprint laid out, and its copies one world over where its reach
+   *   crosses ±180°; not written to while the shadow is read
    * @param reach Mercator box holding every tile within the widest reach of the footprint
    * @param ground ground metres beyond the buffer of a Mercator distance from the footprint
    * @param limit Mercator distance beyond which no tile is read
    */
   constructor(
     private readonly store: NodeStore,
-    geoms: readonly Geom[],
+    private readonly measured: readonly MeasuredGeom[],
     reaches: readonly Rect[],
     private readonly ground: (mercator: number) => number,
     private readonly limit: number
   ) {
-    this.measured = geoms.map(measureGeom);
     for (const reach of reaches) {
       const range = tileRange(store.minZoom, reach);
       for (let x = range.minX; x <= range.maxX; x++) {
         for (let y = range.minY; y <= range.maxY; y++) {
-          this.offer(store.minZoom, x, y);
+          this.offer(store.minZoom, x, y, UNINDEXED);
         }
       }
     }
   }
 
   /** Queues a tile within the limit, by its ground distance. */
-  private offer(z: number, x: number, y: number): void {
-    const rect = tileRect(z, x, y);
+  private offer(z: number, x: number, y: number, hint: number): void {
+    const rect = tileRectInto(z, x, y, this.rect);
     let d = Infinity;
     for (const g of this.measured) {
       d = Math.min(d, measuredRectDistance(g, rect, this.limit));
     }
     if (d <= this.limit) {
-      this.push({ d: this.ground(d), z, x, y });
+      this.heap.push(this.ground(d), z, x, y, hint);
     }
   }
 
   /** Reads tiles nearest first until every tile nearer than `g` is read. */
   private extend(g: number): void {
-    while (this.heap.length > 0 && this.level < MAX_CHART_SIGMA) {
-      const top = this.heap[0] as Entry;
-      if (top.d >= g) {
+    const heap = this.heap;
+    while (heap.size > 0 && this.level < MAX_CHART_SIGMA) {
+      const d = heap.d[0] as number;
+      if (d >= g) {
         this.searched = Math.max(this.searched, g);
         return;
       }
-      this.pop();
-      const { d, z, x, y } = top;
-      const i = this.store.find(z, x, y);
-      const level = levelOf(this.store, i, z, x, y);
+      const z = heap.z[0] as number;
+      const x = heap.x[0] as number;
+      const y = heap.y[0] as number;
+      const i = this.store.findAt(z, x, y, heap.hint[0] as number);
+      heap.pop();
+      this.store.readInto(i, this.values, this.facts);
+      const f = this.facts;
+      // Asked once: a block not loaded counts one stand-in read.
+      const descend = i >= 0 && f.split && this.store.standIn(i, z, x, y) === undefined;
+      // The σ bound for the tile's subtree; MAX_CHART_SIGMA where its position is not modelled.
+      const level =
+        i < 0 || (f.split && !descend)
+          ? MAX_CHART_SIGMA
+          : f.surveySigma <= 0 || (this.values.flags & REACH_FLAGS) !== 0
+            ? MAX_CHART_SIGMA
+            : Math.min(f.surveySigma, MAX_CHART_SIGMA);
       if (level <= this.level) {
         continue;
       }
-      if (i >= 0 && this.store.isSplit(i) && !this.store.standIn(i, z, x, y)) {
-        this.offer(z + 1, 2 * x, 2 * y);
-        this.offer(z + 1, 2 * x + 1, 2 * y);
-        this.offer(z + 1, 2 * x, 2 * y + 1);
-        this.offer(z + 1, 2 * x + 1, 2 * y + 1);
+      if (descend) {
+        const { west, east } = f;
+        this.offer(z + 1, 2 * x, 2 * y, west);
+        this.offer(z + 1, 2 * x + 1, 2 * y, east);
+        this.offer(z + 1, 2 * x, 2 * y + 1, west < 0 ? UNINDEXED : west + 1);
+        this.offer(z + 1, 2 * x + 1, 2 * y + 1, east < 0 ? UNINDEXED : east + 1);
         continue;
       }
       this.steps.push({ at: d, sigma: level });
@@ -200,49 +284,6 @@ export class SurveyShadow {
     this.last = { ratio, distance, sigmaP };
     return this.last;
   }
-
-  private push(e: Entry): void {
-    const a = this.heap;
-    a.push(e);
-    let i = a.length - 1;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if ((a[p] as Entry).d <= e.d) {
-        break;
-      }
-      a[i] = a[p] as Entry;
-      i = p;
-    }
-    a[i] = e;
-  }
-
-  private pop(): void {
-    const a = this.heap;
-    const last = a.pop() as Entry;
-    if (a.length === 0) {
-      return;
-    }
-    let i = 0;
-    for (;;) {
-      const l = 2 * i + 1;
-      const r = l + 1;
-      let m = i;
-      let md = last.d;
-      if (l < a.length && (a[l] as Entry).d < md) {
-        m = l;
-        md = (a[l] as Entry).d;
-      }
-      if (r < a.length && (a[r] as Entry).d < md) {
-        m = r;
-      }
-      if (m === i) {
-        break;
-      }
-      a[i] = a[m] as Entry;
-      i = m;
-    }
-    a[i] = last;
-  }
 }
 
 /** A walk's survey shadow, searched on first use. */
@@ -256,6 +297,7 @@ export type ShadowOf = () => SurveyShadow;
 export function shadowFor(
   store: NodeStore,
   geom: Geom,
+  measured: MeasuredGeom,
   reach: Rect,
   limit: number,
   ground: (mercator: number) => number
@@ -264,7 +306,7 @@ export function shadowFor(
   return () =>
     (shadow ??= new SurveyShadow(
       store,
-      worldShifts(reach).map((s) => (s === 0 ? geom : shiftGeom(geom, s))),
+      worldShifts(reach).map((s) => (s === 0 ? measured : measureGeom(shiftGeom(geom, s)))),
       worldShifts(reach).map((s) => shiftRect(reach, s)),
       ground,
       limit
@@ -321,5 +363,6 @@ export function shadedRisk(
  * only where ρ(ground) is at most FLAG_SIGMAS too.
  */
 export function flagsShadowed(shadow: ShadowOf | undefined, ground: number): boolean {
-  return shadow !== undefined && shadow().at(ground).ratio > FLAG_SIGMAS;
+  // At the buffer's edge nothing shadows (`at`), so the shadow is not made for it.
+  return shadow !== undefined && ground > 0 && shadow().at(ground).ratio > FLAG_SIGMAS;
 }

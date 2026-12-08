@@ -297,6 +297,8 @@ function assemble(
     throw new Error("pyramid file is corrupt (its blocks hold the wrong number of nodes)");
   }
   const store = NodeStore.fromColumns(header.minZoom, header.leafZoom, cols);
+  // The resident nodes, or a file without blocks: its blocks index theirs as they load.
+  store.indexChildren();
   if (entries.length > 0) {
     const layout = { ...header, cutZoom: header.residentZoom, firstIndex: header.resident };
     attachBlocks(store, { layout, entries, resident: cols, summary, reader, opts }, header.count);

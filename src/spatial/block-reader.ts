@@ -1,6 +1,29 @@
 import fs from "fs";
 import path from "path";
 
+/**
+ * Read errors that may pass: too many open files, a file busy on Windows, an interrupted read,
+ * memory short for an inflate.
+ */
+const TRANSIENT = new Set([
+  "ENOMEM",
+  "Z_MEM_ERROR",
+  "EMFILE",
+  "ENFILE",
+  "EBUSY",
+  "EAGAIN",
+  "EINTR",
+  "EIO",
+  "EPERM",
+  "EACCES"
+]);
+
+/** Whether `err` is a read error that may pass (TRANSIENT), not one of the file's bytes. */
+export function transientReadError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code !== undefined && TRANSIENT.has(code);
+}
+
 /** Where blocks are read from: the file a store was opened from, or a buffer holding it. */
 export interface BlockReader {
   readonly size: number;

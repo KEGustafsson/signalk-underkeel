@@ -746,7 +746,12 @@ A cell with land objects is unchanged: its land holds every leaf it reaches.
   then tile key, so the inflated columns are the store as they are, and a lookup bisects its
   zoom's key column: 38 bytes per node, against 110–160 with a Map per zoom (which V8 also
   caps at 16.7 M entries). `dMin` stays a 64-bit float, so a stored depth is never rounded
-  deeper. On 64 copies of the Nauvo pair (13.5 M nodes, 448 blocks) the resident nodes are
+  deeper. A block, the resident nodes and a pyramid held whole index on load where each split
+  node's four children lie (from 2026-12-07): keys go by column, then row, so one pass finds
+  them, packed in 4 bytes per node above the leaf zoom (about 3 bytes per node, 8 % of a block,
+  counted in the cache's budget; under 3 MB for a pyramid held whole). A walk reads a node's fields with one lookup of its block (`readInto`) and descends
+  to its children without bisecting; a node whose children are not stored in that order is
+  looked up by tile as before. On 64 copies of the Nauvo pair (13.5 M nodes, 448 blocks) the resident nodes are
   34 k (1.6 MB) and a block at most 50 k nodes (1.9 MB inflated, 140 kB compressed); a whole z10
   root reaches 505 k nodes (19 MB), too much to hold the four a look-ahead can straddle. Those
   counts are of z12 blocks.

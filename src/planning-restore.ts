@@ -7,7 +7,7 @@ import { DEFAULT_DREDGED, ODC_READING } from "./ingest/odc";
 import type { Bbox } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { readBox } from "./spatial/build-box";
-import { transientReadError } from "./spatial/block-cache";
+import { transientReadError } from "./spatial/block-reader";
 import { savedIndexIsCurrent } from "./spatial/chart-index";
 
 /**

@@ -374,7 +374,7 @@ function flagsShadowed(shadow: ShadowOf | undefined, ground: number): boolean {
 // ---- spatial/pyramid.ts at 118913f ----
 
 /** The 118913f walk's state: walk.ts's, with its own shadow. */
-interface RefWalk extends Omit<Walk, "shadow" | "cells"> {
+interface RefWalk extends Omit<Walk, "shadow" | "cells" | "facts"> {
   refShadow?: ShadowOf;
   /** A native set, not the walk's own `CellSet`: the cells it reports are checked against it. */
   cells: Set<number>;
