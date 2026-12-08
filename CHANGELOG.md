@@ -83,7 +83,10 @@ All notable changes to signalk-underkeel are documented here.
 - A rebuild no longer reuses cells or tiles from a saved index of an older version: their
   depths were read before the unit conversion and their rules without conveyors. With the
   charts away (an unmounted drive, no S-57 cell found) or no source set, such an index is not
-  loaded either; the reason names both facts and asks for the charts to be mounted.
+  loaded either. The reason names the older version and asks for the charts to be mounted
+  when they are away, or for a charts provider to be chosen when no source is set. A reason
+  that already refuses the index, such as advisory depths whose source is off, is given
+  first.
 - Conveyors and aerial cableways (`CONVYR`) are held to the boat's air height like bridges and
   overhead cables.
 
