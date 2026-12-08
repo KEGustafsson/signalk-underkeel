@@ -182,6 +182,7 @@ describe("WFS refresh reusing the saved index's roots", () => {
       }
     ],
     ["a torn pyramid", (s: Scenario) => fs.truncateSync(path.join(s.indexDir, "pyramid.bin"), 40)],
+    ["no pyramid", (s: Scenario) => fs.rmSync(path.join(s.indexDir, "pyramid.bin"))],
     [
       // Read before the rules or units changed: its cells are parsed again, not copied.
       "rules of an older version",

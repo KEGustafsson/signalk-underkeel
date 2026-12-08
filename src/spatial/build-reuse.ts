@@ -160,12 +160,13 @@ const rectsEqual = (a: Rect, b: Rect): boolean =>
  * read again.
  */
 function loadSaved(indexDir: string, leafZoom: number): Omit<SavedIndex, "refs"> | undefined {
-  if (!savedIndexIsCurrent(indexDir)) {
-    return undefined;
-  }
   let saved: ReturnType<typeof loadChartIndex>;
   let reach: ReturnType<typeof readReach>;
   try {
+    // A file missing or unreadable throws here too: the build starts afresh.
+    if (!savedIndexIsCurrent(indexDir)) {
+      return undefined;
+    }
     // Copying roots reads every level, so the blocks are joined rather than read on demand.
     saved = loadChartIndex(indexDir, { whole: true });
     reach = readReach(indexDir, saved.catalogue.cells.length);
