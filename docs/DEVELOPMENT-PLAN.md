@@ -301,7 +301,10 @@ saved index with the reason "no S-57 cell found in <cellsDir>; using the saved i
 a missing directory. A saved index of an older index version, or with a damaged header, is
 not loaded so: its depths may be in feet and its overhead objects not held across their water;
 the reason names both facts ("the saved index is from an older index version or its header is
-damaged, and <cellsDir> not found; mount the charts so it can be rebuilt"). Every path that
+damaged, and <cellsDir> not found; mount the charts so it can be rebuilt"), or, with no source
+set, asks for a charts provider. A refusal that holds whatever the index's version, advisory
+depths whose source is off or an ENC source dropped, is given first and names only that.
+Every path that
 loads a saved index without a build asks one predicate (`savedMatches` in `index-source.ts`).
 A refresh fails and keeps the index in use, also with no index in use
 or one of WFS depths alone; with no index in use the failure is the published reason. Taking
