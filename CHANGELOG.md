@@ -118,7 +118,8 @@ All notable changes to signalk-underkeel are documented here.
   (a geometry missing, empty or of NaN positions): the feature is left out and counted in
   `GET /status`'s `wfs` section (`malformed`, with the first reason), and the rest of the
   register is read. A contract that throws all the same leaves the register out, named in
-  `failed`, and the depths stand. A bridge or clearance sign is left out only when its first
+  `failed`, and the depths stand, with the features left out before it still counted in
+  `malformed`. A bridge or clearance sign is left out only when its first
   position, all of it the contract reads, is not two finite numbers: a 3 m clearance sign drawn
   as a one-position line holds the 6 m bridge at the same point to 3 m.
 - An Open Data Charts tile of version 1, on fewer than 1024 units, with a polygon that begins
@@ -131,7 +132,9 @@ All notable changes to signalk-underkeel are documented here.
   features were repeats (185 dredged areas, 307 leading lines), 307 of them among the 1 794 rule
   features; in the Turku box (2 754 tiles) 463 of 43 728, 302 of 1 357 rule features. After,
   none. Open Data Charts boxes are rewritten (reading 9). Two records are the same object
-  whatever order their tiles list the attributes in.
+  whatever order their tiles list the attributes in. A record is compared only with those that
+  start at its first position: 125 000 soundings of one depth took about 90 s to check, now
+  0.5 s. A sounding group two tiles cut keeps the point on their shared edge once.
 - A WFS layer paged without a count, or whose server returns one page again or fewer features
   than it said match, fails with the reason instead of being read with features repeated or
   missing.
