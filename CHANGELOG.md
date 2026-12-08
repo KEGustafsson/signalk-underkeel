@@ -22,8 +22,9 @@ All notable changes to signalk-underkeel are documented here.
   same; on a long swept leg its verdict can come a few seconds after the boat reaches the leg.
 - `POST /route-repair` lets other work in after each corridor query of its first check of each
   leg, where it checked every leg at once, and checks the repaired route again only from its
-  first leg given waypoints: the legs before it keep their first check. A route with no leg to
-  repair is read once instead of twice.
+  first leg given waypoints: the legs before it keep their first check while every water level
+  it read, the low water and the high water a bridge's clearance is held to, reads the same at
+  the end of the repair. A route with no leg to repair is read once instead of twice.
 - A planning raster kept for a session is painted again only when a living-chart sounding that
   meets its block changed, where any sounding anywhere on the index dropped every kept block.
   The request thread and a planning box are sent only the soundings written since they last took

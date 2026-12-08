@@ -1642,7 +1642,14 @@ every suggested waypoint inserted, checked again from the first leg given waypoi
 2026-12-07): the legs before it are the route's own at the same times, and keep their first
 check when it read no stand-in of a block loading behind, no living-chart cell or block read
 changed during the request, and their water level reads the same. Before, every leg was checked
-twice, the first time without yielding. Both `/route-repair` and `/departure-window` take
+twice, the first time without yielding.
+Decision (kept legs' inputs, 2026-12-08; invariant 4): a leg's check records every call it makes
+to the input's functions, the low water and the high water a clearance is held to, with its
+arguments and answer (`CheckedLeg.reads`), and a leg is kept only while each reads the same again
+(`readsSame`). Comparing the low water alone kept a leg under a 6 m bridge `ok` at 0.2 m high
+water after the high water rose to 2 m during a later leg's repair, where it fails. The recorded
+functions are typed as every function key of `RouteCheckInput`, so one added to the input does
+not compile until its reads are recorded too. Both `/route-repair` and `/departure-window` take
 the `/route-check` body; the window adds `horizon` (default 48 h, at most 7 days) and `step`
 (default 15 min, at least 5 min, at most 1000 departures). Each leg takes the lowest level from
 its arrival until one step after it leaves, so a sampled `ok` departure also holds for every

@@ -19,6 +19,7 @@ import {
   stepped,
   UNCHECKED
 } from "./route-check";
+import { readsSame } from "./level-reads";
 import type { EndCheck, Grid } from "./route-repair-search";
 import { arrival, cellCentre, cellOf, frameAt, offLine, thetaStar } from "./route-repair-search";
 import { queryWork } from "./work";
@@ -503,18 +504,17 @@ async function repairPass(
 /**
  * The legs of the first check a check of the same legs at the same times would return again, in
  * order up to the first that may not: the index's own blocks alone were read (no stand-in of a
- * block loading behind), and the water level over the leg reads the same now. The caller checks
- * that no living-chart cell changed and no block read failed meanwhile.
+ * block loading behind), and every water level the check read, low and high, reads the same now
+ * (`readsSame`). The caller checks that no living-chart cell changed and no block read failed
+ * meanwhile.
  */
 function unchanged(checked: FirstCheck[], input: RouteCheckInput): LegResult[] {
   const out: LegResult[] = [];
   for (const { c, loaded } of checked) {
-    const { leg, window } = c;
-    const level = input.waterLevel(window.start, window.end, [leg.from, leg.to]);
-    if (!loaded || JSON.stringify(level) !== JSON.stringify(c.level)) {
+    if (!loaded || !readsSame(input, c.reads)) {
       break;
     }
-    out.push(leg);
+    out.push(c.leg);
   }
   return out;
 }

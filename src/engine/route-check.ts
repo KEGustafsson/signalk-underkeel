@@ -21,6 +21,8 @@ import { bridgedSteps, CLEARANCE_RESOLUTION, corridorSteps } from "./leg-depth";
 import type { Steps } from "./steps";
 import { drain, stepped } from "./steps";
 import { applyRules } from "./rule-check";
+import type { LevelRead } from "./level-reads";
+import { recording } from "./level-reads";
 
 export { corridorRing, legCorridors, RING_REACH } from "./corridor";
 import { queryWork } from "./work";
@@ -133,9 +135,8 @@ export interface CheckedLeg {
   cellRefs: number[];
   /** Work its corridor queries did (work.ts). */
   work: number;
-  /** The water level the leg was scored at, read over `window` (ms). */
-  level: WaterLevel;
-  window: { start: number; end: number };
+  /** Every water level the check read, low and high, in order (`readsSame`). */
+  reads: LevelRead[];
 }
 
 export function checkLeg(
@@ -150,10 +151,12 @@ export function checkLeg(
 /** `checkLeg` split at its corridor queries. */
 export function* legSteps(
   index: ChartIndex,
-  input: RouteCheckInput,
+  given: RouteCheckInput,
   i: number,
   start: number
 ): Steps<CheckedLeg> {
+  const reads: LevelRead[] = [];
+  const input = recording(given, reads);
   const from = input.coordinates[i] as LonLat;
   const to = input.coordinates[i + 1] as LonLat;
   const length = haversine(from, to);
@@ -206,8 +209,7 @@ export function* legSteps(
     leg,
     cellRefs: result.cellRefs,
     work: work + walked.visits,
-    level: wl,
-    window: { start, end }
+    reads
   };
 }
 
