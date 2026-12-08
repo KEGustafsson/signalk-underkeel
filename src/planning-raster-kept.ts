@@ -76,7 +76,9 @@ const KEPT_BLOCKS = 160;
  * Bytes kept per index: 160 blocks at 256 cells a side, or 16 of the largest (2 MiB each). With
  * the chart box and a planning box held, 64 MiB on the server's thread, of the 1 GB a Cerbo GX
  * has, and as much again for those indexes in the request thread, which holds at most
- * MAX_MOUNTS and drops one its owner let go (`RequestThread.forget`).
+ * MAX_MOUNTS and drops one its owner let go (`RequestThread.forget`). A soft limit: the block
+ * kept last stays whatever it counts, up to about 66 MiB for the largest block meeting a
+ * living-chart cell at each of its cells.
  */
 export const KEPT_BYTES = 32 * 2 ** 20;
 

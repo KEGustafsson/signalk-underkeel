@@ -2020,10 +2020,12 @@ corridor and that reach passes, since a verdict is the worst of the tiles it cou
 window holds any part of it; it does not where a `STUCK` cell lies in the corridor; else it asks.
 The verdict of every leg offered is still the route check's. Painted blocks are kept per index
 (160 of them and 32 MiB of cells, flags and the living-chart cells each met, least lately read
-dropped) under the scoring's own
-values and the count of failed depth-block reads, each with the living chart's cells that meet
-it, so a plan's sessions, which differ in their corridor alone, paint a block once. A block costs its walk's
-visits in work units, a kept one a query's fixed work. Invariants: a raster changes no verdict
+dropped) under the scoring's own values and the count of failed depth-block reads, each with the
+living chart's cells that meet it, so a plan's sessions, which differ in their corridor alone,
+paint a block once. The 32 MiB is a soft limit: the block kept last stays whatever it counts, so
+one block alone can hold more. A 1024 × 1024 block (`MAX_RASTER_CELLS`) whose every cell meets a
+living-chart cell counts about 66 MiB: 2 MiB of cells and flags, 64 MiB for the cells it met. A
+block costs its walk's visits in work units, a kept one a query's fixed work. Invariants: a raster changes no verdict
 (2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
 
 **A kept block and the living chart** (decision, 2026-12-07; touches invariant 5). The key held
