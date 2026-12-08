@@ -178,6 +178,28 @@ describe("the Open Data Charts cell", () => {
     expect(counts.features).toBe(3);
   });
 
+  test("copies of an object that list its tags in another order are read once", () => {
+    const point = [at(A, 0.4, 0.4)];
+    const line = [[at(A, 0.2, 0.2), at(A, 0.8, 0.6)]];
+    const tile = {
+      ...A,
+      data: encodeTile(A, {
+        // Without an LNAM, and with one.
+        SOUNDG: [
+          { point, properties: { DEPTH: 1.2, QUASOU: 2, RCID: 1 } },
+          { point, properties: { RCID: 2, QUASOU: 2, DEPTH: 1.2 } }
+        ],
+        NAVLNE: [
+          { line, properties: { LNAM: "ftia-leading.1", RCID: 1, ORIENT: 72.6, CATNAV: 1 } },
+          { line, properties: { CATNAV: 1, ORIENT: 72.6, RCID: 2, LNAM: "ftia-leading.1" } }
+        ]
+      })
+    };
+    const { layers, counts } = odcCellLayers([tile], tileBbox(A), new Date(0));
+    expect([layers.SOUNDG?.features.length, layers.NAVLNE?.features.length]).toEqual([1, 1]);
+    expect(counts.features).toBe(2);
+  });
+
   test("it states the seam its tiles' grid gives: five steps of a tile's width over its extent", () => {
     const { layers } = odcCellLayers(staged(), box, new Date(0));
     const step = (2 * Math.PI * 6378137) / 2 ** 15 / 4096;

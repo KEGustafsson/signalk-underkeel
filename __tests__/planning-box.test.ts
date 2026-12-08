@@ -380,11 +380,18 @@ describe("prepare", () => {
     armed = true;
     expect(await api.prepare(REGION, abortIn.signal)).toMatchObject({ ok: false, status: 503 });
     expect(b.current()).toBeDefined();
+    const params = { departure: NOW, until: NOW + 1000, speed: 3 };
+    const asked = (p: typeof a.value): Promise<unknown> => p.session(params, NEVER, async () => 1);
+    const released = { ok: false, status: 503, error: expect.stringMatching(/released/) };
     a.value.release();
     a.value.release();
     expect(b.current()).toBeDefined();
+    // The handle let go answers 503; the one still held goes on over the same box.
+    expect(await asked(a.value)).toEqual(released);
+    expect(await asked(c.value)).toEqual({ ok: true, value: 1 });
     c.value.release();
     expect(b.current()).toBeUndefined();
+    expect(await asked(c.value)).toEqual(released);
     expect(fake.jobs).toHaveLength(1);
   });
 

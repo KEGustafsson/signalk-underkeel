@@ -3,7 +3,7 @@ import { fetchLayer, limiter, num, readableLine, retried } from "./wfs-fetch";
 import type { WfsDownload } from "./wfs";
 import { referenceOf } from "./fairway-gaps";
 import type { FtiaLayers, FtiaObject } from "./ftia-contract";
-import { contractObjects, FTIA_LAYERS } from "./ftia-contract";
+import { contractObjects, firstPoint, FTIA_LAYERS, GEOMETRY_READ } from "./ftia-contract";
 import type { GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
 import { toParts } from "./s57-geojson";
 
@@ -122,9 +122,6 @@ export interface RegisterCounts {
   malformed?: Malformed;
 }
 
-/** The register's layers whose features the contract places by their geometry. */
-const PLACED = ["lines", "leading", "restrictions", "signs", "bridges", "opening"] as const;
-
 /** Why the index cannot read `geometry` (`toParts`), or undefined when it can. */
 function unreadable(geometry: unknown): string | undefined {
   try {
@@ -135,13 +132,28 @@ function unreadable(geometry: unknown): string | undefined {
 }
 
 /**
+ * Why the contract cannot read what it reads of a feature of a layer (`GEOMETRY_READ`), or
+ * undefined when it can: the whole geometry where it is written, else its first position.
+ */
+const unread = (layer: keyof typeof GEOMETRY_READ, geometry: unknown): string | undefined =>
+  GEOMETRY_READ[layer] === "written"
+    ? unreadable(geometry)
+    : firstPoint(geometry as Parameters<typeof firstPoint>[0]) === undefined
+      ? "no first position of two finite numbers"
+      : undefined;
+
+/**
  * The register's objects (`contractObjects`) the cell can hold. A feature whose geometry the
- * index cannot read (no coordinates, an empty multi-geometry, a ring of three positions, a
- * geometry collection) is left out before the contract, and an object made of one after it,
- * each counted in `malformed` with the first reason: written, it would fail the cell's index
- * build and with it the box, ENC cells included. `failed` names the layers whose read failed
- * (`failedReads`), and "objects" when the contract throws all the same: the register is then
- * left out.
+ * contract cannot read as it reads its layer (`GEOMETRY_READ`) is left out before the contract:
+ * a line, leading line, restriction or opening bridge whose geometry the index cannot read (no
+ * coordinates, an empty multi-geometry, a ring of three positions, a geometry collection), a
+ * bridge or clearance sign with no first position. A bridge or sign is kept with any geometry
+ * after its first position: that is all the contract reads of it, and a lower clearance it
+ * states is never lost. An object the contract makes that the index cannot read is left out
+ * after it. Each is counted in `malformed` with the first reason: written, it would fail the
+ * cell's index build and with it the box, ENC cells included. `failed` names the layers whose
+ * read failed (`failedReads`), and "objects" when the contract throws all the same: the
+ * register is then left out.
  */
 export function registerObjects(
   layers: FtiaLayers,
@@ -149,17 +161,16 @@ export function registerObjects(
 ): { objects: FtiaObject[]; counts: RegisterCounts } {
   const failed = failedReads.length > 0 ? { failed: [...failedReads] } : {};
   const malformed: Malformed = { count: 0, first: "" };
-  const keep = (where: string, geometry: unknown): boolean => {
-    const why = unreadable(geometry);
+  const keep = (where: string, why: string | undefined): boolean => {
     if (why !== undefined && malformed.count++ === 0) {
       malformed.first = `${where}: ${why}`;
     }
     return why === undefined;
   };
   const readable: FtiaLayers = { ...layers };
-  for (const name of PLACED) {
+  for (const name of Object.keys(GEOMETRY_READ) as (keyof typeof GEOMETRY_READ)[]) {
     readable[name] = layers[name]?.filter((f, i) =>
-      keep(`${name} ${String(f.id ?? i)}`, f.geometry)
+      keep(`${name} ${String(f.id ?? i)}`, unread(name, f.geometry))
     );
   }
   let made: FtiaObject[];
@@ -169,7 +180,7 @@ export function registerObjects(
     const all = [...failedReads, `objects (${(err as Error).message})`];
     return { objects: [], counts: { objects: 0, failed: all } };
   }
-  const objects = made.filter((o) => keep(`${o.class} ${o.id}`, o.geometry));
+  const objects = made.filter((o) => keep(`${o.class} ${o.id}`, unreadable(o.geometry)));
   const counts = { objects: objects.length, ...failed, ...(malformed.count > 0 && { malformed }) };
   return { objects, counts };
 }

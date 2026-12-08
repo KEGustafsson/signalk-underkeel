@@ -397,7 +397,12 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    request; its pages are sorted by `IDENTIFIER` and read up to 4 at a time across the three
    layers, since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s
    instead of 82 s). A count over 50 000 is refused before any page, and pages holding more or
-   fewer features than the count, or one feature twice, fail the download. Each page is
+   fewer features than the count, or one feature twice, fail the download. Without a count
+   from hits, pages are read one at a time to an empty page or to the count a page reports; a
+   page with no count keeps the last one reported (2026-12-08: before, a first page reporting 3
+   and an empty second page with none passed 2 features). The survey's paging is the same
+   function (`eachPage` in `wfs-fetch.ts`), so it also refuses more features than the count,
+   which it used to accept. Each page is
    read as a stream: more than 64 MB, or 30 s without a byte, fails the download, which then
    waits 5 minutes as after any failure, and the previous index stays. The living chart is
    moved onto the new index in slices of 1 000 cells, each its own turn of the event loop, and
@@ -447,7 +452,13 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    write as several S-57 records (another RCID, the same LNAM, attributes and geometry; the FTIA's
    leading line 3473 as RCID 28614 and 28615) is written once (`ingest/repeats.ts`): 492 of 14 007
    features of the Helsinki box and 463 of 43 728 of the Turku box were such repeats, among them
-   307 and 302 of the rule features, each drawn twice for a planner and checked twice. A tile of
+   307 and 302 of the rule features, each drawn twice for a planner and checked twice. Two
+   records compare their attributes in key order, whatever order each tile lists its tags in
+   (2026-12-08). This does not raise `ODC_READING`: the 1 739 tiles of the Turku archipelago
+   box 22.0–22.4° E, 60.1–60.35° N (`Saaristomeri.mbtiles`) write 24 920 features at reading 9,
+   and no two of a layer are equal once their keys are sorted, so the cell of those tiles is
+   unchanged; a copy left in another box's cell is an exact copy of an object kept, one more
+   planner leg and rule lookup, and changes no depth, clearance or rule. A tile of
    MVT version 1 (whose ring winding the decoder does not read), on fewer than 1024 units (a
    seam of about 6 Mercator metres or more at z15) or whose polygon begins with an interior ring is
    refused, as is one that unzips to more than 16 MiB. From z15 a unit
@@ -1840,7 +1851,13 @@ never 7); bridges at the lowest clearance the bridge register and the waterway s
 across the line under them. The Traficom WFS cell reads the same layers and makes the same objects
 (`ingest/ftia-contract.ts`): `fixtures/ftia-contract.json` is a copy of that repository's
 `tests/data/ftia-contract.json`, input and objects, and both test against it, so a boat on either
-source holds a leg to the same bridge at the same clearance. Numbers are rounded halves up in both
+source holds a leg to the same bridge at the same clearance. The WFS cell leaves out, before the
+contract, a feature whose geometry the contract cannot read as it reads its layer
+(`GEOMETRY_READ`): the whole geometry of a line, leading line, restriction or opening bridge,
+which it writes, and only the first position of a bridge or clearance sign, which is all it reads
+of one (2026-12-08). Before, a bridge or sign whose geometry the index could not read past its
+first position was left out too, and a 3 m sign drawn as a one-position line left the 6 m bridge
+at the same point at 6 m. Numbers are rounded halves up in both
 (Python's `round` takes halves to even). The Open Data Charts cell now reads every rule and
 preference class the tiles carry (`ODC_LAYERS`, `ODC_READING` 7): a track that states a draught or
 a fairway class is a fairway's navigation line, written as `NAVLINE` like the WFS cell's, its tile
@@ -1885,7 +1902,10 @@ after 10 minutes unused; its files stay, so the next build reuses their tiles. E
 over a held box takes a handle on it; `Prepared.release`, and a `prepare` refused because its
 request was aborted while the region's levels were fetched, give the handle back, and the box is
 released when the last handle is back (2026-12-07): before, one plan's release, or one aborted
-`prepare`, released the box another plan was using.
+`prepare`, released the box another plan was using. A handle given back is released for its own
+plan at once (`Claim.live`, 2026-12-08): its sessions and route checks, and its queued jobs at
+their turn, answer 503 while another plan's handle keeps the box. Before, it went on working
+until the last handle was back.
 
 A planning index saved on disk is read back instead of built while it still serves
 (`src/planning-restore.ts`). A build that commits records beside the index directory
@@ -2833,7 +2853,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   thread off: counted, a job that never stops would, on the fourth try, run on the server's
   thread, which nothing could then free. 30 s is well over the longest step without a pause (a
   25 km² box query, a 2^20-cell raster) on a Raspberry Pi 4. The answer is 503 all the same,
-  never 501.
+  never 501. Every end of a job, one that could not be posted included, goes through its one
+  `settle`, which clears the timer (2026-12-08): before, a request aborted while its job was
+  copied, the copy then failing, left the timer to give up the worker and the jobs in it.
   `stop()` terminates the worker. An index, and the soundings, sent with a session's admission are
   taken by the thread also when the session was cancelled on the way, since the server's
   thread counts them as held there.

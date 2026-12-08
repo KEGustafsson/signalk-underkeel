@@ -50,6 +50,20 @@ export const FTIA_LAYERS = {
 
 export type FtiaLayers = Partial<Record<keyof typeof FTIA_LAYERS, readonly FtiaFeature[]>>;
 
+/**
+ * What the contract reads of each layer's geometry besides the register's, which it reads none
+ * of: a "written" layer's geometry goes into its objects as it is, or is a navigation line a
+ * bridge is drawn across; of a "point" layer only `firstPoint`, where a clearance is stated.
+ */
+export const GEOMETRY_READ = {
+  lines: "written",
+  leading: "written",
+  restrictions: "written",
+  signs: "point",
+  bridges: "point",
+  opening: "written"
+} as const satisfies Record<Exclude<keyof typeof FTIA_LAYERS, "register">, "written" | "point">;
+
 /** Coordinates are written to this many decimals, as Open Data Charts writes them. */
 export const PRECISION = 7;
 
@@ -95,10 +109,19 @@ export const flatGeometry = (g: FtiaGeometry): FtiaGeometry => ({
   coordinates: flat(g.coordinates)
 });
 
-export function firstPoint(g: FtiaGeometry): [number, number] {
-  let c = g.coordinates as unknown[];
-  while (!isPosition(c)) {
-    c = c[0] as unknown[];
+/**
+ * The first position of `g`'s coordinates, taken through the first element at each depth, or
+ * undefined when that position is missing or not two finite numbers. All the contract reads of
+ * a bridge or a clearance sign (`ftia-clearances.ts`); `wfs-ftia.ts` keeps such a feature
+ * exactly when this reads it.
+ */
+export function firstPoint(g: FtiaGeometry | null | undefined): [number, number] | undefined {
+  let c: unknown = g?.coordinates;
+  while (Array.isArray(c) && !isPosition(c)) {
+    c = c[0];
+  }
+  if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) {
+    return undefined;
   }
   return [c[0] as number, c[1] as number];
 }

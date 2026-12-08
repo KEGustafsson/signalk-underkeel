@@ -334,30 +334,26 @@ export class RequestThread {
       }
     };
     const sessions = new Map<number, () => void>();
-    const outcome = new Promise<Outcome>((resolve) => {
-      this.jobs.set(id, {
-        life,
-        serve,
-        sessions,
-        ops: new Map(),
-        stop,
-        settle: (o) => {
-          clearTimeout(grace);
-          signal.removeEventListener("abort", stop);
-          this.jobs.delete(id);
-          // A session still waiting for its turn is refused; one holding a turn gives it back.
-          life.abort(new Error("the job ended"));
-          [...sessions.values()].forEach((release) => release());
-          resolve(o);
-        }
-      });
-    });
+    let resolve: (o: Outcome) => void = () => undefined;
+    const outcome = new Promise<Outcome>((r) => (resolve = r));
+    // Every end of the job, posted or not, comes here: nothing of it outlives the job, the
+    // grace timer an abort armed included.
+    const settle = (o: Outcome): void => {
+      clearTimeout(grace);
+      signal.removeEventListener("abort", stop);
+      this.jobs.delete(id);
+      // A session still waiting for its turn is refused; one holding a turn gives it back.
+      life.abort(new Error("the job ended"));
+      [...sessions.values()].forEach((release) => release());
+      resolve(o);
+    };
+    this.jobs.set(id, { life, serve, sessions, ops: new Map(), stop, settle });
     // Known and heard before the job is posted, since copying it can run the caller's code: a
     // signal aborted there sets the flag the thread reads when it takes the job, and a stop
     // there ends the job as lost.
     signal.addEventListener("abort", stop, { once: true });
-    if (!this.send(h, make(id, abort)) && this.jobs.delete(id)) {
-      signal.removeEventListener("abort", stop);
+    if (!this.send(h, make(id, abort)) && this.jobs.has(id)) {
+      settle({ lost: "the job was not posted" });
       return undefined;
     }
     if (signal.aborted) {

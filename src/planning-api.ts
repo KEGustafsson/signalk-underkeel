@@ -4,7 +4,9 @@ import type { LonLat } from "./foundation/geo";
 import type { CellInfo } from "./ingest/cells";
 import type { Bbox } from "./ingest/wfs";
 import type { HeldBox, PlanningBoxes } from "./planning-box";
-import { carryAdjustments, holds, regionError } from "./planning-box";
+import type { Claim } from "./planning-held";
+import { carryAdjustments, regionError } from "./planning-box";
+import { boxHolds, boxOf, onIndexInUse } from "./planning-in-use";
 import type { PlanningDefaults } from "./planning-defaults";
 import { planningDefaults } from "./planning-defaults";
 import { inRegion } from "./planning-levels";
@@ -20,8 +22,6 @@ import type { ChartIndex } from "./spatial/chart-index";
 import { hullBuffer } from "./model/vessel";
 import type { SurveyResult } from "./planning-survey";
 import { corridorError, surveyOver } from "./planning-survey";
-import { growBbox } from "./spatial/build-box";
-import { MAX_CHART_BUFFER } from "./spatial/chart-position";
 
 /**
  * Planning API v1: the in-process interface signalk-route-planner searches against
@@ -354,57 +354,24 @@ function sessionOver(deps: () => RouteServiceDeps): PlanningApiV1["session"] {
     );
 }
 
-/** `box` less the band inside its edge where a query still reads past it. */
-const inside = (box: Bbox): Bbox => growBbox(box, -MAX_CHART_BUFFER / 1000);
-
-/** Whether the chart box `box` judges every query in `region` on the charts. */
-const boxHolds = (box: Bbox, region: Bbox): boolean => {
-  const b = inside(box);
-  return b[0] < b[2] && b[1] < b[3] && holds(b, region);
-};
-
-/** The box the index in use was built in: the box service's, else the one saved with it. */
-const boxOf = (d: RouteServiceDeps): Bbox | undefined => d.chartBox?.() ?? d.indexBox?.();
-
-const OFF_REGION = "the chart box around the vessel no longer covers the region; prepare it again";
-
-/**
- * The route services over the index in use, while it still covers `region`. `on` is what the
- * region was prepared on: the index, and the box it was built in, none for a whole index.
- * While that index is in use it serves the region whatever box is named: the box service
- * names a new box while the index built in it is not yet in use. Once another index is in
- * use, its box must hold the region, also when a whole index was prepared. The index is held
- * weakly: a region kept after its index was replaced does not keep that index in memory.
- */
-function onIndexInUse(
-  deps: () => RouteServiceDeps,
-  region: Bbox,
-  on: { index: WeakRef<ChartIndex>; box: Bbox | undefined }
-) {
-  return (): RouteServiceDeps => {
-    const d = deps();
-    if (d.index !== undefined && d.index === on.index.deref()) {
-      return d;
-    }
-    const now = boxOf(d);
-    const held = now === undefined ? on.box === undefined : boxHolds(now, region);
-    return held ? d : { ...d, index: undefined, indexReason: OFF_REGION };
-  };
-}
-
 const refused = (error: string): ApiReply => ({ status: 503, body: { errors: [error] } });
 
 /**
- * The route services over the planning box `held`. Each queued job, at its turn and before it
- * reads anything, takes the living chart's adjustments as they are then (invariant 5) and is
- * counted on `held`, so a new planning build waits for it before it replaces the files; a job
- * whose turn comes after the box was released is refused. Water levels relate to the planning
- * box's own cells' datums.
+ * The route services over the planning box `held`, for the prepared handle `claim`. Each queued
+ * job, at its turn and before it reads anything, takes the living chart's adjustments as they
+ * are then (invariant 5) and is counted on `held`, so a new planning build waits for it before
+ * it replaces the files; a job whose turn comes after the handle or the box was released is
+ * refused. Water levels relate to the planning box's own cells' datums.
  */
-function onPlanningBox(deps: () => RouteServiceDeps, held: HeldBox, boxes: PlanningBoxes) {
+function onPlanningBox(
+  deps: () => RouteServiceDeps,
+  held: HeldBox,
+  claim: Claim,
+  boxes: PlanningBoxes
+) {
   return (): RouteServiceDeps => {
     const d = deps();
-    if (!held.live) {
+    if (!claim.live) {
       return { ...d, index: undefined, indexReason: RELEASED };
     }
     boxes.touch(held);
@@ -418,7 +385,7 @@ function onPlanningBox(deps: () => RouteServiceDeps, held: HeldBox, boxes: Plann
           signal,
           async (s, away) => {
             const main = deps().index;
-            if (!held.begin()) {
+            if (!claim.live || !held.begin()) {
               return refused(RELEASED);
             }
             try {
@@ -535,14 +502,14 @@ function prepareOver(
       return got;
     }
     const { held } = got;
-    const last = held.claim();
+    const claim = held.claim();
     const release = (): void => {
-      if (last() && b.current() === held) {
+      if (claim.release() && b.current() === held) {
         b.release();
       }
     };
     const built = { cells: held.index.catalogue.cells, coverage: held.bbox, release };
-    return preparedIn(api, onPlanningBox(deps, held, b), r, built, signal);
+    return preparedIn(api, onPlanningBox(deps, held, claim, b), r, built, signal);
   };
 }
 
