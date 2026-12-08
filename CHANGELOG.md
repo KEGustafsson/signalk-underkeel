@@ -95,7 +95,8 @@ All notable changes to signalk-underkeel are documented here.
   has been kept. A saved planning index that fails to load loses its record and is not kept.
 - `Prepared.release` releases a planning box only when the last plan that prepared it lets go,
   and a `prepare` aborted while its region's water levels were fetched no longer releases the
-  box another plan is using.
+  box another plan is using. A released handle's sessions and route checks answer 503 at once,
+  also while another plan still holds the box.
 - The request thread drops its copy of a chart index the plugin let go (a chart box replaced, a
   planning box released) at once, and of one no longer held anywhere at the next request;
   before, it held up to two such indexes, each with its block cache and kept rasters, until a

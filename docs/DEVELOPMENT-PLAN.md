@@ -1859,7 +1859,10 @@ after 10 minutes unused; its files stay, so the next build reuses their tiles. E
 over a held box takes a handle on it; `Prepared.release`, and a `prepare` refused because its
 request was aborted while the region's levels were fetched, give the handle back, and the box is
 released when the last handle is back (2026-12-07): before, one plan's release, or one aborted
-`prepare`, released the box another plan was using.
+`prepare`, released the box another plan was using. A handle given back is released for its own
+plan at once (`Claim.live`, 2026-12-08): its sessions and route checks, and its queued jobs at
+their turn, answer 503 while another plan's handle keeps the box. Before, it went on working
+until the last handle was back.
 
 A planning index saved on disk is read back instead of built while it still serves
 (`src/planning-restore.ts`). A build that commits records beside the index directory

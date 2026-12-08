@@ -1437,7 +1437,13 @@ describe("a hosted job", () => {
         },
         begin: () => (box.live ? ++box.read > 0 : ++box.refused < 0),
         end: () => undefined,
-        claim: () => () => true
+        // One handle, the last out at its release: live while the box is.
+        claim: () => ({
+          get live() {
+            return box.live;
+          },
+          release: () => true
+        })
       };
       const boxes = {
         prepare: () => Promise.resolve({ ok: true, held }),
@@ -1496,12 +1502,12 @@ describe("a hosted job", () => {
       leave();
       expect(await waiting).toEqual(released);
       await holder;
-      // Refused at its turn, by the box's count of readers: the session and the route check
-      // before it were counted, this one turned away.
-      expect(box).toEqual({ live: false, read: 2, refused: 1 });
+      // Refused at its turn by its handle, before the box counts it as a reader: the session and
+      // the route check before it were counted, this one never.
+      expect(box).toEqual({ live: false, read: 2, refused: 0 });
       // Released before the job is asked: the same, refused at admission.
       expect(await offload?.(job("verdicts", asked), NEVER)).toEqual(released);
-      expect(box.refused).toBe(1);
+      expect(box).toEqual({ live: false, read: 2, refused: 0 });
       expect(w.loops[0]?.sent.filter((m) => m.t === "session" && m.admitted.ok)).toHaveLength(1);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
