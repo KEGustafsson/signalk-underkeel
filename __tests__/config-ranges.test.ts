@@ -56,7 +56,11 @@ function configWith(path: RangedPath, value: unknown): Json {
 
 /** The value `parseConfig` uses for the setting at `path`, in the setting's own unit. */
 function used(path: RangedPath, raw: Json): number | undefined {
-  const c = parseConfig(raw);
+  return usedIn(path, parseConfig(raw));
+}
+
+/** The value of the setting at `path` in the parsed configuration `c`, in its own unit. */
+function usedIn(path: RangedPath, c: ReturnType<typeof parseConfig>): number | undefined {
   const deg = 180 / Math.PI;
   const read: Record<RangedPath, () => number | undefined> = {
     "vessel.draft": () => c.vessel.draft,
@@ -141,7 +145,9 @@ describe("setting ranges", () => {
             // Angles go through radians and back.
             const same = (a: number | undefined, b: number) =>
               a !== undefined && Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b));
-            const kept = path === "boxRadiusKm" && v > 0 && v < 2 ? got === 2 : same(got, v);
+            // The table says which settings are whole numbers; a box under 2 km is raised to 2.
+            const saved = r.integer ? Math.round(v) : v;
+            const kept = path === "boxRadiusKm" && v > 0 && v < 2 ? got === 2 : same(got, saved);
             if (!kept || replaced.length > 0 || posted) {
               wrong.push({ path, v, got, replaced, posted });
             }
@@ -162,7 +168,8 @@ describe("setting ranges", () => {
           }
         }
       ),
-      { numRuns: 2000 }
+      // A fractional zoom in range is read rounded, whatever the seed.
+      { numRuns: 2000, examples: [["leafZoom", 14.5]] }
     );
     expect(wrong).toEqual([]);
     expect(checked).toBeGreaterThan(100);
@@ -191,6 +198,64 @@ describe("setting ranges", () => {
       "lookahead.sigmaCog 60 is out of range (0–45): 45 used",
       "routeCheck.xteLimit 2500 is out of range (0–2000): 2000 used",
       "routeCheck.probability 0 is out of range (0.000001–0.5): 0.000001 used"
+    ]);
+  });
+
+  test("every replacement names the value used, after the levels and windows are ordered", () => {
+    const deep = (a: Json, b: Json): Json =>
+      Object.fromEntries(
+        [...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => {
+          const [x, y] = [a[k], b[k]];
+          const both = [x, y].every(
+            (o) => typeof o === "object" && o !== null && !Array.isArray(o)
+          );
+          return [k, both ? deep(x as Json, y as Json) : (y ?? x)];
+        })
+      );
+    const value = fc.oneof(
+      fc.double({ min: -1e6, max: 1e6, noNaN: true }),
+      fc.double({ min: -2, max: 2, noNaN: true }),
+      fc.constantFrom<unknown>("x", true, Infinity)
+    );
+    const wrong: unknown[] = [];
+    let notes = 0;
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(fc.constantFrom(...paths), value), { minLength: 1, maxLength: 8 }),
+        (set) => {
+          const raw = set.reduce<Json>((o, [p, v]) => deep(o, configWith(p, v)), {});
+          const { config, replaced } = parseConfigNoted(raw);
+          for (const note of replaced) {
+            notes++;
+            const m = /^(\S+) .*: (?:(\S+) used|left unset)$/.exec(note);
+            const where = m?.[1]?.replace("datums[0]", "datums") as RangedPath | undefined;
+            const got = where && usedIn(where, config);
+            const named = m?.[2] === undefined ? undefined : Number(m[2]);
+            const same =
+              got === named ||
+              (got !== undefined &&
+                named !== undefined &&
+                Math.abs(got - named) <= 1e-12 * Math.max(1, Math.abs(named)));
+            if (!where || !same) {
+              wrong.push({ note, got, raw });
+            }
+          }
+        }
+      ),
+      { numRuns: 1000 }
+    );
+    expect(wrong).toEqual([]);
+    expect(notes).toBeGreaterThan(500);
+  });
+
+  test("the review's cases: a replaced warn level or certain window is named as ordered", () => {
+    const risk = parseConfigNoted({ lookahead: { alertRisk: 0.8, warnRisk: 5 } });
+    expect(risk.config.lookahead.thresholds.warn).toBe(0.8);
+    expect(risk.replaced).toEqual(["lookahead.warnRisk 5 is out of range (0.000001–1): 0.8 used"]);
+    const within = parseConfigNoted({ lookahead: { alarmWithin: 1, certainWithin: -1 } });
+    expect(within.config.lookahead.certainWithin).toBe(1);
+    expect(within.replaced).toEqual([
+      "lookahead.certainWithin -1 is out of range (at least 0): 1 used"
     ]);
   });
 

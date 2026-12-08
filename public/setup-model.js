@@ -14,17 +14,21 @@
   }
 
   function isEmpty(value) {
-    return value === undefined || value === null || value === "" || (typeof value === "number" && !isFinite(value));
+    return value === undefined || value === null || value === "";
   }
 
   /**
    * The patch with `path` set to `value`. A value equal to the saved one
    * leaves the field out of the patch; an empty value removes a saved field
-   * (null) or leaves an unsaved one out. Returns a new patch.
+   * (null) or leaves an unsaved one out. A number that is not finite changes
+   * nothing: only an empty value removes. Returns a new patch.
    */
   function setEdit(patch, saved, path, value) {
     const keys = path.split(".");
     const out = JSON.parse(JSON.stringify(patch || {}));
+    if (typeof value === "number" && !isFinite(value)) {
+      return out;
+    }
     const before = get(saved, path);
     let node = out;
     for (let i = 0; i < keys.length - 1; i++) {
@@ -96,10 +100,21 @@
     if (t === "") {
       return { ok: true, value: undefined };
     }
-    if (!DECIMAL.test(t)) {
+    const value = Number(t);
+    // 309 nines are a decimal whose Number is Infinity.
+    if (!DECIMAL.test(t) || !isFinite(value)) {
       return { ok: false, error: "“" + String(text).trim() + "” is not a number of metres; type it as 2.3" };
     }
-    return { ok: true, value: Number(t) };
+    return { ok: true, value: value };
+  }
+
+  /**
+   * Writes `value` into the field `input` for the page, as the drawing does after a drag: the
+   * field then holds a value in use, so the refusal of what was typed there before is cleared.
+   */
+  function showValue(input, value) {
+    input.value = value === undefined || value === null ? "" : String(value);
+    input.setAttribute("aria-invalid", "false");
   }
 
   /** Metres as a number, or undefined for an empty field or text that is not one. */
@@ -160,6 +175,7 @@
     unsaved: unsaved,
     metres: metres,
     typedMetres: typedMetres,
+    showValue: showValue,
     snap: snap,
     boatScale: boatScale,
     styleLines: styleLines,

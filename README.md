@@ -401,7 +401,8 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 `GET /plugins/signalk-underkeel/v1/status` on the server (for example
 `http://localhost:3000/plugins/signalk-underkeel/v1/status`) reports the engine state, the
 chart index and its cell editions, the look-ahead summary, the water-level source and the
-datum mapping. Absolute paths in its reasons, in 5xx replies and in notification messages show
+datum mapping. Absolute paths in its reasons, replaced settings and mooring zone errors, in 5xx
+replies and in notification messages show
 as `<path>` (an S-57 cell file keeps its name); the plugin status line and the server log keep
 them whole.
 

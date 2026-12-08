@@ -188,9 +188,10 @@ function parseWaterLevel(w: Record<string, unknown>, n: Ranged): WaterLevelConfi
 function parseLookahead(n: Ranged, style: WarningStyle): LookaheadOptions {
   const d = DEFAULT_LOOKAHEAD;
   const p = WARNING_PRESETS[style];
+  // A replaced level or window is named with its value after this ordering (`settle`).
   const alert = n.num("lookahead.alertRisk", p.alertRisk);
-  const warn = Math.max(alert, n.num("lookahead.warnRisk", p.warnRisk));
-  const alarm = Math.max(warn, n.num("lookahead.alarmRisk", p.alarmRisk));
+  const warn = n.num("lookahead.warnRisk", p.warnRisk, (v) => Math.max(alert, v));
+  const alarm = n.num("lookahead.alarmRisk", p.alarmRisk, (v) => Math.max(warn, v));
   const alarmWithin = n.num("lookahead.alarmWithin", p.alarmWithin);
   return {
     ...d,
@@ -203,9 +204,11 @@ function parseLookahead(n: Ranged, style: WarningStyle): LookaheadOptions {
     maxTurnRate: degrees(n, "lookahead.maxTurnRate", d.maxTurnRate),
     thresholds: { alert, warn, alarm },
     // A window for a more severe state wider than a milder one's would skip the milder state.
-    warnWithin: Math.max(n.num("lookahead.warnWithin", p.warnWithin), alarmWithin),
+    warnWithin: n.num("lookahead.warnWithin", p.warnWithin, (v) => Math.max(v, alarmWithin)),
     alarmWithin,
-    certainWithin: Math.min(n.num("lookahead.certainWithin", p.certainWithin), alarmWithin)
+    certainWithin: n.num("lookahead.certainWithin", p.certainWithin, (v) =>
+      Math.min(v, alarmWithin)
+    )
   };
 }
 
@@ -276,8 +279,7 @@ function parseGrounding(g: Record<string, unknown>, n: Ranged): GroundingOptions
 
 /** 0 builds every cell; a box smaller than the WFS minimum is raised to it, not reset to 10 km. */
 function boxRadius(n: Ranged): number {
-  const km = n.num("boxRadiusKm", 10);
-  return km === 0 ? 0 : Math.max(WFS_LIMITS.minRadiusKm, km);
+  return n.num("boxRadiusKm", 10, (km) => (km === 0 ? 0 : Math.max(WFS_LIMITS.minRadiusKm, km)));
 }
 
 export function parseConfig(raw: unknown): PluginConfig {
@@ -297,7 +299,7 @@ export function parseConfigNoted(raw: unknown): { config: PluginConfig; replaced
     indexDir: str(r.indexDir),
     chartsProviderEnc: r.chartsProvider === CHARTS_PROVIDER_ID ? ALL_COLLECTIONS : undefined,
     rebuildIndex: r.rebuildIndex === true,
-    leafZoom: Math.round(n.num("leafZoom", 20)),
+    leafZoom: n.num("leafZoom", 20),
     boxRadiusKm: boxRadius(n),
     boxMaxRadiusKm: n.num("boxMaxRadiusKm", 0),
     warningStyle: style,

@@ -274,12 +274,12 @@ function redrawBoat() {
   const b = boatValues();
   const draft = document.getElementById("draft");
   if (draft && document.activeElement !== draft) {
-    draft.value = val("vessel.draft") ?? "";
+    M.showValue(draft, val("vessel.draft"));
   }
   document.getElementById("draft-hint")?.replaceWith(draftHint());
   const margin = document.getElementById("margin");
   if (margin && document.activeElement !== margin) {
-    margin.value = b.margin;
+    M.showValue(margin, b.margin);
   }
   document.getElementById("air-hint")?.replaceWith(airHint());
   document.getElementById("air-margin-hint")?.replaceWith(airMarginHint());

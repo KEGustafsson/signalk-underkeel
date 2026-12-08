@@ -3,8 +3,10 @@ import os from "os";
 import path from "path";
 import underkeel = require("../src/index");
 import { LivechartService } from "../src/livechart-service";
+import type { ChartIndex } from "../src/spatial/chart-index";
 import {
   CELLS,
+  fixtureIndex,
   M_PER_DEG_LON,
   prepareFixtureIndex,
   ROCK,
@@ -161,6 +163,98 @@ describe("after stop", () => {
     plugin.start(options, () => undefined);
     expect(timers.size).toBeGreaterThanOrEqual(2);
     plugin.stop();
+    expect(timers.size).toBe(0);
+  });
+
+  /** A clock that counts its running intervals. */
+  function countedClock() {
+    const clock = fakeClock(T0);
+    const timers = new Set<unknown>();
+    const counted: FakeClock = {
+      ...clock,
+      setInterval: (fn, ms) => {
+        const h = clock.setInterval(fn, ms);
+        timers.add(h);
+        return h;
+      },
+      clearInterval: (h) => {
+        timers.delete(h);
+        clock.clearInterval(h);
+      }
+    };
+    return { clock: counted, timers };
+  }
+
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+
+  test("a living chart made when the index built at start arrives is saved and its timer cleared on stop", async () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 2.0 } } });
+    const { clock, timers } = countedClock();
+    let finish: (i: ChartIndex) => void = () => undefined;
+    const plugin = underkeel(
+      f.app,
+      clock,
+      globalThis.fetch,
+      () => new Promise<ChartIndex>((r) => (finish = r))
+    );
+    const { router, call } = fakeRouter();
+    plugin.registerWithRouter?.(router as never);
+    plugin.start(
+      { ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18, livechart: { enabled: true } },
+      () => undefined
+    );
+    expect(call("/v1/status").body).toMatchObject({ livechart: null });
+    const before = timers.size;
+    finish(fixtureIndex());
+    await settle();
+    // The hand-over made the living chart and its save timer.
+    expect(call("/v1/status").body).toMatchObject({ livechart: { cells: 0 } });
+    expect(timers.size).toBe(before + 1);
+    const save = jest.spyOn(LivechartService.prototype, "save");
+    try {
+      plugin.stop();
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      save.mockRestore();
+    }
+    expect(timers.size).toBe(0);
+  });
+
+  test("a living chart made at the first chart-box index is saved and its timer cleared on stop", async () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 2.0 } } });
+    const { clock, timers } = countedClock();
+    const plugin = underkeel(f.app, clock, globalThis.fetch, () => Promise.resolve(fixtureIndex()));
+    const { router, call } = fakeRouter();
+    plugin.registerWithRouter?.(router as never);
+    plugin.start(
+      {
+        ...chartsProviderAt(CELLS, () => ({ accepted: true, started: false, reason: "here" })),
+        boxRadiusKm: 2,
+        leafZoom: 18,
+        livechart: { enabled: true }
+      },
+      () => undefined
+    );
+    expect(call("/v1/status").body).toMatchObject({ livechart: null });
+    f.send(navDelta(ROCK[0], ROCK[1], 0, clock.now()));
+    clock.advance(10_000);
+    const status = () => call("/v1/status").body as { livechart: unknown };
+    // The refresh reads the cells off the event loop before it hands the index over.
+    for (let i = 0; i < 500 && status().livechart === null; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(status()).toMatchObject({ livechart: { cells: 0 } });
+    const save = jest.spyOn(LivechartService.prototype, "save");
+    try {
+      plugin.stop();
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      save.mockRestore();
+    }
     expect(timers.size).toBe(0);
   });
 

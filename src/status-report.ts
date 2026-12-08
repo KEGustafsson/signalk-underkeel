@@ -75,7 +75,7 @@ export function statusReport(s: {
     chartBox: s.wfs ? boxSection(s.wfs) : null,
     mooringZones: {
       loaded: s.monitor?.zones.map((z) => z.name) ?? [],
-      errors: s.zoneErrors ?? []
+      errors: publicTexts(s.zoneErrors)
     },
     // "running" once a request has used it, "idle" before, "off" when route work runs on the
     // server's thread: turned off, no worker to start, or stopped after it died three times.
@@ -84,9 +84,17 @@ export function statusReport(s: {
   };
 }
 
+/**
+ * Lines of server text as readonly users may read them (`publicReason`): a saved setting or a
+ * resource provider's error can name a file. The server log keeps them whole.
+ */
+function publicTexts(lines: readonly string[] | undefined): string[] {
+  return (lines ?? []).map((l) => publicReason(l));
+}
+
 /** The saved values the running configuration replaced; nothing when none was. */
 function settingsSection(replaced: string[] | undefined): object {
-  return replaced && replaced.length > 0 ? { settings: { replaced } } : {};
+  return replaced && replaced.length > 0 ? { settings: { replaced: publicTexts(replaced) } } : {};
 }
 
 /**

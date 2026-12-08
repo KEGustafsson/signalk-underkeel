@@ -197,7 +197,9 @@ All notable changes to signalk-underkeel are documented here.
   its four.
 - A start that throws part-way releases what it had made (timers, subscriptions, the living
   chart's saving); before, they ran on beside the next start's. Everything a start makes is
-  released by `stop` in reverse order.
+  released by `stop` in reverse order, a living chart made later included: one made when the
+  index built or read at start arrives, or at the first chart box, is saved and its save timer
+  cleared.
 - After `stop`, `GET /settings` and `POST /settings` answer 503 `plugin not started`; before, a
   save restarted the stopped plugin and a read gave the values from before the stop.
 
@@ -209,13 +211,17 @@ All notable changes to signalk-underkeel are documented here.
   again when it comes back, so a host without the Signal K stream drops tiles classed before;
   before, it kept them, "clear" ones too.
 - The details panel clears the notification's message while the status is unknown, and shows it
-  only beside a current status. Without the Signal K stream, the background page clears a
+  only beside a current status with a known engine state: after a failed status read, or one
+  answering `unknown`, a notification no longer brings the message back until a known status is
+  read. Without the Signal K stream, the background page clears a
   message kept from an earlier session at start.
 
 - The setup page refuses a typed value that is not a number ("2.3 m", "0.8m", "0x10", "1e2")
   with the reason and keeps the setting as it was; before, such text deleted the saved draft,
   margin or water level. A minus typed as U+2212 is read as one, and the water height field
-  offers a keypad with a minus.
+  offers a keypad with a minus. A number too large to hold (309 nines) is refused too, and only
+  an emptied field removes a setting. A draft or margin the drawing writes into its field clears
+  the field's invalid mark.
 
 - A saved setting out of its range is no longer replaced by its default in silence while the
   form shows it saved: it takes the nearest value in range, or the default where that is more
@@ -223,7 +229,11 @@ All notable changes to signalk-underkeel are documented here.
   each replacement is logged and named in the setup check, `GET /settings` (`replaced`) and
   `GET /status` (`settings.replaced`). One table of ranges drives the schema, so the admin
   form and `POST /settings` refuse such values. The manual water height takes ±20 m (was
-  ±10 m); a draft, length, beam or air height of 0 is refused.
+  ±10 m); a draft, length, beam or air height of 0 is refused. A replaced risk level or time
+  window is named with the value used after the levels and windows are put in order (a warn
+  level of 5 beside an alert level of 0.8 reads "0.8 used", not "0.05 used"). `GET /status`
+  shows a file path in a replaced setting, or in a mooring zone error, as `<path>`; the server
+  log keeps it.
 
 ## [0.14.0] - 2026-12-07
 

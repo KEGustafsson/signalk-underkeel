@@ -31,6 +31,7 @@ import type { PluginConfig } from "./config";
 import type { Clock } from "./clock";
 import type { Monitor } from "./monitor";
 import type { ChartIndex } from "./spatial/chart-index";
+import type { Disposables } from "./foundation/disposables";
 
 /**
  * Living chart for the plugin (plan §4.13): own soundings update per-cell
@@ -381,8 +382,14 @@ export class LivechartService {
   }
 }
 
-/** Creates the service when the living chart is on and feeds it the monitor's soundings. */
+/**
+ * Creates the service when the living chart is on, feeds it the monitor's soundings and lists
+ * its stop in `own`, the start's resources: every chart is made here, so none made after the
+ * start (an index built or read later, the first chart box) keeps its save timer past stop().
+ * A stop whose save throws is logged.
+ */
 export function startLivechart(
+  own: Disposables,
   app: Pick<ServerAPI, "getDataDirPath" | "resourcesApi" | "error">,
   clock: Pick<Clock, "now" | "setInterval" | "clearInterval">,
   config: PluginConfig,
@@ -412,5 +419,11 @@ export function startLivechart(
     });
   });
   lc.startSaving(clock);
-  return lc;
+  return own.own(lc, (l) => {
+    try {
+      l.stop();
+    } catch (err) {
+      app.error(`living chart not saved on stop: ${(err as Error).message}`);
+    }
+  });
 }
