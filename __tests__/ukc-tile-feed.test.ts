@@ -115,6 +115,20 @@ const farthest = (tiles: [number, number, number][], z: number, p: LonLat): numb
   );
 
 describe("UKC tile change feed", () => {
+  test("the draft or the index going away has a client fetch every tile, without the stream", () => {
+    const f = feed({ h: 0.8 });
+    expect(f.poll()).toMatchObject({ all: false, tiles: [] });
+    const vessel = f.deps.vessel;
+    f.deps.vessel = () => undefined;
+    expect(f.poll()).toMatchObject({ all: true });
+    expect(f.poll()).toMatchObject({ all: false, tiles: [] });
+    f.deps.vessel = vessel;
+    f.deps.index = undefined;
+    expect(f.poll()).toMatchObject({ all: false, tiles: [] });
+    f.deps.index = fixtureIndex();
+    expect(f.poll()).toMatchObject({ all: true });
+  });
+
   test("a tile left unlisted after a water-level move is byte for byte the tile served now", () => {
     const level = { h: 0.8 };
     const f = feed(level);

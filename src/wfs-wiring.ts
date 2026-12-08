@@ -21,6 +21,7 @@ import { startLivechart } from "./livechart-service";
 import { cellsNear } from "./livechart/rebind";
 import type { FetchLike } from "./model/fmi";
 import type { Clock } from "./clock";
+import type { Disposables } from "./foundation/disposables";
 import type { ChartIndex } from "./spatial/chart-index";
 import { autoCapKm } from "./box-sizing";
 import type { BoxWarmer, WarmJob, Warming } from "./cell-warm";
@@ -47,6 +48,8 @@ export interface WfsWiring {
   config: PluginConfig;
   fetch: FetchLike;
   build: IndexBuilder;
+  /** The start's resources: a living chart made at the first box index is stopped with them. */
+  own: Disposables;
   /** Open Data Charts tiles; Charts Provider's (`chartsProviderOdc`) when absent. */
   odcTiles?: OdcTiles;
 }
@@ -98,7 +101,7 @@ async function useIndex(w: WfsWiring, index: ChartIndex, changed?: Bbox[]): Prom
   }
   monitor.setIndex(index);
   if (!lc) {
-    w.state.livechart = startLivechart(w.app, w.clock, w.config, index, monitor);
+    w.state.livechart = startLivechart(w.own, w.app, w.clock, w.config, index, monitor);
   }
 }
 

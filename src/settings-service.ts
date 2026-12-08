@@ -80,6 +80,7 @@ export function settingsReply(app: Pick<ServerAPI, "getSelfPath">, s: PluginStat
       facts,
       suggestedSource: suggestedSource(facts.datums) ?? null,
       checks: setupChecks(s, facts),
+      replaced: s.replaced ?? [],
       presets: { warningStyles: WARNING_PRESETS },
       defaults: { waveFactor: DEFAULT_DYNAMICS.waveFactor, airMargin: DEFAULT_DYNAMICS.airMargin },
       schema: SCHEMA
@@ -116,6 +117,9 @@ function isType(value: unknown, type: unknown): boolean {
 function rangeError(where: string, value: unknown, schema: Raw): string | undefined {
   if (typeof value !== "number") {
     return undefined;
+  }
+  if (typeof schema.exclusiveMinimum === "number" && value <= schema.exclusiveMinimum) {
+    return `${where} must be above ${schema.exclusiveMinimum}`;
   }
   if (typeof schema.minimum === "number" && value < schema.minimum) {
     return `${where} must be at least ${schema.minimum}`;

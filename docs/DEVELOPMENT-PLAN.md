@@ -1475,8 +1475,13 @@ All writes go through Signal K's normal authentication: the security strategy an
 admin or readwrite token.
 
 Reads and notifications are open to any readonly client, so they keep the server's directories
-and raw errors off the wire. `GET /status` reports no index directory. Its reasons
-(`index.reason`, `engine.reason`, `wfs.lastError`, `chartBox.lastError`), a 5xx reply's reasons
+and raw errors off the wire. The CSB export, the boat's time-stamped track with its identifier,
+is not such a read: it needs readwrite (decision 2026-12-07). Every route is registered through
+one guard (`guarded`), so a handler that throws answers 500 through `fail` and never reaches
+Express's default handler, which answers with the stack outside production. `GET /status` reports no index directory. Its reasons
+(`index.reason`, `engine.reason`, `wfs.lastError`, `chartBox.lastError`), its replaced settings
+and mooring zone errors (`settings.replaced`, `mooringZones.errors`, 2026-12-08: a saved setting
+may hold a file path and a resource provider's error may name a file), a 5xx reply's reasons
 and every notification message go through one sanitizer, `publicReason`
 (`src/foundation/public-text.ts`): the text after `failed:` becomes "failed (see the server
 log)", where the plugin error already holds it, and each absolute POSIX, Windows (`C:\`, `C:/`)
@@ -1679,7 +1684,12 @@ after each corridor query (the route check and the repaired route's re-check), e
 or each departure, and route repair also every 256 cells its search expands and after each
 simplification check, so look-ahead ticks keep running during a long request. They and
 `POST /query` run through one queue after validation: one at a time, at most 4 waiting, and 503
-with `Retry-After: 2` beyond that, so concurrent requests do not interleave their slices. A
+with `Retry-After: 2` beyond that, so concurrent requests do not interleave their slices.
+Decision 2026-12-07: the waiting places are shared out (`request-queue.ts`, `QueueShare`): REST
+callers, readonly clients among them, wait in 3 places of their own, at most 2 per client
+address, and in-process callers (the planning API, signalk-route-planner's searches) in 4 others.
+Before, one readonly client re-checking long routes in a loop kept all 4 places full, and every
+plan and route check answered `busy` for as long as it ran. The order of turns is unchanged. A
 request is aborted at its next pause when its client disconnects or the plugin stops, and
 answers 503 with the reason, never a partial result. On a laptop a
 corridor over 3000 shoals costs 1–3.5 ms per km². `POST /query` is refused when its bounding
@@ -1843,7 +1853,12 @@ the WFS cell's are (`ingest/odc-lines.ts`). A navigation line's design draft of 
 as the FTIA writes it: read as 0 m it had left the line out of every plan (198 lines, 438 km of
 them nationwide). A line's swept depth, name and boating route (VL4–VL6) reach the planner as
 `depth`, `name` and `boatRoute` (`rules.json` version 4); a line both cells hold is listed once,
-from the first cell holding it (`objectKey`). With an air height, a leg over data not for
+from the first cell holding it (`objectKey`). Decision 2026-12-07: `FAIRWAY_CLASS` is read on the
+FTIA's scale only on an object whose LNAM names it the register's (`ftia-`, `fromRegister`), the
+same test that merges a line two cells hold. Before, any track or line of any chart with the
+attribute was read on it, and European inland classes run the other way (IV and up the large
+waterways). In Finland every object with the attribute is the register's, so nothing there
+changes; the Open Data Charts reading 9 rebuilds the indexes that read it before. With an air height, a leg over data not for
 navigation carries `OVERHEAD_ADVISORY_REASON`: neither source charts every bridge and cable, and a
 flag would read as closed water to a planner that does not know it, while the leg is unverified
 already. The depth survey reads the FTIA's navigation lines beside the depths as its fairway
@@ -2499,6 +2514,23 @@ version 2 configuration as `config-v2.json`.
   adds the setup checks to its description, the Signal K draft to the draft field and the
   charts' datums to the water-level source; a failure there leaves the hints out, never the
   form, since the server's error schema would be saved over the configuration.
+- **One range table** (decision 2026-12-07). `RANGES` in `src/config-ranges.ts` holds each
+  numeric setting's range and the way it adds caution; `withRanges` writes it into the schema
+  (`minimum`, `maximum`, `exclusiveMinimum`), so the admin form and `POST /settings` refuse
+  what `parseConfig` would replace, and `parseConfig` reads every number through it. Before,
+  the schema bounded a few fields and `parseConfig` replaced any out-of-range value by its
+  default, silently, while the form showed the value as saved: a margin of 12 m ran at 0 m.
+  A saved value out of range now takes the nearest value in range, or the default where that
+  is more cautious (a risk level of 5 the style's, not 1); a value of another type takes the
+  default. Each is named (`parseConfigNoted`) in the log, the setup check, `GET /settings` and
+  `GET /status`, with the value the engine uses (2026-12-08): a level or window put in order
+  against another (warn at least alert, certain within at most alarm within) is named after
+  that step, which `Ranged.num` runs (`settle`), and a setting marked `integer` in the table
+  (`leafZoom`) is rounded there, in range or replaced. Before, a warn level of 5 beside an alert
+  level of 0.8 was named "0.05 used" while 0.8 ran. A property test sets up to eight settings at
+  once and holds each note to the value parsed. The manual water height's range is ±20 m, from ±10 m, since spring tides at
+  Saint-Malo pass 10 m above chart datum. A test walks `SCHEMA` and fails on a number field
+  without a range.
 - **No default on a preset field.** The admin form writes every default into the saved
   configuration, where it would override the preset. The style's fields have none.
 - **Versioned configuration.** `configVersion` is saved outside the schema, which the form

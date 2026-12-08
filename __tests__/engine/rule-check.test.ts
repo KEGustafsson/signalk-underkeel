@@ -340,13 +340,13 @@ describe("the air margin", () => {
     expect(withMargin(0, 17.9)?.status).toBe("fail");
   });
 
-  test("the setting is read as vessel.airMargin, 0 to 10 m, and is the default outside that", () => {
+  test("the setting is read as vessel.airMargin, 0 to 10 m, and is replaced toward caution outside that", () => {
     expect(parseConfig({}).dynamics.airMargin).toBe(0.5);
     expect(parseConfig({ vessel: { airMargin: 1.2 } }).dynamics.airMargin).toBe(1.2);
     expect(parseConfig({ vessel: { airMargin: 0 } }).dynamics.airMargin).toBe(0);
     expect(parseConfig({ vessel: { airMargin: 10 } }).dynamics.airMargin).toBe(10);
     expect(parseConfig({ vessel: { airMargin: -1 } }).dynamics.airMargin).toBe(0.5);
-    expect(parseConfig({ vessel: { airMargin: 50 } }).dynamics.airMargin).toBe(0.5);
+    expect(parseConfig({ vessel: { airMargin: 50 } }).dynamics.airMargin).toBe(10);
     expect(parseConfig({ vessel: { airMargin: "x" } }).dynamics.airMargin).toBe(0.5);
   });
 });
@@ -455,7 +455,13 @@ describe("rule features", () => {
     // As the charts and the contract write it (`ingest/ftia-contract.ts`).
     const [charted] = parseRuleLayer(
       "NAVLINE",
-      collection({ DRAUGHT: 2.4, DRVAL1: 2.7, OBJNAM: "Heisalan väylä", FAIRWAY_CLASS: "2,6" }),
+      collection({
+        LNAM: "ftia-line.42-e22n60",
+        DRAUGHT: 2.4,
+        DRVAL1: 2.7,
+        OBJNAM: "Heisalan väylä",
+        FAIRWAY_CLASS: "2,6"
+      }),
       0
     );
     expect(charted).toMatchObject({
@@ -477,7 +483,7 @@ describe("rule features", () => {
     // The FTIA writes 0 where a line states no design draught: none, not a line laid out for 0 m.
     const [unstated] = parseRuleLayer(
       "NAVLINE",
-      collection({ mitoitussyvays: 0, FAIRWAY_CLASS: "3" }),
+      collection({ LNAM: "ftia-line.43", mitoitussyvays: 0, FAIRWAY_CLASS: "3" }),
       0
     );
     expect(unstated?.designDraft).toBeUndefined();
@@ -486,6 +492,47 @@ describe("rule features", () => {
     expect(unstated?.boatRoute).toBe(false);
     const [track] = parseRuleLayer("RECTRC", collection({ DRVAL1: 6.1, TRAFIC: 4 }), 0);
     expect(track?.depth).toBe(6.1);
+  });
+
+  test("a FAIRWAY_CLASS is read on the FTIA's scale only on the FTIA register's own objects", () => {
+    const line = (lnam: string, cls: string) => ({
+      type: "FeatureCollection" as const,
+      features: [
+        {
+          type: "Feature" as const,
+          geometry: {
+            type: "LineString" as const,
+            coordinates: [
+              [22, 60],
+              [22.1, 60]
+            ]
+          },
+          properties: { LNAM: lnam, FAIRWAY_CLASS: cls, TRAFIC: 4 }
+        }
+      ]
+    });
+    const kinds = fc.constantFrom("NAVLINE" as const, "RECTRC" as const);
+    const classes = fc
+      .array(fc.integer({ min: 1, max: 7 }), { minLength: 1, maxLength: 3 })
+      .map((c) => c.join(","));
+    // Another chart's own LNAM (agency code and ids) or none: its class scale is not the FTIA's.
+    const other = fc.oneof(
+      fc.constant(""),
+      fc.stringMatching(/^[A-Z]{2} \d{10}$/),
+      fc.stringMatching(/^[0-9A-F]{16}$/)
+    );
+    const wrong = { other: 0, register: 0 };
+    fc.assert(
+      fc.property(kinds, classes, other, fc.nat(99_999), (kind, cls, lnam, id) => {
+        const [theirs] = parseRuleLayer(kind, line(lnam, cls), 0);
+        const [ftia] = parseRuleLayer(kind, line(`ftia-line.${id}-e22n60`, cls), 0);
+        const boating = cls.split(",").some((c) => Number(c) >= 4);
+        wrong.other += theirs?.boatRoute === undefined ? 0 : 1;
+        wrong.register += ftia?.boatRoute === boating ? 0 : 1;
+      }),
+      { numRuns: 300 }
+    );
+    expect(wrong).toEqual({ other: 0, register: 0 });
   });
 
   test("rules.json round-trips; another version or a short file is refused", () => {

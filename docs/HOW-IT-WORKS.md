@@ -656,7 +656,9 @@ changes class only where its P crosses the alert or warn level. The plugin recor
 for every tile it serves, and `GET /tiles/ukc/changes` lists the tiles whose range the water
 level at that tile, the draft and the wave allowance have left, that a moved FMI forecast point
 carries across its 30 km reach, in which an own sounding changed a cell, or near a block of the
-index that was read in or dropped since the tile was drawn.
+index that was read in or dropped since the tile was drawn. When the index or the draft goes
+away, and again when it comes back, it answers `all`, so a host without the Signal K stream
+drops every tile it holds.
 The background runtime asks every 15 s and after each 1 cm water-level move, and Freeboard
 fetches only the tiles listed. With the tide rising 2 mm/s that is 2 tile fetches a minute in
 a z14 view instead of 108. The cells of each tile and the reach of their neighbours are kept

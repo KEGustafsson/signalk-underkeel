@@ -32,8 +32,16 @@ function showState(state) {
 }
 
 function showUnknownStatus(why) {
+  statusKnown = false;
   showState("unknown");
   text("source", `Under-keel status unavailable: ${why}`);
+  clearNotice();
+}
+
+/** The last notification may say normal: with the status unknown it is not current. */
+function clearNotice() {
+  noticeRequest++;
+  text("message", "");
 }
 
 /** The poll and the notification can overlap: only the latest request may update the panel. */
@@ -42,6 +50,15 @@ const STATUS_TIMEOUT_MS = 8000;
 /** Two missed polls; requests superseded before their timeout never report a failure. */
 const STATUS_MAX_AGE_MS = 20000;
 let statusAt = 0;
+/**
+ * The last status read answered with a known engine state. A failed read, an unknown state or
+ * a status past STATUS_MAX_AGE_MS clears it; only beside a known status is the notice shown.
+ */
+let statusKnown = false;
+
+function statusCurrent() {
+  return statusKnown && Date.now() - statusAt <= STATUS_MAX_AGE_MS;
+}
 
 async function refreshStatus() {
   const id = ++statusRequest;
@@ -62,8 +79,14 @@ async function refreshStatus() {
       return;
     }
     statusAt = Date.now();
+    statusKnown = UKC.stateKey(s.engine.state) !== "unknown";
     showState(s.engine.state);
     text("source", UKC.statusLines(s, unit).join(" · "));
+    if (statusKnown) {
+      void refreshNotice();
+    } else {
+      clearNotice();
+    }
   } catch (err) {
     if (id !== statusRequest) {
       return;
@@ -156,7 +179,8 @@ async function refreshNotice() {
     if (id !== noticeRequest) {
       return;
     }
-    text("message", ukcNotice && typeof ukcNotice.message === "string" ? ukcNotice.message : "");
+    // Shown only beside a current, known status, as the chip is.
+    text("message", statusCurrent() && ukcNotice && typeof ukcNotice.message === "string" ? ukcNotice.message : "");
   } catch (err) {
     if (id !== noticeRequest) {
       return;
@@ -183,7 +207,6 @@ await client.subscribe(["state.changed"], (_name, params) => {
     }
   }
 });
-void refreshNotice();
 // The background runtime answers the button, over an event the host must carry.
 const recheck = document.getElementById("recheck");
 recheck.hidden = !["events.publish", "routes", "background.iframe"].every((c) => client.hasCapability(c));
@@ -200,9 +223,9 @@ function checkStatusAge() {
 
 /** Notifications arrive only on change and the stream is optional, so the panel also polls. */
 function poll() {
+  // A status that answers reads the notice again.
   void refreshStatus();
   void refreshRoutes();
-  void refreshNotice();
 }
 
 // A hidden page polls nothing; back on screen an old status reads unknown until the poll answers.

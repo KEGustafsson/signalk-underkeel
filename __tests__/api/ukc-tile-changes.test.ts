@@ -70,6 +70,23 @@ describe("UKC tile change list", () => {
     expect(list.since(next)).toMatchObject({ all: true });
   });
 
+  test("the inputs going away refreshes every tile, once, and coming back again", () => {
+    const store = fakeStore();
+    const list = new UkcTileChanges();
+    list.observe({ store, key: "k", threshold: 2 });
+    list.serve(14, 1, 1, { lo: -Infinity, hi: Infinity });
+    const before = list.since(undefined);
+    // The index unloaded, or the draft gone: tiles served before, "clear" ones too, are wrong.
+    list.lost();
+    expect(list.since(before)).toMatchObject({ all: true });
+    const during = list.since(undefined);
+    list.lost();
+    expect(list.since(during)).toMatchObject({ all: false, tiles: [] });
+    // Back on the same index: the tiles a client fetched while there were none are refetched.
+    list.observe({ store, key: "k", threshold: 2 });
+    expect(list.since(during)).toMatchObject({ all: true });
+  });
+
   test("a cursor from another server run, the future or a malformed one refreshes everything", () => {
     const list = new UkcTileChanges();
     list.observe({ store: fakeStore(), key: "k", threshold: 2 });

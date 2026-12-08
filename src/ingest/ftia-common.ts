@@ -25,6 +25,18 @@ export interface FtiaObject {
   properties: Record<string, unknown>;
 }
 
+/** What every object the contract makes has its id (its LNAM in a cell) begin with. */
+export const ID_PREFIX = "ftia-";
+
+/**
+ * Whether an object is the FTIA register's, by the LNAM the contract gives it on Open Data Charts
+ * and in the Traficom WFS cell alike. Only such an object's attributes are read on the FTIA's own
+ * scales (FAIRWAY_CLASS); other charts' objects are never read by them.
+ */
+export function fromRegister(lnam: unknown): boolean {
+  return typeof lnam === "string" && lnam.startsWith(ID_PREFIX);
+}
+
 /** The register's layers the contract reads, by name: (type name, the key it is paged by). */
 export const FTIA_LAYERS = {
   register: ["vesivaylatiedot:vaylat_uusi", "jnro"],

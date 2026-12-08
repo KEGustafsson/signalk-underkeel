@@ -4,6 +4,7 @@ import path from "path";
 import type { CellLayers } from "../../src/ingest/cell-reader";
 import {
   cellInfoFromDsid,
+  cellLayers,
   directoryLayers,
   readCellDirectory,
   readCellLayers
@@ -114,23 +115,26 @@ describe("depth and height units", () => {
     extra: Record<string, GeoJsonFeatureCollection> = {}
   ): CellLayers {
     const own = directoryLayers(path.join(FIXTURES, "FI5SYNTH"));
-    return (layer) => {
-      if (extra[layer]) {
-        return extra[layer];
-      }
-      if (layer === "DSID") {
-        const dsid = own("DSID") as GeoJsonFeatureCollection;
-        const f = dsid.features[0];
-        return {
-          ...dsid,
-          features: [{ ...f, properties: { ...f?.properties, ...units } }]
-        } as never;
-      }
-      if (layer === "BRIDGE" || layer === "CONVYR") {
-        return overhead({ VERCLR: 33 });
-      }
-      return own(layer);
-    };
+    return cellLayers(
+      (layer) => {
+        if (extra[layer]) {
+          return extra[layer];
+        }
+        if (layer === "DSID") {
+          const dsid = own("DSID") as GeoJsonFeatureCollection;
+          const f = dsid.features[0];
+          return {
+            ...dsid,
+            features: [{ ...f, properties: { ...f?.properties, ...units } }]
+          } as never;
+        }
+        if (layer === "BRIDGE" || layer === "CONVYR") {
+          return overhead({ VERCLR: 33 });
+        }
+        return own(layer);
+      },
+      (layer) => extra[layer] !== undefined || own.has(layer)
+    );
   }
   const depths = (layers: CellLayers, cls: string) =>
     byClass(readCellLayers(layers, "FI5SYNTH", 0).features, cls).map((f) =>

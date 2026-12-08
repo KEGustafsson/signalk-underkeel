@@ -1,7 +1,13 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { readCellDirectory, readCellInfo } from "../../src/ingest/cell-reader";
+import {
+  cellLayers,
+  directoryLayers,
+  readCellDirectory,
+  readCellInfo,
+  readCellLayers
+} from "../../src/ingest/cell-reader";
 import { compilationSigma, parseCatalogue } from "../../src/ingest/cells";
 import type {
   ChartFeature,
@@ -94,6 +100,20 @@ describe("compilation scale and positional quality", () => {
     writeJson("QUAPOS.geojson", { type: "FeatureCollection", features: [] });
     const cell = readCellDirectory(dir, 0);
     expect(depthFeatures(cell.features).every((f) => f.topoSigma === undefined)).toBe(true);
+  });
+
+  test("reading a cell parses its QUAPOS layer once, for its features alone", () => {
+    writeJson("QUAPOS.geojson", { type: "FeatureCollection", features: [] });
+    const own = directoryLayers(dir);
+    const parsed = new Map<string, number>();
+    const counted = cellLayers((layer) => {
+      parsed.set(layer, (parsed.get(layer) ?? 0) + 1);
+      return own(layer);
+    }, own.has);
+    const cell = readCellLayers(counted, "FI5SYNTH", 0);
+    expect(cell.info.positionQuality).toBe(true);
+    expect(parsed.get(POSITION_LAYER)).toBe(1);
+    expect(readCellInfo(dir).positionQuality).toBe(true);
   });
 
   test("cells.json keeps the compilation scale and positional quality", () => {

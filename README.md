@@ -181,6 +181,13 @@ There are two places to set the plugin up, and both write the same configuration
   settings** opens the rest, and an optional feature's fields appear once it is enabled. Admin
   UIs older than Signal K 2.32 show every field at once.
 
+Every number has a range (`src/config-ranges.ts`), which both forms and `POST /settings` hold
+to. A saved value outside it (a configuration edited by hand, or saved before the range) is
+replaced toward caution: by the nearest value in range, or by the default where that is more
+cautious, so a safety margin of 12 m is read as 10 m and an alert level typed as 5 as the
+style's. Each replacement is logged and named in the setup check, `GET /settings`
+(`replaced`) and `GET /status` (`settings.replaced`).
+
 ![The setup steps: boat, water level and warnings](docs/images/how-it-works/setup-panel.png)
 
 | Setting           | What it does                                                                                                                                                       |
@@ -394,7 +401,8 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 `GET /plugins/signalk-underkeel/v1/status` on the server (for example
 `http://localhost:3000/plugins/signalk-underkeel/v1/status`) reports the engine state, the
 chart index and its cell editions, the look-ahead summary, the water-level source and the
-datum mapping. Absolute paths in its reasons, in 5xx replies and in notification messages show
+datum mapping. Absolute paths in its reasons, replaced settings and mooring zone errors, in 5xx
+replies and in notification messages show
 as `<path>` (an S-57 cell file keeps its name); the plugin status line and the server log keep
 them whole.
 
@@ -496,10 +504,13 @@ Rebuild and restart the server after each change.
 
 ## REST API
 
-Base path `/plugins/signalk-underkeel/v1`. Reads are open to readonly users; adding and deleting
-acknowledgements needs a readwrite user, and the settings routes an admin. Errors are
-`{ "errors": [string, …] }`; a 5xx error names no file path and no nested error text, which the
-server log keeps.
+Base path `/plugins/signalk-underkeel/v1`. Reads are open to readonly users but the CSB export,
+the boat's own time-stamped track, which needs a readwrite user, as adding and deleting
+acknowledgements do; the settings routes need an admin. Errors are `{ "errors": [string, …] }`;
+a 5xx error names no file path and no nested error text, which the server log keeps. One route
+check, repair, departure window or query runs at a time. REST callers wait in three places of
+their own, at most two of them per client address, beside the four of in-process callers (the
+planning API); a request past them is refused with 503 `busy` and `Retry-After: 2`.
 
 | Route                                         | Purpose                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -638,7 +649,8 @@ tracks, anchorages, with the Traficom WFS or Open Data Charts in Finland the FTI
 navigation lines (CC BY 4.0), and the boat's own tracks where the water is no lower than when it
 sailed them. A navigation line states the draft it is laid out for (`designDraft`, absent where
 the FTIA states none), the depth it is swept to (`depth`), its fairway's `name` and whether it is
-of a boating route (`boatRoute`, the FTIA's classes VL4–VL6); a line both the WFS cell and the
+of a boating route (`boatRoute`, the FTIA's classes VL4–VL6, read only on the FTIA register's
+own objects: another chart's `FAIRWAY_CLASS` leaves it absent); a line both the WFS cell and the
 charts hold is listed once. A session's `airHeight` holds its boxes and legs to the bridges at
 the window's highest water; `defaults()` gives the `airHeight` a session without one takes, absent
 while the vessel has none, and the `airMargin` kept above it, so a planner can show both; a route check with an air height says, on each leg over data not for

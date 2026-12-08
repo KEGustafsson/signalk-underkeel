@@ -9,6 +9,8 @@ export interface ApiReply {
   status: number;
   body: unknown;
   headers?: Record<string, string>;
+  /** The body already serialised as JSON, sent as it is instead of `body`. */
+  json?: string;
 }
 
 export interface TileReply {
@@ -22,11 +24,14 @@ export interface TileReply {
 export interface ApiProvider {
   status(summary: boolean): unknown;
   envelope(): { rev: number; envelope: Envelope };
-  /** `signal` aborts when the client goes away. */
-  routeCheck(body: unknown, signal: AbortSignal): Promise<ApiReply>;
-  routeRepair(body: unknown, signal: AbortSignal): Promise<ApiReply>;
-  departureWindow(body: unknown, signal: AbortSignal): Promise<ApiReply>;
-  query(body: unknown, signal: AbortSignal): Promise<ApiReply>;
+  /**
+   * `signal` aborts when the client goes away; `client` is its remote address, which the
+   * request queue holds to its share of the waiting places (`request-queue.ts`).
+   */
+  routeCheck(body: unknown, signal: AbortSignal, client?: string): Promise<ApiReply>;
+  routeRepair(body: unknown, signal: AbortSignal, client?: string): Promise<ApiReply>;
+  departureWindow(body: unknown, signal: AbortSignal, client?: string): Promise<ApiReply>;
+  query(body: unknown, signal: AbortSignal, client?: string): Promise<ApiReply>;
   ukcTile(z: number, x: number, y: number): TileReply;
   ukcTileChanges(query: Record<string, unknown>): ApiReply;
   ukcStyle(): unknown;
@@ -106,12 +111,43 @@ function readwrite(router: RouterLike): Registrar {
   return router.access ? router.access("readwrite") : router;
 }
 
+type Handler = (req: Request, res: Response) => unknown;
+
+/**
+ * `registrar` with every handler registered on it guarded: a throw, or a promise it returns
+ * rejecting, is answered by `fail`, so no route can leave one to Express's default handler,
+ * which answers with the stack outside production.
+ */
+function guarded(registrar: Registrar, log: (message: string) => void): Registrar {
+  const guard =
+    (handler: Handler): RequestHandler =>
+    (req, res) => {
+      const failed = (err: unknown): void => fail(res, err, log);
+      try {
+        const done = handler(req, res);
+        if (done instanceof Promise) {
+          done.catch(failed);
+        }
+      } catch (err) {
+        failed(err);
+      }
+    };
+  return {
+    get: (path, ...handlers) => registrar.get(path, ...handlers.map((h) => guard(h as Handler))),
+    post: (path, ...handlers) => registrar.post(path, ...handlers.map((h) => guard(h as Handler))),
+    delete: (path, ...handlers) =>
+      registrar.delete(path, ...handlers.map((h) => guard(h as Handler)))
+  };
+}
+
 /**
  * Any other failure is ours; its message may name files on the server, so it
  * stays off the wire and goes to the server log instead.
  */
 function fail(res: Response, err: unknown, log: (message: string) => void): void {
-  if (err instanceof BodyError) {
+  if (res.headersSent) {
+    log(`REST handler failed after its reply: ${err instanceof Error ? err.message : String(err)}`);
+  } else if (err instanceof BodyError) {
     res.status(400).json({ errors: [err.message] });
   } else {
     log(`REST handler failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
@@ -145,7 +181,9 @@ function send(res: Response, reply: ApiReply): void {
   for (const [name, value] of Object.entries(reply.headers ?? {})) {
     res.setHeader(name, value);
   }
-  if (reply.body === undefined) {
+  if (reply.json !== undefined) {
+    res.status(reply.status).type("application/json").send(reply.json);
+  } else if (reply.body === undefined) {
     res.status(reply.status).end();
   } else {
     res.status(reply.status).json(publicBody(reply.status, reply.body));
@@ -154,9 +192,10 @@ function send(res: Response, reply: ApiReply): void {
 
 /**
  * REST routes, base `/plugins/signalk-underkeel/v1` (plan §4.10). Reads
- * are open to readonly users; adding or deleting an acknowledgement needs
- * readwrite, and adding one a JSON body, so a cross-site form cannot. The
- * settings routes are admin-only and saving needs a JSON body too. `GET
+ * are open to readonly users but the CSB export, the boat's own time-stamped
+ * track; adding or deleting an acknowledgement needs readwrite, and adding one
+ * a JSON body, so a cross-site form cannot. The settings routes are admin-only
+ * and saving needs a JSON body too. Every handler is `guarded`. `GET
  * /envelope?rev=N` answers 304 when the client already holds rev N, so
  * clients can poll on the `envelopeRev` delta without refetching.
  */
@@ -165,7 +204,7 @@ export function registerRoutes(
   api: ApiProvider,
   log: (message: string) => void = console.error
 ): void {
-  const r = readonly(router);
+  const r = guarded(readonly(router), log);
   r.get(`${API_BASE}/status`, (req: Request, res: Response) => {
     res.json(api.status(req.query?.summary !== undefined));
   });
@@ -188,10 +227,9 @@ export function registerRoutes(
       const client = new AbortController();
       // Also after the reply is sent, when nothing is left to abort.
       res.on("close", () => client.abort(new Error("client disconnected")));
-      readJsonBody(req)
-        .then((body) => handler(body, client.signal))
-        .then((reply) => send(res, reply))
-        .catch((err: unknown) => fail(res, err, log));
+      return readJsonBody(req)
+        .then((body) => handler(body, client.signal, req.ip ?? req.socket?.remoteAddress))
+        .then((reply) => send(res, reply));
     });
   }
   r.get(`${API_BASE}/tiles/ukc/:z/:x/:file`, (req: Request, res: Response) => {
@@ -217,36 +255,32 @@ export function registerRoutes(
   r.get(`${API_BASE}/livechart/discrepancies`, (_req: Request, res: Response) =>
     send(res, api.discrepancies())
   );
-  r.get(`${API_BASE}/livechart/csb.geojson`, (_req: Request, res: Response) =>
+  const w = guarded(readwrite(router), log);
+  w.get(`${API_BASE}/livechart/csb.geojson`, (_req: Request, res: Response) =>
     send(res, api.csb())
   );
-  const w = readwrite(router);
   w.post(`${API_BASE}/acks`, (req: Request, res: Response) => {
     if (!isJson(req)) {
       res.status(415).json({ errors: ["Content-Type must be application/json"] });
       return;
     }
-    readJsonBody(req)
-      .then((body) => send(res, api.addAck(body)))
-      .catch((err: unknown) => fail(res, err, log));
+    return readJsonBody(req).then((body) => send(res, api.addAck(body)));
   });
   w.delete(`${API_BASE}/acks/:id`, (req: Request, res: Response) => {
     send(res, api.deleteAck(String((req.params as Record<string, unknown> | undefined)?.id ?? "")));
   });
-  registerSettings(router, api, log);
+  registerSettings(guarded(router, log), api);
 }
 
 /** On the plain router, so admin-only: the configuration names directories on the server. */
-function registerSettings(router: Registrar, api: ApiProvider, log: (m: string) => void): void {
+function registerSettings(router: Registrar, api: ApiProvider): void {
   router.get(`${API_BASE}/settings`, (_req: Request, res: Response) => send(res, api.settings()));
   router.post(`${API_BASE}/settings`, (req: Request, res: Response) => {
     if (!isJson(req)) {
       res.status(415).json({ errors: ["Content-Type must be application/json"] });
       return;
     }
-    readJsonBody(req)
-      .then((body) => send(res, api.saveSettings(body)))
-      .catch((err: unknown) => fail(res, err, log));
+    return readJsonBody(req).then((body) => send(res, api.saveSettings(body)));
   });
 }
 

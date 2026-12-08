@@ -3,7 +3,7 @@ import type { LonLat, XY } from "../foundation/geo";
 import { fromMercator, toMercator, wrapLon } from "../foundation/geo";
 import type { Geom, PolygonGeom } from "../foundation/geometry";
 import type { GeoJsonFeatureCollection } from "./s57-geojson";
-import { FIRST_BOATING_CLASS } from "./ftia-contract";
+import { FIRST_BOATING_CLASS, fromRegister } from "./ftia-contract";
 import { toParts } from "./s57-geojson";
 
 /**
@@ -70,7 +70,7 @@ export interface RuleFeature {
   /**
    * Whether a line is of a boating route: a fairway the FTIA classes VL4 to VL6 (`FAIRWAY_CLASS`),
    * laid out for boats; false for a line whose fairways are all classed for shipping (VL1–VL3);
-   * absent where no class is stated.
+   * absent where no class is stated or the line is not the FTIA register's (`fromRegister`).
    */
   boatRoute?: boolean;
   lnam?: string;
@@ -137,10 +137,13 @@ function attributesOf(
 
 /**
  * Whether `FAIRWAY_CLASS`, a list of the FTIA's classes, holds a boating route (VL4–VL6);
- * undefined when it states none.
+ * undefined when it states none, or when the object is not the FTIA register's: another chart's
+ * FAIRWAY_CLASS is on a scale of its own (European inland classes run the other way).
  */
-function boatRouteOf(v: unknown): boolean | undefined {
-  return codes(v)?.some((c) => c >= FIRST_BOATING_CLASS);
+function boatRouteOf(props: Record<string, unknown>): boolean | undefined {
+  return fromRegister(props.LNAM)
+    ? codes(props.FAIRWAY_CLASS)?.some((c) => c >= FIRST_BOATING_CLASS)
+    : undefined;
 }
 
 /** What a track or navigation line is laid out for: draft, swept depth, a boating route. */
@@ -152,11 +155,11 @@ function laidOut(
     return {
       designDraft: stated(props.DRAUGHT ?? props.mitoitussyvays),
       depth: stated(props.DRVAL1 ?? props.haraussyvyys),
-      boatRoute: boatRouteOf(props.FAIRWAY_CLASS)
+      boatRoute: boatRouteOf(props)
     };
   }
   if (cls === "RECTRC") {
-    return { depth: stated(props.DRVAL1), boatRoute: boatRouteOf(props.FAIRWAY_CLASS) };
+    return { depth: stated(props.DRVAL1), boatRoute: boatRouteOf(props) };
   }
   return {};
 }

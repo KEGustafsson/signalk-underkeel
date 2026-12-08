@@ -56,6 +56,30 @@ describe("status report paths", () => {
     expect(body).toContain("EPERM: open '<path>'");
   });
 
+  test("a replaced setting or a zone error naming a file is reported without the path", () => {
+    const numeric = "vessel.margin 12 is out of range (0–10): 10 used";
+    const report = statusReport({
+      load: undefined,
+      monitor: undefined,
+      replaced: [
+        numeric,
+        'vessel.draft "/srv/captain/private/draft.json" is not a number: left unset'
+      ],
+      zoneErrors: [
+        "mooring zone home: ENOENT: no such file or directory, open '/srv/sk/regions/home'"
+      ],
+      stopped,
+      now: 0
+    }) as { settings: { replaced: string[] }; mooringZones: { errors: string[] } };
+    expect(report.settings.replaced).toEqual([
+      numeric,
+      'vessel.draft "<path>" is not a number: left unset'
+    ]);
+    expect(report.mooringZones.errors).toEqual([
+      "mooring zone home: ENOENT: no such file or directory, open '<path>'"
+    ]);
+  });
+
   test("a failed index load reads the same in the status as in the 503 for it", async () => {
     const reason = "chart index failed: ENOENT: no such file or directory, scandir '/srv/usb/ENC'";
     const report = statusReport({

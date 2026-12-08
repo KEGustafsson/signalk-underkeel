@@ -260,7 +260,7 @@ describe("plugin lifecycle", () => {
     expect(plugin.description).toMatch(/not for navigation/);
   });
 
-  test("read routes are open to readonly users", () => {
+  test("read routes are open to readonly users, but for the boat's own track", () => {
     const plugin = underkeel(fakeApp(dataDir).app, fakeClock(T0));
     const { router, levels } = fakeRouter();
     plugin.registerWithRouter?.(router as never);
@@ -276,8 +276,9 @@ describe("plugin lifecycle", () => {
       "GET /v1/ukc-style.json": "readonly",
       "GET /v1/acks": "readonly",
       "GET /v1/livechart/discrepancies": "readonly",
-      "GET /v1/livechart/csb.geojson": "readonly",
       "POST /v1/acks": "readwrite",
+      // The boat's own time-stamped track and identifier.
+      "GET /v1/livechart/csb.geojson": "readwrite",
       "DELETE /v1/acks/:id": "readwrite"
     });
   });
@@ -699,7 +700,9 @@ describe("plugin lifecycle", () => {
     expect(notes[0]).toMatch(/^notes\/underkeel-shoal-/);
     // At 0.3 m/s, under 1 kn: the cell has all six soundings, the CSB log one per pass.
     expect(list[0]).toMatchObject({ samples: 6 });
-    const csb = call("/v1/livechart/csb.geojson").body as { features: unknown[] };
+    const csb = JSON.parse(call("/v1/livechart/csb.geojson").body as string) as {
+      features: unknown[];
+    };
     expect(csb.features).toHaveLength(2);
     plugin.stop();
     expect(fs.existsSync(path.join(dataDir, "livechart.json"))).toBe(true);

@@ -3,13 +3,16 @@ import os from "os";
 import path from "path";
 import underkeel = require("../src/index");
 import { LivechartService } from "../src/livechart-service";
+import type { ChartIndex } from "../src/spatial/chart-index";
 import {
   CELLS,
+  fixtureIndex,
   M_PER_DEG_LON,
   prepareFixtureIndex,
   ROCK,
   seedFixtureIndex
 } from "./helpers/fixture-index";
+import type { FakeClock } from "./helpers/plugin-harness";
 import { fakeApp, fakeClock, fakeRouter, lastValue, navDelta, T0 } from "./helpers/plugin-harness";
 import { chartsProviderAt } from "./helpers/charts-provider";
 
@@ -92,6 +95,167 @@ describe("after stop", () => {
       engine: { state: "off", reason: "plugin stopped" },
       index: { loaded: false }
     });
+  });
+
+  test("the settings routes answer 503 and a save restarts nothing", async () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 2.0 } } });
+    const plugin = underkeel(f.app, fakeClock(T0));
+    const { router, call, post } = fakeRouter();
+    plugin.registerWithRouter?.(router as never);
+    seedFixtureIndex(dataDir);
+    const restarts: object[] = [];
+    plugin.start({ ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18 }, (c) =>
+      restarts.push(c)
+    );
+    expect(call("/v1/settings").code).toBe(200);
+    plugin.stop();
+    expect(call("/v1/settings")).toMatchObject({
+      code: 503,
+      body: { errors: ["plugin not started"] }
+    });
+    expect(await post("/v1/settings", { vessel: { draft: 1.5 } })).toEqual({
+      code: 503,
+      body: { errors: ["plugin not started"] }
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(restarts).toEqual([]);
+  });
+
+  test("a start that throws part-way releases what it made: no timer runs, no delta is heard", () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 3.2 } } });
+    const clock = fakeClock(T0);
+    const timers = new Set<unknown>();
+    const counted: FakeClock = {
+      ...clock,
+      setInterval: (fn, ms) => {
+        const h = clock.setInterval(fn, ms);
+        timers.add(h);
+        return h;
+      },
+      clearInterval: (h) => {
+        timers.delete(h);
+        clock.clearInterval(h);
+      }
+    };
+    const plugin = underkeel(f.app, counted);
+    seedFixtureIndex(dataDir);
+    const app = f.app as unknown as { registerResourceProvider: (p: unknown) => void };
+    const register = app.registerResourceProvider;
+    // The last step of a start but one: everything else is made by then.
+    app.registerResourceProvider = () => {
+      throw new Error("provider refused");
+    };
+    const options = {
+      ...chartsProviderAt(CELLS),
+      boxRadiusKm: 0,
+      leafZoom: 18,
+      livechart: { enabled: true },
+      waterLevel: { source: "manual", height: 0.4 }
+    };
+    expect(() => plugin.start(options, () => undefined)).toThrow("provider refused");
+    expect(timers.size).toBe(0);
+    const published = f.deltas.length;
+    f.send(navDelta(ROCK[0] - 75 / M_PER_DEG_LON, ROCK[1], 3, T0));
+    counted.advance(1000);
+    expect(f.deltas.length).toBe(published);
+    // A start after it runs one set, which its stop releases.
+    app.registerResourceProvider = register;
+    plugin.start(options, () => undefined);
+    expect(timers.size).toBeGreaterThanOrEqual(2);
+    plugin.stop();
+    expect(timers.size).toBe(0);
+  });
+
+  /** A clock that counts its running intervals. */
+  function countedClock() {
+    const clock = fakeClock(T0);
+    const timers = new Set<unknown>();
+    const counted: FakeClock = {
+      ...clock,
+      setInterval: (fn, ms) => {
+        const h = clock.setInterval(fn, ms);
+        timers.add(h);
+        return h;
+      },
+      clearInterval: (h) => {
+        timers.delete(h);
+        clock.clearInterval(h);
+      }
+    };
+    return { clock: counted, timers };
+  }
+
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+
+  test("a living chart made when the index built at start arrives is saved and its timer cleared on stop", async () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 2.0 } } });
+    const { clock, timers } = countedClock();
+    let finish: (i: ChartIndex) => void = () => undefined;
+    const plugin = underkeel(
+      f.app,
+      clock,
+      globalThis.fetch,
+      () => new Promise<ChartIndex>((r) => (finish = r))
+    );
+    const { router, call } = fakeRouter();
+    plugin.registerWithRouter?.(router as never);
+    plugin.start(
+      { ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18, livechart: { enabled: true } },
+      () => undefined
+    );
+    expect(call("/v1/status").body).toMatchObject({ livechart: null });
+    const before = timers.size;
+    finish(fixtureIndex());
+    await settle();
+    // The hand-over made the living chart and its save timer.
+    expect(call("/v1/status").body).toMatchObject({ livechart: { cells: 0 } });
+    expect(timers.size).toBe(before + 1);
+    const save = jest.spyOn(LivechartService.prototype, "save");
+    try {
+      plugin.stop();
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      save.mockRestore();
+    }
+    expect(timers.size).toBe(0);
+  });
+
+  test("a living chart made at the first chart-box index is saved and its timer cleared on stop", async () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 2.0 } } });
+    const { clock, timers } = countedClock();
+    const plugin = underkeel(f.app, clock, globalThis.fetch, () => Promise.resolve(fixtureIndex()));
+    const { router, call } = fakeRouter();
+    plugin.registerWithRouter?.(router as never);
+    plugin.start(
+      {
+        ...chartsProviderAt(CELLS, () => ({ accepted: true, started: false, reason: "here" })),
+        boxRadiusKm: 2,
+        leafZoom: 18,
+        livechart: { enabled: true }
+      },
+      () => undefined
+    );
+    expect(call("/v1/status").body).toMatchObject({ livechart: null });
+    f.send(navDelta(ROCK[0], ROCK[1], 0, clock.now()));
+    clock.advance(10_000);
+    const status = () => call("/v1/status").body as { livechart: unknown };
+    // The refresh reads the cells off the event loop before it hands the index over.
+    for (let i = 0; i < 500 && status().livechart === null; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(status()).toMatchObject({ livechart: { cells: 0 } });
+    const save = jest.spyOn(LivechartService.prototype, "save");
+    try {
+      plugin.stop();
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      save.mockRestore();
+    }
+    expect(timers.size).toBe(0);
   });
 
   test("the water level and envelope rev are cleared, not left at their last values", () => {

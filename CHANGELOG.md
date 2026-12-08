@@ -138,6 +138,63 @@ All notable changes to signalk-underkeel are documented here.
 - A WFS layer paged without a count, or whose server returns one page again or fewer features
   than it said match, fails with the reason instead of being read with features repeated or
   missing.
+- Staging Open Data Charts tiles yields to the event loop every 8 ms, not every so many tiles,
+  so a run of large tiles no longer holds Signal K's deltas back.
+- A track or navigation line is read as a boating route by `FAIRWAY_CLASS` only when it is the
+  FTIA register's own object (LNAM `ftia-…`); another chart's `FAIRWAY_CLASS`, on its own
+  scale, leaves `boatRoute` absent. In Finland nothing changes.
+- A chart scan that finds no cell (the store not mounted yet) no longer empties the cell layer
+  cache; before, the next box build read every cell through GDAL again. A cell's positional
+  quality layer (QUAPOS) is parsed once per read, not twice.
+
+- `GET /livechart/csb.geojson`, the boat's own time-stamped soundings with its identifier, needs
+  a readwrite user; before, any readonly client could download it. Its JSON is made once per
+  sounding added, not for each download.
+- A REST handler that throws answers 500 `internal error` and logs the reason; before, a GET or
+  DELETE handler's throw went to Express, which answers with the stack outside production.
+  Every route is registered through one guard.
+- One client looping route checks or queries can no longer fill the request queue: REST callers
+  wait in three places of their own, at most two per client address, and the planning API keeps
+  its four.
+- A start that throws part-way releases what it had made (timers, subscriptions, the living
+  chart's saving); before, they ran on beside the next start's. Everything a start makes is
+  released by `stop` in reverse order, a living chart made later included: one made when the
+  index built or read at start arrives, or at the first chart box, is saved and its save timer
+  cleared.
+- After `stop`, `GET /settings` and `POST /settings` answer 503 `plugin not started`; before, a
+  save restarted the stopped plugin and a read gave the values from before the stop.
+
+- The look-ahead envelope is withdrawn from the chart when the engine goes unknown or off while
+  the chart host is still taking it, and a withdrawal the host refuses is tried again every 2 s;
+  before, the envelope could stay drawn until the next refresh. One writer brings the overlay to
+  what is wanted, in order.
+- `GET /tiles/ukc/changes` answers `all: true` when the chart index or the draft goes away, and
+  again when it comes back, so a host without the Signal K stream drops tiles classed before;
+  before, it kept them, "clear" ones too.
+- The details panel clears the notification's message while the status is unknown, and shows it
+  only beside a current status with a known engine state: after a failed status read, or one
+  answering `unknown`, a notification no longer brings the message back until a known status is
+  read. Without the Signal K stream, the background page clears a
+  message kept from an earlier session at start.
+
+- The setup page refuses a typed value that is not a number ("2.3 m", "0.8m", "0x10", "1e2")
+  with the reason and keeps the setting as it was; before, such text deleted the saved draft,
+  margin or water level. A minus typed as U+2212 is read as one, and the water height field
+  offers a keypad with a minus. A number too large to hold (309 nines) is refused too, and only
+  an emptied field removes a setting. A draft or margin the drawing writes into its field clears
+  the field's invalid mark.
+
+- A saved setting out of its range is no longer replaced by its default in silence while the
+  form shows it saved: it takes the nearest value in range, or the default where that is more
+  cautious (a safety margin of 12 m reads 10 m, not 0 m; an alert level of 5 the style's), and
+  each replacement is logged and named in the setup check, `GET /settings` (`replaced`) and
+  `GET /status` (`settings.replaced`). One table of ranges drives the schema, so the admin
+  form and `POST /settings` refuse such values. The manual water height takes ±20 m (was
+  ±10 m); a draft, length, beam or air height of 0 is refused. A replaced risk level or time
+  window is named with the value used after the levels and windows are put in order (a warn
+  level of 5 beside an alert level of 0.8 reads "0.8 used", not "0.05 used"). `GET /status`
+  shows a file path in a replaced setting, or in a mooring zone error, as `<path>`; the server
+  log keeps it.
 
 ## [0.14.0] - 2026-12-07
 

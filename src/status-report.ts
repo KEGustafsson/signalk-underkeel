@@ -54,6 +54,8 @@ export function statusReport(s: {
   wfs?: WfsService;
   /** The request thread (`request-thread.ts`); none when the setting turns it off. */
   thread?: RequestThread;
+  /** Each saved value the running configuration replaced (`parseConfigNoted`). */
+  replaced?: string[];
   stopped: EngineStatus;
   now: number;
   /**
@@ -66,19 +68,33 @@ export function statusReport(s: {
   const wfs = s.wfs?.status();
   return {
     ...(s.monitor ? monitorSection(s.monitor, summary) : { engine: s.stopped, vessel: [] }),
+    ...settingsSection(s.replaced),
     index: indexSection(s.load, s.monitor, summary),
     livechart: s.livechart?.status() ?? null,
     wfs: wfs && s.wfs?.downloads ? { ...wfs, lastError: publicReason(wfs.lastError) } : null,
     chartBox: s.wfs ? boxSection(s.wfs) : null,
     mooringZones: {
       loaded: s.monitor?.zones.map((z) => z.name) ?? [],
-      errors: s.zoneErrors ?? []
+      errors: publicTexts(s.zoneErrors)
     },
     // "running" once a request has used it, "idle" before, "off" when route work runs on the
     // server's thread: turned off, no worker to start, or stopped after it died three times.
     requestThread: s.thread?.state() ?? "off",
     checkedAt: new Date(s.now).toISOString()
   };
+}
+
+/**
+ * Lines of server text as readonly users may read them (`publicReason`): a saved setting or a
+ * resource provider's error can name a file. The server log keeps them whole.
+ */
+function publicTexts(lines: readonly string[] | undefined): string[] {
+  return (lines ?? []).map((l) => publicReason(l));
+}
+
+/** The saved values the running configuration replaced; nothing when none was. */
+function settingsSection(replaced: string[] | undefined): object {
+  return replaced && replaced.length > 0 ? { settings: { replaced: publicTexts(replaced) } } : {};
 }
 
 /**

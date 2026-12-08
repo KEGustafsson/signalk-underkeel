@@ -23,6 +23,57 @@ describe("route errors", () => {
   });
 });
 
+describe("every route is guarded", () => {
+  test("a provider that throws on any route is a generic 500 and a log line, never Express's", async () => {
+    const handlers = new Map<string, RequestHandler>();
+    const add = (method: string) => (p: string, h: RequestHandler) =>
+      handlers.set(`${method} ${p}`, h);
+    const plain = { get: add("GET"), post: add("POST"), delete: add("DELETE") };
+    const router = { ...plain, access: () => plain };
+    const api = new Proxy(
+      {},
+      {
+        get: (_t, name) => () => {
+          throw new Error(`EACCES: '/srv/${String(name)}'`);
+        }
+      }
+    ) as ApiProvider;
+    const logged: string[] = [];
+    registerRoutes(router as never, api, (m) => logged.push(m));
+    const replies = await Promise.all(
+      [...handlers].map(
+        ([route, handler]) =>
+          new Promise<[string, number, unknown]>((resolve) => {
+            let code = 200;
+            const res = {
+              on: () => res,
+              setHeader: () => res,
+              type: () => res,
+              status: (c: number) => ((code = c), res),
+              json: (b: unknown) => resolve([route, code, b]),
+              send: (b: unknown) => resolve([route, code, b]),
+              end: () => resolve([route, code, undefined])
+            };
+            const req = {
+              query: {},
+              params: { z: "1", x: "1", file: "1.pbf", id: "a" },
+              headers: { "content-type": "application/json" },
+              body: {}
+            };
+            handler(req as unknown as Request, res as unknown as Response, () => undefined);
+          })
+      )
+    );
+    expect(handlers.size).toBeGreaterThanOrEqual(15);
+    const wrong = replies.filter(
+      ([, code, body]) => code !== 500 || JSON.stringify(body) !== '{"errors":["internal error"]}'
+    );
+    expect(wrong).toEqual([]);
+    expect(logged).toHaveLength(handlers.size);
+    expect(logged.every((m) => m.startsWith("REST handler failed: Error: EACCES"))).toBe(true);
+  });
+});
+
 describe("acknowledgement content type", () => {
   // express.json() leaves `{}` for any other type: the request would become a default ack.
   const setup = () => {

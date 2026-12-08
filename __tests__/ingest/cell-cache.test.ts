@@ -202,6 +202,21 @@ describe("cache bounds", () => {
     expect(fs.existsSync(stray)).toBe(false);
   });
 
+  test("a scan that found no cell drops no entry; writes of ended processes still go", async () => {
+    await write([fi4, fi5], [fi4, fi5], unlimited);
+    const ended = spawnSync(process.execPath, ["-e", "0"]).pid as number;
+    const stray = path.join(cacheDir, `FI4SYNTH-0.layers.tmp-${ended}-0a1b2c3d`);
+    fs.writeFileSync(stray, "torn");
+    // The store away: no cell found, or only cells gone since they were found.
+    LayerCache.open(cacheDir, []);
+    LayerCache.open(cacheDir, [path.join(cells, "gone", "FI9GONE.000")]);
+    expect(entries()).toEqual([
+      expect.stringMatching(/^FI4SYNTH-/),
+      expect.stringMatching(/^FI5SYNTH-/)
+    ]);
+    expect(fs.existsSync(stray)).toBe(false);
+  });
+
   test("nothing is written that would leave less than minFreeBytes free", async () => {
     await write([fi4], [fi4], { maxBytes: Infinity, minFreeBytes: Number.MAX_SAFE_INTEGER });
     expect(entries()).toEqual([]);

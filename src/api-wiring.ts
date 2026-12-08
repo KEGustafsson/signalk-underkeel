@@ -23,7 +23,8 @@ import type { QueryServiceDeps } from "./query-service";
 import type { RequestThread } from "./request-thread";
 import { query, ukcTileChangesReply, ukcTileReply } from "./query-service";
 import type { RouteServiceDeps } from "./route-service";
-import type { RequestQueue } from "./route-service";
+import type { RequestQueue } from "./request-queue";
+import { REST } from "./request-queue";
 import { departureWindowReply, routeCheck, routeRepair } from "./route-service";
 import { statusReport } from "./status-report";
 import type { LivechartService } from "./livechart-service";
@@ -55,6 +56,8 @@ export interface PluginState {
   options?: Record<string, unknown>;
   /** The server's callback that saves a configuration and restarts the plugin with it. */
   restart?: (config: object) => void;
+  /** Each saved value the running configuration replaced (`parseConfigNoted`). */
+  replaced?: string[];
 }
 
 const NOT_STARTED: ApiReply = { status: 503, body: { errors: ["plugin not started"] } };
@@ -155,7 +158,11 @@ export function apiFor(
     tileChanges,
     tileCache
   });
-  const routeDeps = (): RouteServiceDeps => routeDepsFor(app, clock, s);
+  /** A REST caller's: its jobs wait in the REST share of the queue. */
+  const restDeps = (client: string | undefined): RouteServiceDeps => ({
+    ...routeDepsFor(app, clock, s),
+    queue: s.requests.for(REST, client)
+  });
   const withAcks = (fn: (deps: AckServiceDeps) => ApiReply): ApiReply => {
     const m = s.monitor;
     if (!s.acks || !m) {
@@ -182,16 +189,17 @@ export function apiFor(
         zoneErrors: s.zoneErrors,
         livechart: s.livechart,
         wfs: s.wfs,
-        thread: s.thread
+        thread: s.thread,
+        replaced: s.replaced
       }),
     envelope: () =>
       s.monitor
         ? { rev: s.monitor.envelope.rev, envelope: s.monitor.envelope.envelope }
         : { rev: 0, envelope: { type: "FeatureCollection", features: [] } },
-    routeCheck: (body, signal) => routeCheck(body, routeDeps(), signal),
-    routeRepair: (body, signal) => routeRepair(body, routeDeps(), signal),
-    departureWindow: (body, signal) => departureWindowReply(body, routeDeps(), signal),
-    query: (body, signal) => query(body, queryDeps(), s.requests, signal),
+    routeCheck: (body, signal, client) => routeCheck(body, restDeps(client), signal),
+    routeRepair: (body, signal, client) => routeRepair(body, restDeps(client), signal),
+    departureWindow: (body, signal, client) => departureWindowReply(body, restDeps(client), signal),
+    query: (body, signal, client) => query(body, queryDeps(), s.requests.for(REST, client), signal),
     ukcTile: (z, x, y) => ukcTileReply(z, x, y, queryDeps()),
     ukcTileChanges: (q) => ukcTileChangesReply(q, queryDeps()),
     ukcStyle,
@@ -199,7 +207,10 @@ export function apiFor(
     addAck: (body) => withAcks((deps) => addAck(body, deps)),
     deleteAck: (id) => withAcks((deps) => deleteAck(id, deps)),
     discrepancies: () => livechartReply(s, (l) => l.discrepancies()),
-    csb: () => livechartReply(s, (l) => l.csb()),
+    csb: () =>
+      s.livechart
+        ? { status: 200, body: undefined, json: s.livechart.csb() }
+        : livechartReply(s, () => undefined),
     settings: () => settingsReply(app, s),
     saveSettings: (body) => saveSettings(body, s, (message) => app.error(message))
   };

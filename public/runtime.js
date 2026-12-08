@@ -30,8 +30,18 @@ const isDown = (state) => state === "off" || state === "unknown";
 /** Without a Signal K stream the runtime polls; `?rev` makes an unchanged envelope a 304. */
 const POLL_MS = 3000;
 const EMPTY = { type: "FeatureCollection", features: [] };
-/** The rev the overlay shows; null while it shows nothing. */
-let shownRev = null;
+/** A failed write to the overlay is tried again after this long. */
+const WRITE_RETRY_MS = 2000;
+/**
+ * What the overlay is to show: the envelope of `rev`, or nothing (rev null). One writer
+ * (`writeEnvelope`) brings the host to it in order, so a clear made while an envelope is
+ * written is written after it, and a write the host refuses is tried again.
+ */
+let wanted = { rev: null, data: EMPTY };
+/** The value the host was last brought to; at start it shows nothing. */
+let written = wanted;
+let writing = false;
+let writeRetry;
 /** Bumped on each clear, so a reply that was in flight cannot bring the envelope back. */
 let generation = 0;
 let engineState;
@@ -43,11 +53,35 @@ let fetching = false;
 /** A bump that arrives mid-fetch may be newer than the reply in flight: fetch again after it. */
 let refreshQueued = false;
 
+function wantEnvelope(rev, data) {
+  wanted = { rev, data };
+  void writeEnvelope();
+}
+
+async function writeEnvelope() {
+  if (writing || !has("overlays.data")) {
+    return;
+  }
+  writing = true;
+  clearTimeout(writeRetry);
+  try {
+    while (written !== wanted) {
+      const next = wanted;
+      if (!(await setOverlay("lookahead", "envelope", next.data))) {
+        writeRetry = setTimeout(() => void writeEnvelope(), WRITE_RETRY_MS);
+        return;
+      }
+      written = next;
+    }
+  } finally {
+    writing = false;
+  }
+}
+
 function clearEnvelope() {
   generation++;
-  if (shownRev !== null) {
-    shownRev = null;
-    void setOverlay("lookahead", "envelope", EMPTY);
+  if (wanted.rev !== null) {
+    wantEnvelope(null, EMPTY);
   }
 }
 
@@ -62,7 +96,7 @@ async function refreshEnvelope() {
   fetching = true;
   const g = generation;
   try {
-    const query = shownRev === null ? "" : `?rev=${shownRev}`;
+    const query = wanted.rev === null ? "" : `?rev=${wanted.rev}`;
     const res = await fetch(`${UKC.API}/envelope${query}`, {
       credentials: "same-origin",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
@@ -76,8 +110,8 @@ async function refreshEnvelope() {
       return;
     }
     const body = await res.json();
-    if (g === generation && (await setOverlay("lookahead", "envelope", body.envelope)) && g === generation) {
-      shownRev = body.rev;
+    if (g === generation) {
+      wantEnvelope(body.rev, body.envelope);
     }
   } catch (err) {
     console.warn("under-keel envelope", err);
@@ -116,7 +150,7 @@ onPath["navigation.underKeel.envelopeRev"] = (rev, left) => {
   watchdog = setTimeout(clearEnvelope, left);
   if (isDown(engineState)) {
     clearEnvelope();
-  } else if (rev !== shownRev) {
+  } else if (rev !== wanted.rev) {
     void refreshEnvelope();
   }
 };
@@ -498,6 +532,9 @@ if (has("signalk.stream")) {
 if (!streaming) {
   setInterval(() => void refreshEnvelope(), POLL_MS);
   void refreshEnvelope();
+  // The host keeps the extension state across sessions; with no notification to come, an old
+  // one could say normal over a warning.
+  relayNotice(null);
 }
 
 /**

@@ -5,6 +5,7 @@ import type { BuildPlan, IndexLoad, IndexPlan, ReadPlan } from "./index-loader";
 import { BUILDING_REASON, builtLoad, failedLoad, LOADING_REASON, savedLoad } from "./index-loader";
 import { startLivechart } from "./livechart-service";
 import type { Clock } from "./clock";
+import type { Disposables } from "./foundation/disposables";
 import type { Monitor } from "./monitor";
 import { loadChartIndexAsync } from "./spatial/chart-index";
 import type { IndexBuilder, WfsService } from "./wfs-service";
@@ -22,6 +23,8 @@ export interface Startup {
   config: PluginConfig;
   monitor: Monitor;
   wfs: WfsService | undefined;
+  /** The start's resources: a living chart made at the hand-over is stopped with them. */
+  own: Disposables;
 }
 
 /** The load the plugin starts with while `plan` runs. */
@@ -35,7 +38,7 @@ function handOver(s: Startup, load: IndexLoad): void {
   s.state.load = load;
   if (load.index) {
     s.monitor.setIndex(load.index);
-    s.state.livechart = startLivechart(s.app, s.clock, s.config, load.index, s.monitor);
+    s.state.livechart = startLivechart(s.own, s.app, s.clock, s.config, load.index, s.monitor);
   } else {
     s.monitor.noIndex(load.reason ?? "no chart index loaded");
   }

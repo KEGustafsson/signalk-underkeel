@@ -2,7 +2,7 @@ import type { Path, Plugin, PluginRouter, ServerAPI } from "@signalk/server-api"
 import { mountAssets } from "./api/assets";
 import { manifestProvider, PLUGIN_ID } from "./api/manifest";
 import { registerRoutes } from "./api/routes";
-import { parseConfig } from "./config";
+import { parseConfigNoted } from "./config";
 import { migrateConfig } from "./config-migrate";
 import { adminSchema, flatten, formsFollowDependencies, UI_SCHEMA } from "./config-schema";
 import type { SchemaHints } from "./config-schema";
@@ -34,6 +34,7 @@ import type { IndexBuilder } from "./wfs-service";
 import { workerBuilder } from "./wfs-service";
 import { startBox, startPlanningBoxes } from "./wfs-wiring";
 import type { SharedEncWatch } from "./shared-enc";
+import { Disposables } from "./foundation/disposables";
 import {
   ALL_COLLECTIONS,
   noteSharedCells,
@@ -83,26 +84,34 @@ function requestThreadFor(app: ServerAPI, config: PluginConfig): RequestThread |
     : undefined;
 }
 
-function stopPlugin(app: ServerAPI, clock: Clock, state: PluginState): void {
+/**
+ * Releases what the start made (`owned`), last made first; one release that throws is logged
+ * and the rest still run, so a save that fails cannot leave the monitor running.
+ */
+function stopPlugin(
+  app: ServerAPI,
+  clock: Clock,
+  state: PluginState,
+  owned: Disposables | undefined
+): void {
   state.requests.abortAll("plugin stopped");
-  state.thread?.stop();
-  state.thread = undefined;
-  state.planning?.stop();
-  state.planning = undefined;
-  state.wfs?.stop();
-  state.wfs = undefined;
-  // A save that throws must not leave the monitor running or REST answering on the old index.
-  try {
-    state.livechart?.stop();
-  } catch (err) {
-    app.error(`living chart not saved on stop: ${(err as Error).message}`);
-  }
-  state.livechart = undefined;
-  state.monitor?.stop();
-  state.pilotage?.stop();
-  state.pilotage = undefined;
-  // Without these the REST handlers would keep answering on the old index at chart datum.
-  Object.assign(state, { monitor: undefined, load: undefined, config: undefined, acks: undefined });
+  owned?.release((err) => app.error(`stopping: ${(err as Error).message}`));
+  // Without these the REST handlers would keep answering on the old index at chart datum, and
+  // `POST /settings` would restart a stopped plugin.
+  Object.assign(state, {
+    thread: undefined,
+    planning: undefined,
+    wfs: undefined,
+    livechart: undefined,
+    pilotage: undefined,
+    monitor: undefined,
+    load: undefined,
+    config: undefined,
+    acks: undefined,
+    options: undefined,
+    restart: undefined,
+    replaced: undefined
+  });
   state.stopped = createStatus("off", "plugin stopped", new Date(clock.now()));
   app.handleMessage(PLUGIN_ID, {
     updates: [
@@ -161,13 +170,6 @@ function cellsStamp(dir: string): string | undefined {
  * Watches the charts provider's cells in use (`watchShared`). A provider publishing later the
  * cells read at start restarts nothing: the reason shown loses its note that it had not started.
  */
-/** One call that makes both `a` and `b`. */
-const both =
-  (a: () => void, b: () => void): (() => void) =>
-  () => {
-    a();
-    b();
-  };
 
 function watchAtStart(
   app: ServerAPI,
@@ -246,6 +248,79 @@ function formSchema(app: ServerAPI, state: PluginState): object {
   return formsFollowDependencies(version) ? schema : flatten(schema);
 }
 
+/** What a start is wired to. */
+interface Wiring {
+  app: ServerAPI;
+  clock: Clock;
+  state: PluginState;
+  fetch: FetchLike;
+  build: IndexBuilder;
+}
+
+/** Starts the plugin on `config`, each resource listed in `own` as it is made. */
+function begin(
+  c: Wiring,
+  own: Disposables,
+  config: PluginConfig,
+  options: object,
+  restart: ((config: object) => void) | undefined
+): void {
+  const { app, clock, state, fetch, build } = c;
+  own.defer(watchChartTiles(app));
+  own.defer(watchChartsProviderWfs(app));
+  const wfs = own.own(startBox({ app, clock, state, config, fetch, build, own }), (w) => w.stop());
+  const planning = own.own(
+    startPlanningBoxes({ app, clock, state, config, fetch, build, own }, wfs),
+    (p) => p.stop()
+  );
+  const plan = planIndex(config, app.getDataDirPath(), wfs?.savedCells() ?? []);
+  const load = "load" in plan ? noteSharedCells(plan.load, config) : pendingLoad(plan);
+  const monitor = own.own(
+    new Monitor(app, PLUGIN_ID, config, load.index, load.reason, clock, fetch),
+    (m) => m.stop()
+  );
+  const acks = new AckStore(path.join(app.getDataDirPath(), "acks.json"));
+  if (acks.error) {
+    app.error(acks.error);
+  }
+  monitor.useAcks(acks);
+  const pilotage = own.own(
+    pilotageFor({ app, clock, config, monitor }, () => state.load?.index),
+    (p) => p.stop()
+  );
+  monitor.chartBox = wfs && (() => wfs.view());
+  keepBlocksNearVessel(monitor, () => state.load?.index, clock, config.lookahead);
+  const livechart = startLivechart(own, app, clock, config, load.index, monitor);
+  monitor.start();
+  Object.assign(state, { config, load, monitor, acks, livechart, wfs, zoneErrors: [] });
+  Object.assign(state, { planning, pilotage, options, restart });
+  state.thread = own.own(requestThreadFor(app, config), (t) => t.stop());
+  if ("load" in plan) {
+    wfs?.start();
+  } else {
+    own.own(settleAtStart({ app, clock, state, config, monitor, wfs, own }, plan, build), (s) =>
+      s.abort()
+    );
+  }
+  void loadZones(config.mooringZones, (id) => app.resourcesApi.getResource("regions", id)).then(
+    ({ zones, errors }) => {
+      // A slow load from an earlier start must not report into this one.
+      if (state.monitor !== monitor) {
+        return;
+      }
+      monitor.setZones(zones);
+      state.zoneErrors = errors;
+      errors.forEach((e) => app.error(e));
+    }
+  );
+  own.own(watchAtStart(app, clock, state, plan, restart && (() => restart(options))), (w) =>
+    w.stop()
+  );
+  mountAssets(app);
+  app.registerResourceProvider(manifestProvider(VERSION));
+  own.defer(registerPlanningApi(planningApiOf(app, clock, state)));
+}
+
 export = function underkeel(
   app: ServerAPI,
   clock: Clock = SYSTEM_CLOCK,
@@ -257,9 +332,8 @@ export = function underkeel(
     stopped: createStatus("off", "plugin not started", new Date(clock.now())),
     requests: new RequestQueue()
   };
-  let startup: AbortController | undefined;
-  let shared: SharedEncWatch | undefined;
-  let unregister: (() => void) | undefined;
+  /** What the running start made, released by `stop`. */
+  let owned: Disposables | undefined;
 
   return {
     id: PLUGIN_ID,
@@ -273,57 +347,25 @@ export = function underkeel(
     start(options: unknown, restart?: (config: object) => void): void {
       const migration = migrateConfig(options);
       persistMigration(app, options, migration);
-      const config = withSharedCells(parseConfig(migration.config), app.getDataDirPath());
-      unregister?.();
-      unregister = both(watchChartTiles(app), watchChartsProviderWfs(app));
-      const wfs = startBox({ app, clock, state, config, fetch, build });
-      const planning = startPlanningBoxes({ app, clock, state, config, fetch, build }, wfs);
-      const plan = planIndex(config, app.getDataDirPath(), wfs?.savedCells() ?? []);
-      const load = "load" in plan ? noteSharedCells(plan.load, config) : pendingLoad(plan);
-      const monitor = new Monitor(app, PLUGIN_ID, config, load.index, load.reason, clock, fetch);
-      const acks = new AckStore(path.join(app.getDataDirPath(), "acks.json"));
-      if (acks.error) {
-        app.error(acks.error);
+      const parsed = parseConfigNoted(migration.config);
+      const config = withSharedCells(parsed.config, app.getDataDirPath());
+      parsed.replaced.forEach((r) => app.error(`setting replaced: ${r}`));
+      // A start without a stop before it: what the last made goes first.
+      owned?.release((err) => app.error(`stopping: ${(err as Error).message}`));
+      const own = (owned = new Disposables());
+      try {
+        begin({ app, clock, state, fetch, build }, own, config, migration.config, restart);
+        state.replaced = parsed.replaced;
+      } catch (err) {
+        stopPlugin(app, clock, state, own);
+        owned = undefined;
+        throw err;
       }
-      monitor.useAcks(acks);
-      const pilotage = pilotageFor({ app, clock, config, monitor }, () => state.load?.index);
-      monitor.chartBox = wfs && (() => wfs.view());
-      keepBlocksNearVessel(monitor, () => state.load?.index, clock, config.lookahead);
-      const livechart = startLivechart(app, clock, config, load.index, monitor);
-      monitor.start();
-      Object.assign(state, { config, load, monitor, acks, livechart, wfs, zoneErrors: [] });
-      Object.assign(state, { planning, pilotage, options: migration.config, restart });
-      state.thread = requestThreadFor(app, config);
-      if ("load" in plan) {
-        wfs?.start();
-      } else {
-        startup = settleAtStart({ app, clock, state, config, monitor, wfs }, plan, build);
-      }
-      void loadZones(config.mooringZones, (id) => app.resourcesApi.getResource("regions", id)).then(
-        ({ zones, errors }) => {
-          // A slow load from an earlier start must not report into this one.
-          if (state.monitor !== monitor) {
-            return;
-          }
-          monitor.setZones(zones);
-          state.zoneErrors = errors;
-          errors.forEach((e) => app.error(e));
-        }
-      );
-      shared = watchAtStart(app, clock, state, plan, restart && (() => restart(migration.config)));
-      mountAssets(app);
-      app.registerResourceProvider(manifestProvider(VERSION));
-      unregister = both(unregister, registerPlanningApi(planningApiOf(app, clock, state)));
     },
 
     stop(): void {
-      unregister?.();
-      unregister = undefined;
-      shared?.stop();
-      shared = undefined;
-      startup?.abort();
-      startup = undefined;
-      stopPlugin(app, clock, state);
+      stopPlugin(app, clock, state, owned);
+      owned = undefined;
     },
 
     registerWithRouter(router: PluginRouter): void {

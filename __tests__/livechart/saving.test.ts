@@ -9,6 +9,7 @@ import { parseConfig } from "../../src/config";
 import type { Monitor } from "../../src/monitor";
 import type { ChartIndex } from "../../src/spatial/chart-index";
 import { buildPyramid } from "../../src/spatial/pyramid-build";
+import { Disposables } from "../../src/foundation/disposables";
 import { fakeClock } from "../helpers/plugin-harness";
 import { basin } from "../helpers/synthetic";
 
@@ -127,7 +128,9 @@ describe("living-chart save schedule", () => {
       nav: { position: { at: T0 } },
       waterLevel: () => ({ h: 0, sigma: 0.05, source: "manual" })
     } as unknown as Monitor;
+    const own = new Disposables();
     const lc = startLivechart(
+      own,
       {
         getDataDirPath: () => dir,
         resourcesApi: { setResource: () => Promise.resolve() } as never,
@@ -151,8 +154,11 @@ describe("living-chart save schedule", () => {
       expect(write).toHaveBeenCalled();
     } finally {
       write.mockRestore();
-      lc?.stop();
+      own.release((err) => {
+        throw err;
+      });
     }
+    expect(lc).toBeDefined();
     expect(logLines()).toHaveLength(120);
     expect(cellKeys().size).toBe(1);
   });
@@ -198,13 +204,13 @@ describe("living-chart save schedule", () => {
       JSON.stringify({ version: 1, zoom: 18, cells: [], adjustments: [], samples: [sample(T0)] })
     );
     const first = service();
-    expect((first.svc.csb() as { features: unknown[] }).features).toHaveLength(1);
+    expect((JSON.parse(first.svc.csb()) as { features: unknown[] }).features).toHaveLength(1);
     first.svc.onSounding(raw(6, T0 + 1000));
     first.svc.save();
     expect(saved().samples).toBeUndefined();
     expect(logLines()).toHaveLength(2);
     const again = service();
-    expect((again.svc.csb() as { features: unknown[] }).features).toHaveLength(2);
+    expect((JSON.parse(again.svc.csb()) as { features: unknown[] }).features).toHaveLength(2);
     expect(again.errors).toEqual([]);
   });
 
@@ -238,7 +244,7 @@ describe("living-chart save schedule", () => {
     expect(saved().samples).toEqual(legacy);
     // Once the log can be set aside, the next start still has them and moves them into it.
     const again = service();
-    expect((again.svc.csb() as { features: unknown[] }).features).toHaveLength(2);
+    expect((JSON.parse(again.svc.csb()) as { features: unknown[] }).features).toHaveLength(2);
     again.svc.save();
     expect(logLines()).toHaveLength(2);
     expect(saved().samples).toBeUndefined();
@@ -307,7 +313,7 @@ describe("living-chart save schedule", () => {
     fs.appendFileSync(log, '{"at":18000000020');
     const again = service();
     expect(again.errors).toEqual([`${log}: skipped a truncated last line`]);
-    expect((again.svc.csb() as { features: unknown[] }).features).toHaveLength(2);
+    expect((JSON.parse(again.svc.csb()) as { features: unknown[] }).features).toHaveLength(2);
     again.svc.onSounding(raw(6, T0 + 2000));
     again.svc.save();
     expect(logLines().map((l) => (JSON.parse(l) as { at: number }).at)).toEqual([

@@ -67,7 +67,7 @@ const cellsOf = (svc: LivechartService): Map<number, CellPosterior> =>
   (svc as unknown as { posteriors: { cells: Map<number, CellPosterior> } }).posteriors.cells;
 
 const exported = (svc: LivechartService): unknown[] =>
-  (svc.csb() as { features: unknown[] }).features;
+  (JSON.parse(svc.csb()) as { features: unknown[] }).features;
 
 /** A position `north` metres north of the berth, the GNSS noise at a dock. */
 const north = (m: number): LonLat => [BERTH[0], BERTH[1] + m / M_PER_DEG_LAT];
