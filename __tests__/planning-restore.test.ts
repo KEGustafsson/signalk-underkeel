@@ -163,6 +163,34 @@ describe("a planning index read back", () => {
     b.stop();
   });
 
+  test("while the chart box builds it is read back, and only a build waits for the chart box", async () => {
+    const c = counting();
+    await boxes(c.refresh).prepare(REGION, NEVER);
+    let busy = true;
+    const waits: number[] = [];
+    // Each wait ends the chart box build, as a second's wait would see it end.
+    const wait = (ms: number): Promise<void> => {
+      waits.push(ms);
+      busy = false;
+      return Promise.resolve();
+    };
+    const held = boxes(c.refresh, { boxBusy: () => busy, wait });
+    expect((await held.heldFor(REGION, NEVER)).ok).toBe(true);
+    held.stop();
+    const b = boxes(c.refresh, { boxBusy: () => busy, wait });
+    expect((await b.prepare(REGION, NEVER)).ok).toBe(true);
+    expect(waits).toEqual([]);
+    expect(c.builds()).toBe(1);
+    // A region nothing saved serves: 404 from held, and prepare builds once the box is built.
+    expect(await b.heldFor(FAR, NEVER)).toMatchObject({ ok: false, status: 404 });
+    expect(busy).toBe(true);
+    const far = await b.prepare(FAR, NEVER);
+    expect(waits).toEqual([1000]);
+    expect(far.ok).toBe(true);
+    expect(c.builds()).toBe(2);
+    b.stop();
+  });
+
   test("a region it does not cover is built, and the record is the new index's", async () => {
     const c = counting();
     const b = boxes(c.refresh);

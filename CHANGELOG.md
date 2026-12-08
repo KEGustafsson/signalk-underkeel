@@ -35,6 +35,9 @@ All notable changes to signalk-underkeel are documented here.
   later session because four other requests queued meanwhile: once one of its sessions had a
   turn, the next ones wait in places of their own. A session refused for a full queue now says
   when to ask again (`retryAfter`, seconds), as the REST services' `Retry-After` does.
+- A saved planning index is read back while the chart box around the vessel is being built:
+  `prepare` with `how.held` no longer answers 404 then, and `prepare` no longer waits out the
+  build for a read-back that takes about a second. A planning build still waits for it.
 
 ### Fixed
 

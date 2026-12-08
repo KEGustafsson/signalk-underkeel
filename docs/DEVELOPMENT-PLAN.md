@@ -1908,7 +1908,16 @@ built last that serves it, under the same conditions, from its own directory; a 
 region, one in another and the first again then costs one build of each, where it built the first
 twice (53 s in the running server, 2.8 s read back). The copy is flushed before its record is
 written, so a record never describes a copy cut short, and a build that fails leaves the index
-it was replacing among the kept ones. With `how.held` (feature `held`), `prepare` answers only with what serves without a
+it was replacing among the kept ones. Decision 2026-12-07 (read back beside a chart box build; touches no
+invariant): a read-back runs while the chart box builds, from `how.held` and from `prepare`
+(once a call, before its wait); only a build waits for the chart box. A read-back uses no build
+process, and before, a plan asked during the rebuild every few minutes under way got 404 from
+`how.held`, then waited out the rebuild for a second's load. Its memory beside a build: the four
+kept planning indexes on the test server (0.75 to 5.7 M nodes, 6 to 26 MB on disk) loaded with
+3 to 8 MB of heap and 1 to 2 MB outside it live afterwards, and raised the server's RSS by 45 to
+88 MB at its peak (verifying every block), on a Jetson Orin. A build process's old generation
+alone is capped at 256 MB on a 1 GB machine, and the index read back would take the same memory
+once the build ended; the box it replaces is released first. Judged acceptable on 1 GB. With `how.held` (feature `held`), `prepare` answers only with what serves without a
 build, the index in use, the box held or the one read back, and 404 otherwise: a planner plans
 on what is there before it asks for more. A planning box's download tries a layer the WFS broke off again
 (`WfsDownload.retry`), as a corridor's groups are, the FTIA's lines and swept areas among them:

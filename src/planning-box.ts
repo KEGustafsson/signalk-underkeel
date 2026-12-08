@@ -6,6 +6,7 @@ import type { BoxJobDeps } from "./wfs-worker";
 import type { Clock } from "./clock";
 import type { ChartIndex } from "./spatial/chart-index";
 import { indexDirProblem, loadChartIndexAsync } from "./spatial/chart-index";
+import type { HeldBox } from "./planning-held";
 import { Held, realWait, untilAborted } from "./planning-held";
 import type { Survey } from "./survey";
 import type { SurveyJob } from "./survey-worker";
@@ -27,6 +28,7 @@ import {
 } from "./planning-region";
 
 export { carryAdjustments } from "./planning-adjustments";
+export type { HeldBox } from "./planning-held";
 export { bboxKm2, holds, planningBbox, regionError } from "./planning-region";
 
 /**
@@ -48,30 +50,6 @@ const WAIT_MS = 1000;
 const SWEEP_MS = 60_000;
 
 const OUT_OF_MEMORY = /heap limit/;
-
-/** A built planning index and the region its queries are judged on the charts in. */
-export interface HeldBox {
-  /** The region asked for: every query whose corridor lies in it reads charted tiles. */
-  readonly region: Bbox;
-  /** The box the index was built in: the region grown by the chart position reach. */
-  readonly bbox: Bbox;
-  /**
-   * A corridor's boxes, when one was asked for: the index judges queries on the charts in
-   * them alone, and in `region` (their box) past them reads no coverage.
-   */
-  readonly parts: readonly Bbox[] | undefined;
-  readonly index: ChartIndex;
-  /** False once released: its index is no longer the one held. */
-  readonly live: boolean;
-  /**
-   * Counts a job reading the index from its turn in the request queue to its end; false once
-   * released. A new build waits for every counted job to end before it replaces the files.
-   */
-  begin(): boolean;
-  end(): void;
-  /** A prepared handle over the index; its release answers whether it was the last one out. */
-  claim(): () => boolean;
-}
 
 export type PrepareOutcome =
   { ok: true; held: HeldBox } | { ok: false; status: number; error: string };
@@ -211,7 +189,9 @@ export class PlanningBoxes {
         return this.stopped || signal.aborted || this.running || this.deps.boxBusy()
           ? "again"
           : this.build(region, bbox, signal, progress, parts);
-      }
+      },
+      // While the chart box builds: the saved index read back, which needs no build process.
+      () => this.restore(region, signal, parts)
     );
   }
 
@@ -256,8 +236,9 @@ export class PlanningBoxes {
 
   /**
    * The planning index that serves `region` (or each of `parts`) without a build: the one held,
-   * or the one saved on disk read back (`restore`). 404 when a build would be needed, or one is
-   * running: a planner then asks `prepare`. It lets a planner plan on what is there before it
+   * or the one saved on disk read back (`restore`), also while the chart box builds. 404 when a
+   * build would be needed, or a planning build or read-back is running: a planner then asks
+   * `prepare`. It lets a planner plan on what is there before it
    * asks for the region it would rather have.
    */
   async heldFor(
@@ -274,7 +255,8 @@ export class PlanningBoxes {
       held.usedAt = this.deps.clock.now();
       return { ok: true, held };
     }
-    if (this.running || this.deps.boxBusy()) {
+    // A read-back needs no build process: it runs while the chart box builds (2026-12-07).
+    if (this.running) {
       return none;
     }
     const r = await this.restore(region, signal, parts);
@@ -340,14 +322,17 @@ export class PlanningBoxes {
   /**
    * `check` (what is held, or a refusal) after each wait for the running planning build and
    * the chart box, else `start` once the build process is free; `start` again after one the
-   * chart box took over. 503 once stopped or `signal` aborts.
+   * chart box took over. While the chart box builds, `beside` once, for what needs no build
+   * process; undefined from it waits as before. 503 once stopped or `signal` aborts.
    */
   private async exclusive<T extends { ok: boolean }>(
     signal: AbortSignal,
     check: () => T | undefined,
-    start: () => Promise<T | "again">
+    start: () => Promise<T | "again">,
+    beside?: () => Promise<T | "again" | undefined>
   ): Promise<T | Refusal> {
     const wait = this.deps.wait ?? realWait;
+    let tried = beside === undefined;
     for (;;) {
       if (this.stopped) {
         return { ok: false, status: 503, error: "plugin stopped" };
@@ -364,6 +349,11 @@ export class PlanningBoxes {
         if (running) {
           await untilAborted(running.done, signal);
         } else if (this.deps.boxBusy()) {
+          const r = tried ? undefined : await beside?.();
+          tried = true;
+          if (r !== undefined && r !== "again") {
+            return r;
+          }
           await wait(WAIT_MS, signal);
         } else {
           const r = await start();

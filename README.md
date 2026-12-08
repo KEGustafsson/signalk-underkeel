@@ -631,7 +631,8 @@ cap (`boxMaxRadiusKm`, or the automatic cap for the machine's memory), within th
 span when that source is on, and is released after 10 minutes unused. Its files stay: for up to
 7 days, while the charts and settings it was built from, the Open Data Charts in its box
 included, are unchanged, a region it covers is
-served by reading it back, in about a second, also after a restart. The indexes of up to four
+served by reading it back, in about a second, also after a restart and while the chart box
+around the vessel is being built. The indexes of up to four
 regions built before it are kept beside it and read back the same way, so a plan back in an
 earlier region builds nothing. Planning boxes are off when
 their directories overlap the configured `indexDir`.
