@@ -2,15 +2,14 @@ import { pluginBuild } from "./spatial/build-items";
 import fs from "fs";
 import path from "path";
 import type { PluginConfig } from "./config";
-import { cellsNow, indexSource, sourceDropped } from "./index-source";
+import { cellsNow, indexSource, savedMatches } from "./index-source";
 import { writeSource } from "./spatial/build-source";
 import { CACHE_DIR } from "./ingest/cell-cache";
 import type { CellInfo } from "./ingest/cells";
 import { parseCatalogue } from "./ingest/cells";
 import type { CellScan } from "./ingest/cell-source";
 import { currentInfo, readCell, scanCellSources } from "./ingest/cell-source";
-import { isAdvisorySource, keptStamps, lackingNote, staleNote } from "./ingest/advisory";
-import { readCellInfo } from "./ingest/cell-reader";
+import { isAdvisorySource, keptStamps } from "./ingest/advisory";
 import { readBox } from "./spatial/build-box";
 import type { BuildBox } from "./spatial/build-box";
 import type { BuildJob } from "./spatial/build-worker";
@@ -20,8 +19,7 @@ import {
   indexDirProblem,
   loadChartIndex,
   recoverChartIndex,
-  saveChartIndex,
-  savedIndexIsCurrent
+  saveChartIndex
 } from "./spatial/chart-index";
 
 /**
@@ -262,15 +260,24 @@ function plan(
 ): IndexPlan {
   const { cells: saved, error } = readSaved(indexDir);
   const { refused, mismatch } = savedMatches(cfg, indexDir, saved, extraDirs);
-  const fromSaved = (notes: string[], unreadable: (err: unknown) => IndexPlan): IndexPlan =>
-    refused === undefined
+  /** The saved index as it stands, unless `refused` says why not while `unbuilt` holds. */
+  const fromSaved = (
+    notes: string[],
+    unreadable: (err: unknown) => IndexPlan,
+    unbuilt: string
+  ): IndexPlan => {
+    const reason = refused(unbuilt);
+    return reason === undefined
       ? savedPlan(indexDir, notes, unreadable, syncLoadBytes)
-      : { load: { indexDir, built: false, reason: refused } };
+      : { load: { indexDir, built: false, reason } };
+  };
   const found = cellsNow(scanCells(cfg.cellsDir, saved), cfg, indexDir);
   if ("away" in found) {
-    return fromSaved([`${found.away}; using the saved index`], (err) => ({
-      load: failedLoad(indexDir, err)
-    }));
+    return fromSaved(
+      [`${found.away}; using the saved index`],
+      (err) => ({ load: failedLoad(indexDir, err) }),
+      `${found.away}; mount the charts so it can be rebuilt`
+    );
   }
   const { scan } = found;
   // Each cell is stamped once, for the saved catalogue and the saved box alike.
@@ -300,7 +307,7 @@ function plan(
   if (boxed(cfg, sources)) {
     return boxPlan(cfg, indexDir, dirs, keys, {
       mismatch,
-      fromSaved: (why) => fromSaved(why, unreadable),
+      fromSaved: (why) => fromSaved(why, unreadable, NO_SOURCE),
       notes: [...away, ...skippedNote(cfg.cellsDir, scan)]
     });
   }
@@ -318,8 +325,11 @@ function plan(
   if (!saved) {
     return { load: { indexDir, built: false, reason: missingReason(cfg, indexDir) } };
   }
-  return fromSaved(notes, unreadable);
+  return fromSaved(notes, unreadable, NO_SOURCE);
 }
+
+/** Why a saved index cannot be rebuilt when the configuration sets no cells. */
+const NO_SOURCE = "no chart source is set; choose the charts provider so it can be rebuilt";
 
 /** Whether the index is built around the vessel rather than from every cell. */
 const boxed = (cfg: PluginConfig, sources: boolean): boolean => sources && cfg.boxRadiusKm > 0;
@@ -435,41 +445,6 @@ function buildPlan(
 
 function missingReason(cfg: PluginConfig, indexDir: string): string {
   return cfg.wfs ? WFS_WAITING_REASON : `no chart index in ${indexDir}; choose the charts provider`;
-}
-
-/**
- * `refused`, why the saved index is not used even with nothing to build another from: it holds
- * advisory depths whose source is off, or it records an ENC source and none is set now.
- * `mismatch`, why the saved index is not used as is: none is saved, those, the source is on
- * and the saved index lacks its cell, or the index was saved by an older version of its
- * pyramid or hazard file.
- */
-function savedMatches(
-  cfg: PluginConfig,
-  indexDir: string,
-  saved: readonly CellInfo[] | undefined,
-  extraDirs: string[]
-): { refused: string | undefined; mismatch: string | undefined } {
-  const stale = staleNote(cfg, saved);
-  const sources = extraDirs.map((d) => readCellInfo(d).source);
-  const lacking = lackingNote(sources, saved);
-  const dropped = saved && sourceDropped(cfg, indexDir);
-  const mismatch =
-    saved === undefined
-      ? `no index saved in ${indexDir}`
-      : stale
-        ? `the saved one ${stale}`
-        : !savedIndexIsCurrent(indexDir)
-          ? "the saved one is from an older index version or its header is damaged"
-          : lacking !== undefined
-            ? `the saved one ${lacking}`
-            : dropped;
-  const refused = stale
-    ? `the saved index ${stale}; choose the charts provider`
-    : dropped && extraDirs.length === 0
-      ? `not using the saved index: ${dropped}; choose the charts provider`
-      : undefined;
-  return { refused, mismatch };
 }
 
 function savedCells(indexDir: string): CellInfo[] {

@@ -17,6 +17,7 @@ import { indexSource } from "../src/index-source";
 import { BOX_FILE, readBox } from "../src/spatial/build-box";
 import { readSource, SOURCE_FILE } from "../src/spatial/build-source";
 import { runBuild } from "../src/spatial/build-worker";
+import { RULES_VERSION } from "../src/spatial/rules";
 import { commitChartIndex, loadChartIndex, loadChartIndexAsync } from "../src/spatial/chart-index";
 import { gunzipSync } from "zlib";
 import { ROCK } from "./helpers/fixture-index";
@@ -103,6 +104,34 @@ describe("cell directories", () => {
     expect(names(r)).toEqual(["FI4SYNTH"]);
     expect(r.built).toBe(false);
     expect(r.reason).toMatch(/not found.*saved index/);
+  });
+
+  test.each([
+    ["a missing cells directory", () => fs.rmSync(cellsDir, { recursive: true }), "not found"],
+    [
+      "an empty cells directory",
+      () => fs.rmSync(path.join(cellsDir, "FI4SYNTH"), { recursive: true }),
+      "no S-57 cell found"
+    ]
+  ])("with %s a saved index of an older version is not loaded", async (_, away, found) => {
+    copyCell("FI4SYNTH");
+    await load();
+    const rules = path.join(dataDir, "index", "rules.json");
+    const text = fs.readFileSync(rules, "utf8");
+    const old = text.replace(`"version":${RULES_VERSION},`, `"version":${RULES_VERSION - 1},`);
+    expect(old).not.toBe(text);
+    fs.writeFileSync(rules, old);
+    away();
+    const r = await load();
+    expect(r.index).toBeUndefined();
+    expect(r.reason).toMatch(
+      new RegExp(
+        `^the saved index is from an older index version .*, and .*${found}.*; mount the charts so it can be rebuilt$`
+      )
+    );
+    // Current again, it is loaded while the charts are away.
+    fs.writeFileSync(rules, text);
+    expect(names(await load())).toEqual(["FI4SYNTH"]);
   });
 
   test("an indexDir a save would refuse fails the start before the build, naming it", () => {
