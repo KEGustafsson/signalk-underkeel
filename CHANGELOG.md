@@ -172,7 +172,9 @@ All notable changes to signalk-underkeel are documented here.
   again when it comes back, so a host without the Signal K stream drops tiles classed before;
   before, it kept them, "clear" ones too.
 - The details panel clears the notification's message while the status is unknown, and shows it
-  only beside a current status. Without the Signal K stream, the background page clears a
+  only beside a current status with a known engine state: after a failed status read, or one
+  answering `unknown`, a notification no longer brings the message back until a known status is
+  read. Without the Signal K stream, the background page clears a
   message kept from an earlier session at start.
 
 - The setup page refuses a typed value that is not a number ("2.3 m", "0.8m", "0x10", "1e2")

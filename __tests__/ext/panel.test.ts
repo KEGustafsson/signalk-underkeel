@@ -36,18 +36,27 @@ globalThis.document = {
 globalThis.location = { assign: () => undefined };
 globalThis.setInterval = () => 0;
 
-let up = true;
-globalThis.fetch = async () =>
-  up
-    ? { ok: true, status: 200, json: async () => ({ engine: { state: "normal" } }) }
-    : { ok: false, status: 503, json: async () => ({}) };
+// "up" answers normal, "unknown" answers with the engine unknown, "down" answers 503 after 50 ms.
+let plugin = "up";
+globalThis.fetch = async () => {
+  if (plugin === "down") {
+    await wait(50);
+    return { ok: false, status: 503, json: async () => ({}) };
+  }
+  const state = plugin === "up" ? "normal" : "unknown";
+  return { ok: true, status: 200, json: async () => ({ engine: { state } }) };
+};
 
+let notice = "Under-keel clearance normal";
+let changed = () => undefined;
 globalThis.__client = {
   hasCapability: () => false,
   call: async () => undefined,
-  subscribe: async () => undefined,
+  subscribe: async (_events, f) => {
+    changed = () => f("state.changed", { scope: "extension", keys: ["ukcNotice"] });
+  },
   state: {
-    get: async () => ({ ukcNotice: { message: "Under-keel clearance normal", state: "normal" } })
+    get: async () => ({ ukcNotice: { message: notice, state: "normal" } })
   }
 };
 
@@ -55,16 +64,34 @@ const out = {};
 await import(new URL("./panel.js", import.meta.url).href);
 await wait(20);
 out.up = document.getElementById("message").textContent;
+const message = () => document.getElementById("message").textContent;
+const chip = () => document.getElementById("state").dataset.state;
 // The plugin stops answering; the panel polls again when shown.
-up = false;
+plugin = "down";
+listeners.forEach((f) => f());
+await wait(80);
+out.down = [message(), chip()];
+// A notification while the status read is still out: the notice read answers first.
+changed();
+await wait(20);
+out.noticeWhileDown = [message(), chip()];
+await wait(60);
+// The plugin answers, with the engine unknown.
+plugin = "unknown";
 listeners.forEach((f) => f());
 await wait(20);
-out.down = document.getElementById("message").textContent;
-out.chip = document.getElementById("state").dataset.state;
-up = true;
+out.unknown = [message(), chip()];
+changed();
+await wait(20);
+out.noticeWhileUnknown = [message(), chip()];
+plugin = "up";
 listeners.forEach((f) => f());
 await wait(20);
-out.back = document.getElementById("message").textContent;
+out.back = [message(), chip()];
+notice = "Under-keel warning";
+changed();
+await wait(20);
+out.refreshed = [message(), chip()];
 console.log(JSON.stringify(out));
 process.exit(0);
 `;
@@ -91,9 +118,12 @@ describe("details panel", () => {
     );
     expect(JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}")).toEqual({
       up: "Under-keel clearance normal",
-      down: "",
-      chip: "unknown",
-      back: "Under-keel clearance normal"
+      down: ["", "unknown"],
+      noticeWhileDown: ["", "unknown"],
+      unknown: ["", "unknown"],
+      noticeWhileUnknown: ["", "unknown"],
+      back: ["Under-keel clearance normal", "normal"],
+      refreshed: ["Under-keel warning", "normal"]
     });
   });
 });
