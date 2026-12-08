@@ -357,10 +357,12 @@ describe("a raster kept and the living chart's soundings", () => {
   );
 
   test("the raster served is the one painted afresh, however the soundings change (property)", () => {
-    const kept = { ...base };
     let served = 0;
     fc.assert(
       fc.property(fc.array(change, { minLength: 1, maxLength: 12 }), (changes) => {
+        // Each sequence from no soundings and nothing kept: a new index object keeps none.
+        store.adjustments.clear();
+        const kept = { ...base };
         for (const c of changes) {
           if (c.t === "set") {
             store.adjustments.set(keyAt(c.dx, c.dy), { ...sounding, dMin: c.d });

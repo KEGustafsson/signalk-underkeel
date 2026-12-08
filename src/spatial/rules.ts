@@ -18,7 +18,7 @@ const CELL = 2000;
  * on every lookup: filed under every cell, a 600 km restricted area took 349 160 cells, 37 MB
  * of heap and 614 ms to index.
  */
-const WIDE_CELLS = 64;
+export const WIDE_CELLS = 64;
 
 /** Cell columns and rows from −SPAN to SPAN fit one number's key; a feature beyond is wide. */
 const SPAN = 2 ** 20;
@@ -68,6 +68,18 @@ export class RuleIndex {
 
   get size(): number {
     return this.all.length;
+  }
+
+  /**
+   * The grid's entries, one per feature per cell it is filed under: at most WIDE_CELLS a
+   * feature, since a wider one is kept apart.
+   */
+  get filed(): number {
+    let n = 0;
+    for (const at of this.grid.values()) {
+      n += at.length;
+    }
+    return n;
   }
 
   features(): readonly RuleFeature[] {

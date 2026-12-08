@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import type { Rect } from "../../src/foundation/geo";
 import type { RuleFeature } from "../../src/ingest/rule-features";
-import { RuleIndex } from "../../src/spatial/rules";
+import { RuleIndex, WIDE_CELLS } from "../../src/spatial/rules";
 
 /**
  * The rule grid (`spatial/rules.ts`) answers `near` with every feature whose bounds meet the box
@@ -63,6 +63,7 @@ test("near returns every feature whose bounds meet the box, once, in index order
           return got.length !== want.length || got.some((f, k) => f !== want[k]);
         });
         expect(wrong).toEqual([]);
+        expect(index.filed).toBeLessThanOrEqual(WIDE_CELLS * features.length);
       }
     ),
     { numRuns: 200 }
@@ -71,16 +72,17 @@ test("near returns every feature whose bounds meet the box, once, in index order
 
 test("a 600 km area is indexed without a grid cell for each 2 km of it", () => {
   const wide = box(1.6e6, 7.5e6, 2.2e6, 8.1e6);
-  const before = process.memoryUsage().heapUsed;
-  const t0 = performance.now();
   const index = new RuleIndex([wide]);
-  const ms = performance.now() - t0;
-  const grown = process.memoryUsage().heapUsed - before;
   // Filed in every cell it took 349 160 cells, 37 MB and 614 ms on a Jetson Orin.
-  expect(ms).toBeLessThan(50);
-  expect(grown).toBeLessThan(2 ** 20);
+  expect(index.filed).toBe(0);
   expect(index.near({ minX: 1.9e6, minY: 7.8e6, maxX: 1.9e6 + 10, maxY: 7.8e6 + 10 })).toEqual([
     wide
   ]);
   expect(index.near({ minX: 2.3e6, minY: 7.8e6, maxX: 2.4e6, maxY: 7.9e6 })).toEqual([]);
+});
+
+test("a feature meeting WIDE_CELLS grid cells is filed under each, one meeting more under none", () => {
+  // 2 km cells: a 14 km square from a cell's corner meets 8 x 8 of them, 16 km 9 x 9.
+  expect(new RuleIndex([box(2e6, 8e6, 2e6 + 14_000, 8e6 + 14_000)]).filed).toBe(WIDE_CELLS);
+  expect(new RuleIndex([box(2e6, 8e6, 2e6 + 16_000, 8e6 + 16_000)]).filed).toBe(0);
 });
