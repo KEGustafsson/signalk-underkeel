@@ -178,7 +178,9 @@ All notable changes to signalk-underkeel are documented here.
 - The setup page refuses a typed value that is not a number ("2.3 m", "0.8m", "0x10", "1e2")
   with the reason and keeps the setting as it was; before, such text deleted the saved draft,
   margin or water level. A minus typed as U+2212 is read as one, and the water height field
-  offers a keypad with a minus.
+  offers a keypad with a minus. A number too large to hold (309 nines) is refused too, and only
+  an emptied field removes a setting. A draft or margin the drawing writes into its field clears
+  the field's invalid mark.
 
 - A saved setting out of its range is no longer replaced by its default in silence while the
   form shows it saved: it takes the nearest value in range, or the default where that is more
