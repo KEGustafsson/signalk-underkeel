@@ -3,7 +3,7 @@ import path from "path";
 import type { Bbox } from "./ingest/wfs";
 import type { OnProgress, WfsRefresher } from "./wfs-service";
 import type { BoxJobDeps } from "./wfs-worker";
-import type { Clock } from "./monitor";
+import type { Clock } from "./clock";
 import type { ChartIndex } from "./spatial/chart-index";
 import { indexDirProblem, loadChartIndexAsync } from "./spatial/chart-index";
 import { Held, realWait, untilAborted } from "./planning-held";

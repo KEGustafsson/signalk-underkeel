@@ -20,9 +20,12 @@ function isAck(v: unknown): v is Ack {
     Array.isArray(a.polygon) &&
     a.polygon.length >= 3 &&
     a.polygon.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) &&
-    [a.heading, a.sector, a.waterLevel, a.draft].every(
+    [a.heading, a.sector, a.waterLevel, a.draft, a.threshold].every(
       (n) => typeof n === "number" && Number.isFinite(n)
-    )
+    ) &&
+    // One saved before 2026-12-07 records no threshold or charted depth: it is dropped, so it
+    // covers nothing.
+    (a.charted === null || (typeof a.charted === "number" && Number.isFinite(a.charted)))
   );
 }
 

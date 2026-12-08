@@ -5,7 +5,7 @@ import type { BoxRebuild, BoxSizing } from "./box-status";
 import type { BoxWarmer } from "./cell-warm";
 import type { OdcRecord, OdcSource } from "./odc-box";
 import type { Bbox } from "./ingest/wfs";
-import type { Clock } from "./monitor";
+import type { Clock } from "./clock";
 import type { ChartIndex } from "./spatial/chart-index";
 
 /** The types of the box service (`wfs-service.ts`). */

@@ -1,4 +1,5 @@
 import type { LonLat } from "../foundation/geo";
+import { ageOf } from "../foundation/time";
 import type { LevelSeries } from "../ingest/datum";
 import type { ProviderState } from "./level-plan";
 import type { LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
@@ -8,8 +9,9 @@ import type { LevelSample, ProviderHealth, WaterLevelProvider } from "./water-le
  * of the water it crosses, never the vessel's: FMI's forecast is asked at points across the
  * region, and the region's level is the lowest of them for depth and the highest for what
  * passes overhead, the same at every position in it. A point FMI has no forecast for (inland,
- * or outside its model) is left out; with none answering the region has no level and the
- * engine falls back to chart datum, marked.
+ * or outside its model) is left out; one it did not answer, or whose forecast is stale, leaves
+ * the region with no level (decision, 2026-12-07). With no level the engine falls back to
+ * chart datum, marked.
  */
 
 /** [west, south, east, north], degrees. */
@@ -70,11 +72,16 @@ export function regionProvider(
 ): WaterLevelProvider {
   return {
     id: "fmi",
+    timed: true,
     reference: "series",
     levelAt(_position: LonLat | undefined, t: number, series: LevelSeries) {
       let out: LevelSample | undefined;
       for (const p of points) {
-        const s = p.levelAt(undefined, t, series);
+        // The highest takes each point's bound from above where it gives one.
+        const s =
+          pick === "high" && p.highAt
+            ? p.highAt(undefined, t, series)
+            : p.levelAt(undefined, t, series);
         if (!s) {
           return undefined;
         }
@@ -91,9 +98,19 @@ export function regionProvider(
       if (points.length === 0) {
         return { ok: false, message: why };
       }
-      // As old as its oldest forecast: the region's level is stale once any of them is.
+      // A point with no forecast (FMI did not answer there) leaves the region with no level.
+      const lost = points.map((p) => p.health(now)).find((h) => !h.ok);
+      if (lost) {
+        return {
+          ok: false,
+          message: `a point of the planned region: ${lost.message ?? "no data"}`
+        };
+      }
+      // As old as its oldest forecast (one dated after the clock is the oldest, `ageOf`): the
+      // region's level is stale once any of them is.
       const updates = points.map((p) => p.health(now).lastUpdate ?? -Infinity);
-      return { ok: true, lastUpdate: Math.min(...updates) };
+      const oldest = updates.reduce((a, b) => (ageOf(b, now) > ageOf(a, now) ? b : a));
+      return { ok: true, lastUpdate: oldest };
     },
     knots(start: number, end: number): number[] {
       return [...new Set(points.flatMap((p) => p.knots?.(start, end) ?? []))];

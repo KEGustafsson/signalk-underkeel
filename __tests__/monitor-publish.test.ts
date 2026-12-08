@@ -1,7 +1,7 @@
 import type { Delta } from "@signalk/server-api";
 import { parseConfig } from "../src/config";
 import { SLOW_TICK_MS } from "../src/escape-search";
-import type { Clock } from "../src/monitor";
+import type { Clock } from "../src/clock";
 import { Monitor } from "../src/monitor";
 import {
   KEEP_ALIVE_MS,
@@ -38,16 +38,23 @@ interface Rig {
   flush(): void;
   /** Milliseconds each vessel lookup takes, to make a tick slow. */
   lookupMs: number;
+  /** Wall time less monotonic time, ms: set it to step the system clock. */
+  skew: number;
 }
 
 /** `index` null starts the monitor without one. */
-function rig(defer: boolean, index: ChartIndex | null = fixtureIndex(), reason?: string): Rig {
+function rig(
+  defer: boolean,
+  index: ChartIndex | null = fixtureIndex(),
+  reason?: string,
+  waterLevel: object = { source: "manual", height: 0 }
+): Rig {
   let now = T0;
   const deltas: Partial<Delta>[] = [];
   const statuses: string[] = [];
   const errors: string[] = [];
   const deferred: (() => void)[] = [];
-  const r = { lookupMs: 0 } as Rig;
+  const r = { lookupMs: 0, skew: 0 } as Rig;
   const app = {
     handleMessage: (_id: string, d: Partial<Delta>) => deltas.push(d),
     setPluginStatus: (m: string) => statuses.push(m),
@@ -60,7 +67,8 @@ function rig(defer: boolean, index: ChartIndex | null = fixtureIndex(), reason?:
     }
   };
   const clock: Clock = {
-    now: () => now,
+    now: () => now + r.skew,
+    monotonic: () => now,
     setInterval: () => 1,
     clearInterval: () => undefined,
     ...(defer
@@ -70,7 +78,7 @@ function rig(defer: boolean, index: ChartIndex | null = fixtureIndex(), reason?:
         }
       : {})
   };
-  const config = parseConfig({ waterLevel: { source: "manual", height: 0 } });
+  const config = parseConfig({ waterLevel });
   const monitor = new Monitor(
     app as never,
     "signalk-underkeel",
@@ -300,6 +308,244 @@ test("a position-integrity warning whose numbers drift is refreshed at most ever
   );
   expect(warns[0]?.value).toMatchObject({ message: expect.stringMatching(/HDOP 6\.0/) });
   expect(warns.length).toBeLessThanOrEqual(Math.ceil((ticks * 1000) / NOTIFY_REFRESH_MS));
+});
+
+describe("wave height", () => {
+  test("queries take a stale wave height as missing, as the look-ahead does", () => {
+    const r = rig(false);
+    r.tick({
+      context: "vessels.self",
+      updates: [
+        {
+          timestamp: new Date(T0 + 1000).toISOString(),
+          values: [{ path: "environment.water.waves.significantHeight", value: 1.2 }]
+        }
+      ]
+    } as unknown as Delta);
+    expect(r.monitor.waveHeight()).toBe(1.2);
+    for (let i = 0; i < 11; i++) {
+      r.tick();
+    }
+    expect(r.monitor.waveHeight()).toBeUndefined();
+  });
+});
+
+describe("clock", () => {
+  const datetime = (iso: number) =>
+    ({
+      updates: [{ values: [{ path: "navigation.datetime", value: new Date(iso).toISOString() }] }]
+    }) as unknown as Delta;
+  const tide = (h: number, at: number) =>
+    ({
+      updates: [
+        {
+          timestamp: new Date(at).toISOString(),
+          values: [{ path: "environment.tide.heightNow", value: h }]
+        }
+      ]
+    }) as unknown as Delta;
+  const state = (r: Rig) => lastValue(r.deltas, "navigation.underKeel.state");
+
+  test("after the clock steps back, a fix dated ahead of it is stale and the keep-alive goes on", () => {
+    const r = rig(false);
+    r.tick(navDelta(22.003, 60.0125, 0, T0 + 1000));
+    expect(state(r)).toBe("normal");
+    // GNSS or NTP sets the clock back an hour; no new fix arrives.
+    r.skew = -3600_000;
+    r.tick();
+    expect(state(r)).toBe("unknown");
+    expect(r.monitor.heading()).toBeUndefined();
+    // Unchanged, the state still goes out at its keep-alive.
+    r.deltas.length = 0;
+    for (let i = 0; i < LIVENESS_KEEP_ALIVE_MS / 1000; i++) {
+      r.tick();
+    }
+    expect(sent(r.deltas, "navigation.underKeel.state")).toBe(1);
+  });
+
+  test("a tide level is held back while the system clock is over 60 s off GNSS time", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    const level = () => {
+      const l = r.monitor.waterLevel();
+      return [l.h, l.degraded];
+    };
+    r.tick(tide(0.4, T0 + 1000));
+    expect(level()).toEqual([0.4, undefined]);
+    // GNSS time 61 s behind the system clock: one delivery is not yet a live receiver.
+    r.tick(datetime(T0 + 2000 - 61_000));
+    expect(level()).toEqual([0.4, undefined]);
+    r.tick(datetime(T0 + 3000 - 61_000));
+    expect(r.monitor.waterLevel().degraded).toBe(
+      "water level from signalk-tide: system clock 61 s ahead of GNSS time (navigation.datetime)"
+    );
+    // The clock set to GNSS time passes at once, with no new navigation.datetime.
+    r.skew = -61_000;
+    r.tick(tide(0.4, T0 + 4000 - 61_000));
+    expect(level()).toEqual([0.4, undefined]);
+    // Within 60 s it is no reason.
+    r.skew = -2000;
+    r.tick();
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+  });
+
+  /** `navigation.datetime` of `t`, stamped by its source with `t` as well. */
+  const stamped = (t: number) =>
+    ({
+      updates: [
+        {
+          timestamp: new Date(t).toISOString(),
+          values: [{ path: "navigation.datetime", value: new Date(t).toISOString() }]
+        }
+      ]
+    }) as unknown as Delta;
+
+  test("a system clock 10 min ahead of a live receiver holds the tide level back", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.skew = 600_000;
+    r.tick(tide(0.4, T0 + 1000 + 600_000));
+    // The receiver stamps its updates with GNSS time, 10 min before the system clock.
+    r.tick(stamped(T0 + 2000));
+    r.tick(stamped(T0 + 3000));
+    expect(r.monitor.waterLevel().degraded).toBe(
+      "water level from signalk-tide: system clock 600 s ahead of GNSS time (navigation.datetime)"
+    );
+  });
+
+  test("a navigation.datetime replayed from a receiver that stopped is no clock fault", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.tick(tide(0.4, T0 + 1000));
+    // The server's last value, from two minutes ago, replayed on subscribe, and again later.
+    const old = T0 - 120_000;
+    r.tick(stamped(old));
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+    r.tick(stamped(old));
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+  });
+
+  test("a live receiver after a replayed value gives GNSS time", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.tick(tide(0.4, T0 + 1000));
+    r.tick(stamped(T0 - 120_000));
+    // The receiver comes back; the system clock is right.
+    r.tick(stamped(T0 + 3000));
+    r.tick(stamped(T0 + 4000));
+    expect(r.monitor.waterLevel().degraded).toBeUndefined();
+    // GNSS time is the live receiver's: a clock stepped 90 s ahead of it is off.
+    r.skew = 90_000;
+    r.tick(tide(0.4, T0 + 5000 + 90_000));
+    expect(r.monitor.waterLevel().degraded).toBe(
+      "water level from signalk-tide: system clock 90 s ahead of GNSS time (navigation.datetime)"
+    );
+  });
+
+  test("a level that is not timed is not held back for the clock", () => {
+    const r = rig(false);
+    r.tick(datetime(T0 + 1000 + 3600_000));
+    expect(r.monitor.waterLevel()).toEqual({ h: 0, sigma: 0.1, source: "manual" });
+  });
+
+  test("a tide level dated after the system clock is the marked fallback", () => {
+    const r = rig(false, fixtureIndex(), undefined, { source: "signalk-tide" });
+    r.tick(tide(0.4, T0 + 1000));
+    r.skew = -3600_000;
+    r.tick();
+    expect(r.monitor.waterLevel().degraded).toBe(
+      "water level from signalk-tide is dated after the system clock"
+    );
+  });
+});
+
+describe("a tick that throws", () => {
+  test("publishes unknown with the reason and an alert, and the next tick runs", () => {
+    const r = rig(false);
+    const errors: string[] = [];
+    (r.monitor as unknown as { app: { error(m: string): void } }).app.error = (m) => errors.push(m);
+    r.tick(approach(10, T0 + 1000));
+    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+    const vessel = r.monitor.vessel.bind(r.monitor);
+    r.monitor.vessel = () => {
+      throw new Error("boom");
+    };
+    r.deltas.length = 0;
+    r.tick(approach(9, T0 + 2000));
+    expect(r.monitor.last).toMatchObject({ state: "unknown", reason: "internal error: boom" });
+    expect(lastValue(r.deltas, "navigation.underKeel.state")).toBe("unknown");
+    expect(lastValue(r.deltas, NOTIFICATION)).toMatchObject({ state: "alert" });
+    r.tick(approach(8, T0 + 3000));
+    expect(errors).toEqual(["look-ahead failed: boom"]);
+    r.monitor.vessel = vessel;
+    r.tick(approach(7, T0 + 4000));
+    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+  });
+
+  test("a queued escape search is dropped when the next tick fails", () => {
+    const r = rig(true);
+    (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+    r.tick(approach(40, T0 + 1000));
+    r.tick(approach(39, T0 + 2000));
+    expect(r.deferred.length).toBe(1);
+    r.monitor.vessel = () => {
+      throw new Error("boom");
+    };
+    r.deltas.length = 0;
+    r.tick(approach(38, T0 + 3000));
+    r.flush();
+    expect(lastValue(r.deltas, "navigation.underKeel.state")).toBe("unknown");
+    const headings = values(r.deltas).filter(
+      (v) => v.path === "navigation.underKeel.escapeHeading"
+    );
+    expect(headings.every((v) => v.value === null)).toBe(true);
+  });
+
+  test("after a failed tick a higher state is published at once, as after any unknown", () => {
+    const states = (fail: boolean): string[] => {
+      const r = rig(false);
+      (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+      const out: string[] = [];
+      const vessel = r.monitor.vessel.bind(r.monitor);
+      for (let k = 0; k < 4; k++) {
+        r.monitor.vessel =
+          fail && k === 2
+            ? () => {
+                throw new Error("boom");
+              }
+            : vessel;
+        r.tick(approach(k < 3 ? 400 - k : 12, T0 + (k + 1) * 1000));
+        out.push(r.monitor.last.state);
+      }
+      return out;
+    };
+    // Scored ticks raise a held normal over two ticks; after an unknown one, at once.
+    expect(states(false)).toEqual(["normal", "normal", "normal", "normal"]);
+    expect(states(true)).toEqual(["normal", "normal", "unknown", "alarm"]);
+  });
+
+  test("a watcher that throws keeps no input from being recorded", () => {
+    const r = rig(false);
+    (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+    r.monitor.watch(["navigation.position"], () => {
+      throw new Error("watcher");
+    });
+    r.tick(approach(10, T0 + 1000));
+    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+  });
+
+  test("the state and notification go out before the envelope, whose throw holds back nothing", () => {
+    const r = rig(false);
+    (r.monitor as unknown as { app: { error(): void } }).app.error = () => undefined;
+    r.monitor.envelope.update = () => {
+      throw new Error("envelope");
+    };
+    let after = 0;
+    r.monitor.afterTick = () => after++;
+    r.deltas.length = 0;
+    r.tick(approach(10, T0 + 1000));
+    expect(lastValue(r.deltas, NOTIFICATION)).toMatchObject({
+      state: expect.stringMatching(/^(warn|alarm)$/)
+    });
+    expect(["warn", "alarm"]).toContain(lastValue(r.deltas, "navigation.underKeel.state"));
+    expect(after).toBe(1);
+  });
 });
 
 describe("escape search after the tick", () => {

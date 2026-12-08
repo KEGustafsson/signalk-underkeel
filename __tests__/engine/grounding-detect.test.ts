@@ -36,6 +36,24 @@ describe("grounding detector", () => {
     expect(slow.check(T0 + 30_000, 1.8, 0).grounded).toBe(false);
   });
 
+  test("the gear-change quiet period holds through a wall clock set back", () => {
+    // Monotonic time runs on 1:1 from T0; the wall clock is set back an hour after the change.
+    const back = 3600_000;
+    const d = new GroundingDetector();
+    d.record("propulsion.port.transmission.gear", "reverse", T0, T0);
+    const at = (t: number) => t - back;
+    d.record("navigation.speedOverGround", 3, at(T0 + 1000), T0 + 1000);
+    d.record("navigation.speedOverGround", 2.8, at(T0 + 2000), T0 + 2000);
+    d.record("environment.depth.belowSurface", 1.9, at(T0 + 3000), T0 + 3000);
+    d.record("navigation.speedOverGround", 0.4, at(T0 + 4000), T0 + 4000);
+    expect(d.check(at(T0 + 4000), 1.8, 0, T0 + 4000).grounded).toBe(false);
+    // Ten seconds on the monotonic clock after the change, the same stop is a grounding.
+    d.record("navigation.speedOverGround", 3, at(T0 + 11_000), T0 + 11_000);
+    d.record("environment.depth.belowSurface", 1.9, at(T0 + 12_000), T0 + 12_000);
+    d.record("navigation.speedOverGround", 0.4, at(T0 + 13_000), T0 + 13_000);
+    expect(d.check(at(T0 + 13_000), 1.8, 0, T0 + 13_000).grounded).toBe(true);
+  });
+
   test("a gear value repeated unchanged is no gear change", () => {
     const d = new GroundingDetector();
     for (let k = 0; k <= 23; k++) {

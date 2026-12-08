@@ -123,6 +123,33 @@ describe("index build at start (plan §6: off the event loop)", () => {
     plugin.stop();
   });
 
+  test("a hand-over that throws keeps the engine off with the reason, never unhandled", async () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 3.2 } } });
+    const clock = fakeClock(T0);
+    const b = deferredBuilder();
+    const plugin = underkeel(f.app, clock, globalThis.fetch, b.build);
+    const { router, call } = fakeRouter();
+    plugin.registerWithRouter?.(router as never);
+    plugin.start({ ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18 }, () => undefined);
+    const unhandled: unknown[] = [];
+    const listen = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", listen);
+    try {
+      // An index with no catalogue throws as the monitor takes it.
+      b.finish({ index: {} as ChartIndex });
+      await settle();
+      await settle();
+      clock.advance(1000);
+      expect(lastValue(f.deltas, "navigation.underKeel.state")).toBe("off");
+      expect(f.errors.some((e) => e.startsWith("chart index failed: "))).toBe(true);
+      expect(status(call).index.loaded).toBe(false);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listen);
+      plugin.stop();
+    }
+  });
+
   test("stop() during the build aborts it, and a late result is not used", async () => {
     const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 3.2 } } });
     const clock = fakeClock(T0);

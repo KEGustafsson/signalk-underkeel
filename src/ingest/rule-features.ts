@@ -13,8 +13,8 @@ import { toParts } from "./s57-geojson";
  * Web Mercator metres like them, and saved with the index (`spatial/rules.ts`).
  */
 
-/** Overhead objects with a vertical clearance. */
-export const OVERHEAD_CLASSES = ["BRIDGE", "CBLOHD", "PIPOHD"] as const;
+/** Overhead objects with a vertical clearance: bridges, cables, pipes, conveyors and cableways. */
+export const OVERHEAD_CLASSES = ["BRIDGE", "CBLOHD", "PIPOHD", "CONVYR"] as const;
 
 /**
  * Objects a planner keeps to or waits at, which no verdict reads: leading lines, recommended
@@ -74,6 +74,13 @@ export interface RuleFeature {
    */
   boatRoute?: boolean;
   lnam?: string;
+  /**
+   * An overhead object's geometry as charted, where the index holds it across the water it
+   * spans (`spatial/overhead-span.ts`); `geom` is then the spanned one.
+   */
+  drawn?: Geom;
+  /** A part of a spanned object cut at ±180° after its first, which carries `drawn`. */
+  spanPart?: true;
 }
 
 function number(v: unknown): number | undefined {

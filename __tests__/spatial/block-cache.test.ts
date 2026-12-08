@@ -411,8 +411,11 @@ describe("the block cache", () => {
     const open = jest.spyOn(fs, "openSync").mockImplementationOnce(() => {
       throw emfile;
     });
-    const now = Date.now();
-    const clock = jest.spyOn(Date, "now").mockReturnValue(now);
+    // The pause is timed on the monotonic clock; the wall clock stepping back does not hold it.
+    const now = performance.now();
+    const clock = jest.spyOn(performance, "now").mockReturnValue(now);
+    const w = Date.now();
+    const wall = jest.spyOn(Date, "now").mockReturnValue(w);
     try {
       expect(minDepthOver(store, geom).flags & 2).toBe(2);
       expect(cache?.failed.has(key)).toBe(false);
@@ -420,11 +423,13 @@ describe("the block cache", () => {
       minDepthOver(store, geom);
       expect(cache?.count).toBe(0);
       clock.mockReturnValue(now + RETRY_MS + 1);
+      wall.mockReturnValue(w - 3600_000);
       expect(minDepthOver(store, geom)).toEqual(minDepthOver(built, geom));
       expect(cache?.count).toBe(1);
     } finally {
       open.mockRestore();
       clock.mockRestore();
+      wall.mockRestore();
     }
   });
 

@@ -16,10 +16,11 @@ const CELL = 2000;
 const MAGIC = "underkeel-rules";
 /**
  * 2 added the preference objects, 3 the fairway gap strips, 4 a line's swept depth, name and
- * boating route and no design draft of 0: an index saved with an earlier version is rebuilt to
+ * boating route and no design draft of 0, 5 conveyors and overhead objects held across the
+ * water they span (`overhead-span.ts`): an index saved with an earlier version is rebuilt to
  * hold them.
  */
-export const RULES_VERSION = 4;
+export const RULES_VERSION = 5;
 
 export class RuleIndex {
   private readonly grid = new Map<string, number[]>();
@@ -231,7 +232,9 @@ export function readRules(text: string): RuleIndex {
     throw new Error("rules.json does not hold the features its header counts");
   }
   // A coordinate past any number would never let the grid stop: the file is refused, and rebuilt.
-  if (!features.every((f) => finiteGeom(f.geom))) {
+  if (
+    !features.every((f) => finiteGeom(f.geom) && (f.drawn === undefined || finiteGeom(f.drawn)))
+  ) {
     throw new Error("rules.json holds a coordinate that is not a finite number");
   }
   return new RuleIndex(features);

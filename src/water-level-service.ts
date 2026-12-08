@@ -14,13 +14,14 @@ import type { LevelPlan } from "./model/level-plan";
 import type { AreaLevels } from "./model/level-regimes";
 import type { WaterLevel } from "./model/uncertainty";
 import type { ProviderHealth, WaterLevelProvider } from "./model/water-level";
+import { ageOf, monotonic } from "./foundation/time";
 import {
+  heldBack,
   lowerLevel,
   manualProvider,
   resolveWaterLevel,
   SignalKTideProvider,
-  STALE_AFTER_MS,
-  usable
+  STALE_AFTER_MS
 } from "./model/water-level";
 import type { ChartIndex } from "./spatial/chart-index";
 
@@ -59,7 +60,9 @@ export interface RegionLevels {
 export const TIDE_PATHS = [
   "environment.tide.heightNow",
   "environment.tide.heightLow",
-  "environment.tide.timeLow"
+  "environment.tide.timeLow",
+  "environment.tide.heightHigh",
+  "environment.tide.timeHigh"
 ] as const;
 
 /** What `GET /status` reports about the water level. */
@@ -96,11 +99,18 @@ export class WaterLevelService {
   private readonly areas = new Map<string, { source: FmiProvider; asked: number }>();
   /** After `stop` no region asks a forecast. */
   private stopped = false;
+  /**
+   * Why the system clock is not to be trusted now (`ClockCheck.off`); while it gives a reason, a
+   * timed source's levels are held back for it (`heldBack`).
+   */
+  clockOff?: () => string | undefined;
 
+  /** `mono` times fetch and retry intervals: a clock that never steps. */
   constructor(
     private readonly config: PluginConfig,
     index: ChartIndex | undefined,
-    fetch: FetchLike
+    fetch: FetchLike,
+    private readonly mono: () => number = monotonic
   ) {
     this.fetch = fetch;
     this.provider = createProvider(config, fetch);
@@ -122,7 +132,11 @@ export class WaterLevelService {
     return this.provider instanceof SignalKTideProvider && this.provider.record(path, value, at);
   }
 
-  /** Starts an FMI fetch when one is due, the forecast is near stale or the vessel left its area. */
+  /**
+   * Starts an FMI fetch when one is due, the forecast is near stale or the vessel left its area.
+   * The interval since the last fetch is on the monotonic clock; the forecast's age on the wall
+   * clock, where one dated after `now` is stale (`ageOf`).
+   */
   refresh(position: LonLat | undefined, now: number): void {
     const p = this.provider;
     if (!(p instanceof FmiProvider) || !position) {
@@ -130,16 +144,27 @@ export class WaterLevelService {
     }
     const at = p.forecastPosition();
     const moved = at === undefined || haversine(at, position) > FMI_REFETCH_METRES;
-    const age = now - (p.health().lastUpdate ?? -Infinity);
+    const age = ageOf(p.health().lastUpdate ?? -Infinity, now);
     const ageing = age >= STALE_AFTER_MS - FMI_REFRESH_BEFORE_STALE_MS;
-    const since = now - this.lastFetch;
+    const mono = this.mono();
+    const since = mono - this.lastFetch;
     if (
       since >= this.config.waterLevel.updateInterval * 1000 ||
       ((moved || ageing) && since >= FMI_RETRY_MS)
     ) {
-      this.lastFetch = now;
+      this.lastFetch = mono;
       void p.update(position, now);
     }
+  }
+
+  /** The provider levels are read from: a timed one held back while the clock is off. */
+  private live(): WaterLevelProvider | undefined {
+    return this.provider && this.held(this.provider);
+  }
+
+  private held(p: WaterLevelProvider): WaterLevelProvider {
+    const off = p.timed ? this.clockOff?.() : undefined;
+    return off === undefined ? p : heldBack(p, off);
   }
 
   stop(): void {
@@ -157,9 +182,11 @@ export class WaterLevelService {
    * The levels of `region` itself, for a plan over it (plan §4.5): a planned route takes the
    * level of the water it crosses, not the vessel's. With FMI, its forecast is asked at the
    * points of `areaPoints(region)`, those held and fresh not again, and the region's level is
-   * the lowest of them for depth and the highest for clearances, at every position. Points FMI
-   * has no forecast for are left out; with none, or a region too large to ask, the level is the
-   * fallback at chart datum, marked, never the vessel's. Resolves once the forecasts are in,
+   * the lowest of them for depth and the highest for clearances, at every position. Only points
+   * FMI refused (it has no forecast there) are left out: a point it did not answer, or whose
+   * forecast is stale, keeps the region on the fallback, marked, never on the other points'
+   * level. With no point left, or a region too large to ask, the level is the fallback at chart
+   * datum, marked, never the vessel's. Resolves once the forecasts are in,
    * each within the request's timeout. Undefined for a source whose level does not depend on
    * position: its levels serve the region as they are.
    */
@@ -169,7 +196,7 @@ export class WaterLevelService {
     }
     const points = areaPoints(region);
     const sources = points === undefined || this.stopped ? [] : await this.forecastsAt(points, now);
-    const held = sources.filter((s) => usable(s, now));
+    const held = sources.filter((s) => !s.refused());
     const why =
       points === undefined
         ? "the planned region is too large for the water-level forecast"
@@ -178,13 +205,14 @@ export class WaterLevelService {
     const high = regionProvider(held, "high", why);
     const intervals = new IntervalLevels();
     const uses = (cells?: readonly CellInfo[]): DatumUse[] => this.usesOf(cells);
+    const live = (p: WaterLevelProvider): WaterLevelProvider => this.held(p);
     return {
       over: (start, end, at, cells) =>
-        intervals.lowest(low, uses(cells), undefined, start, end, at),
+        intervals.lowest(live(low), uses(cells), undefined, start, end, at),
       highest: (start, end, at, cells) =>
-        intervals.highest(high, uses(cells), undefined, start, end, at),
+        intervals.highest(live(high), uses(cells), undefined, start, end, at),
       plan(pick, cells) {
-        const state = (pick === "low" ? low : high).state?.();
+        const state = live(pick === "low" ? low : high).state?.();
         return state && { pick, provider: state, datums: uses(cells), positional: false };
       }
     };
@@ -202,9 +230,10 @@ export class WaterLevelService {
       // Last asked, last out: the map keeps its order of insertion.
       this.areas.delete(key);
       this.areas.set(key, a);
-      const age = now - (a.source.health().lastUpdate ?? -Infinity);
-      if (age >= due && now - a.asked >= FMI_RETRY_MS) {
-        a.asked = now;
+      const age = ageOf(a.source.health().lastUpdate ?? -Infinity, now);
+      const mono = this.mono();
+      if (age >= due && mono - a.asked >= FMI_RETRY_MS) {
+        a.asked = mono;
         void a.source.update(p, now);
         asked.push([a.source, p]);
       }
@@ -231,7 +260,7 @@ export class WaterLevelService {
 
   /** The level the engine applies now. */
   now(position: LonLat | undefined, now: number): WaterLevel {
-    return resolveWaterLevel(this.provider, this.datums, position, now, now);
+    return resolveWaterLevel(this.live(), this.datums, position, now, now);
   }
 
   /**
@@ -270,8 +299,9 @@ export class WaterLevelService {
    * its data.
    */
   plan(pick: "low" | "high", cells?: readonly CellInfo[]): LevelPlan | undefined {
-    const state = this.provider?.state?.();
-    if (this.provider && !state) {
+    const p = this.live();
+    const state = p?.state?.();
+    if (p && !state) {
       return undefined;
     }
     return {
@@ -283,7 +313,7 @@ export class WaterLevelService {
   }
 
   private source(): LevelSource {
-    return { provider: this.provider, intervals: this.intervals };
+    return { provider: this.live(), intervals: this.intervals };
   }
 
   private usesOf(cells: readonly CellInfo[] | undefined): DatumUse[] {
@@ -322,7 +352,7 @@ export class WaterLevelService {
     return {
       source: this.config.waterLevel.source,
       applied: this.now(position, now),
-      health: this.provider?.health(now),
+      health: this.live()?.health(now),
       datums: this.datums
     };
   }

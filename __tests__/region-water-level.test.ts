@@ -65,10 +65,17 @@ function fmi(cm: (p: LonLat) => number | undefined, asked: LonLat[] = []): Fetch
   };
 }
 
+/** The services' monotonic clock, ms; `at` moves it with the wall time a test passes. */
+let mono = NOW;
+const at = (t: number): number => (mono = t);
+beforeEach(() => {
+  mono = NOW;
+});
+
 /** A service on FMI with the vessel's forecast fetched at Pargas. */
 async function service(fetch: FetchLike, interval = 600): Promise<WaterLevelService> {
   const config = parseConfig({ waterLevel: { source: "fmi", updateInterval: interval } });
-  const s = new WaterLevelService(config, index, fetch);
+  const s = new WaterLevelService(config, index, fetch, () => mono);
   s.refresh(PARGAS, NOW);
   for (let i = 0; i < 5; i++) {
     await new Promise((r) => setImmediate(r));
@@ -159,6 +166,49 @@ describe("a planned region's water level", () => {
     expect(low?.degraded).toBeUndefined();
   });
 
+  test("a point FMI does not answer twice is the marked fallback, not the other points' level", async () => {
+    const answering = fmi((p) => (p[1] < 60.3 ? 10 : 30));
+    const north: FetchLike = (url, init) => {
+      const p = askedAt(url);
+      return p && p[1] > 60.3
+        ? Promise.reject(new DOMException("The operation timed out", "TimeoutError"))
+        : answering(url, init);
+    };
+    const s = await service(north);
+    const levels = await s.area([24.9, 60.2, 25.1, 60.4], NOW);
+    const low = levels?.over(NOW, NOW + HOUR, NOW);
+    expect(low).toMatchObject({ h: 0, source: "fallback" });
+    expect(low?.degraded).toMatch(/a point of the planned region/);
+    expect(levels?.highest(NOW, NOW + HOUR, NOW).degraded).toBeDefined();
+  });
+
+  test("a point whose forecast went stale is the marked fallback, not the other points' level", async () => {
+    let lost = false;
+    const asked: LonLat[] = [];
+    const failed: LonLat[] = [];
+    const answering = fmi((p) => (p[1] < 60.3 ? 10 : 30), asked);
+    const later: FetchLike = (url, init) => {
+      const p = askedAt(url);
+      if (lost && p && p[1] > 60.3) {
+        failed.push(p);
+        return Promise.reject(new DOMException("The operation timed out", "TimeoutError"));
+      }
+      return answering(url, init);
+    };
+    const s = await service(later);
+    const region: [number, number, number, number] = [24.9, 60.2, 25.1, 60.4];
+    expect((await s.area(region, NOW))?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
+    lost = true;
+    asked.length = 0;
+    const t = NOW + 40 * 60_000;
+    const low = (await s.area(region, at(t)))?.over(t, t + HOUR, t);
+    // The southern point refreshed; the northern one did not, and is 40 min old.
+    expect(asked.some((p) => p[1] < 60.3)).toBe(true);
+    expect(failed.length).toBeGreaterThan(0);
+    expect(low).toMatchObject({ h: 0, source: "fallback" });
+    expect(low?.degraded).toMatch(/min old/);
+  });
+
   test("with no forecast in the region is chart datum, marked, never the vessel's level", async () => {
     // The vessel's water stands 40 cm under mean water; Helsinki has no forecast.
     const s = await service(fmi((p) => (west(p) ? -40 : undefined)));
@@ -184,9 +234,9 @@ describe("a planned region's water level", () => {
     );
     asked.length = 0;
     await s.area(HELSINKI, NOW);
-    await s.area(HELSINKI, NOW + 5 * 60_000);
+    await s.area(HELSINKI, at(NOW + 5 * 60_000));
     expect(asked).toHaveLength(1);
-    await s.area(HELSINKI, NOW + 11 * 60_000);
+    await s.area(HELSINKI, at(NOW + 11 * 60_000));
     expect(asked).toHaveLength(2);
   });
 
@@ -236,7 +286,7 @@ describe("a planned region's water level", () => {
     const first = await s.area(HELSINKI, NOW);
     expect(first?.over(NOW, NOW + HOUR, NOW).h).toBeCloseTo(0.1);
     cm = 50;
-    await s.area(HELSINKI, NOW + 11 * 60_000);
+    await s.area(HELSINKI, at(NOW + 11 * 60_000));
     // The same sources serve the first region: it reads the forecast as it is now.
     expect(first?.over(NOW + HOUR, NOW + 2 * HOUR, NOW + 11 * 60_000).h).toBeCloseTo(0.5);
   });

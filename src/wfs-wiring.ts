@@ -20,7 +20,7 @@ import { isAdvisorySource } from "./ingest/advisory";
 import { startLivechart } from "./livechart-service";
 import { cellsNear } from "./livechart/rebind";
 import type { FetchLike } from "./model/fmi";
-import type { Clock } from "./monitor";
+import type { Clock } from "./clock";
 import type { ChartIndex } from "./spatial/chart-index";
 import { autoCapKm } from "./box-sizing";
 import type { BoxWarmer, WarmJob, Warming } from "./cell-warm";

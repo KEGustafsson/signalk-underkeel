@@ -11,7 +11,8 @@ import type { PluginConfig } from "./config";
 import { parseConfig } from "./config";
 import type { EngineStatus } from "./foundation/state";
 import type { IndexLoad } from "./index-loader";
-import type { Clock, Monitor } from "./monitor";
+import type { Clock } from "./clock";
+import type { Monitor } from "./monitor";
 import type { CellInfo } from "./ingest/cells";
 import type { LevelPlan } from "./model/level-plan";
 import { planned } from "./model/level-plan";
@@ -149,7 +150,8 @@ export function apiFor(
     config: s.config ?? parseConfig({}),
     vessel: () => s.monitor?.vessel(),
     levelRegimes: () => s.monitor?.levelRegimes() ?? { inside: CHART_DATUM },
-    waveHeight: () => s.monitor?.nav.waveHeight?.value,
+    // As the look-ahead takes it: a stale wave height counts as missing.
+    waveHeight: () => s.monitor?.waveHeight(),
     tileChanges,
     tileCache
   });

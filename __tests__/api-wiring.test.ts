@@ -1,5 +1,5 @@
 import { routeDepsFor, type PluginState } from "../src/api-wiring";
-import type { Clock } from "../src/monitor";
+import type { Clock } from "../src/clock";
 import { parseConfig } from "../src/config";
 
 /** The route services' water levels before the plugin's monitor runs. */

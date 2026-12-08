@@ -298,7 +298,15 @@ recovered index is not rebuilt at the berth. A `cellsDir` that exists but holds 
 while the index in use or the catalogue saved in `indexDir` holds S-57 cells (`cellsMissing`) is
 read as an unmounted drive, whose mount point stays as an empty directory: a start loads the
 saved index with the reason "no S-57 cell found in <cellsDir>; using the saved index", as for
-a missing directory, and a refresh fails and keeps the index in use, also with no index in use
+a missing directory. A saved index of an older index version, or with a damaged header, is
+not loaded so: its depths may be in feet and its overhead objects not held across their water;
+the reason names both facts ("the saved index is from an older index version or its header is
+damaged, and <cellsDir> not found; mount the charts so it can be rebuilt"), or, with no source
+set, asks for a charts provider. A refusal that holds whatever the index's version, advisory
+depths whose source is off or an ENC source dropped, is given first and names only that.
+Every path that
+loads a saved index without a build asks one predicate (`savedMatches` in `index-source.ts`).
+A refresh fails and keeps the index in use, also with no index in use
 or one of WFS depths alone; with no index in use the failure is the published reason. Taking
 the empty directory at face value would replace an index of charted hazards with WFS depths
 alone, or drop it. A saved WFS cell whose DSID no longer reads, or that is missing, is left out
@@ -481,6 +489,21 @@ to fill gaps. A cell's band is the third character of its name, else its `DSID_I
 carry navigational purpose 7 in both, outside 1–6; Rijkswaterstaat's, at 1:2 000, are
 berthing. A cell with none of the three is rejected (issue #50).
 
+**Units (decision, 2026-12-07, invariant 1).** A cell's depths and heights are read in the units
+its DSID states (`DSPM_DUNI`, `DSPM_HUNI`; absent, metres) and converted to metres before any
+feature is parsed (`ingest/cell-reader.ts`): depths (`DRVAL1`, `DRVAL2`, `VALSOU`, `DEPTH`,
+`VALDCO` and a sounding's third coordinate) in feet (3) or fathoms and fractions (4), heights
+(`VERCLR`, `VERCCL`, `VERCSA`, `VERCOP`, `HEIGHT`, `ELEVAT`) in feet (2). A cell in fathoms and
+feet (DUNI 2), or in units S-57 does not list, is refused with the reason: read as fathoms such a
+value can be deeper than charted. `SOUACC`, in depth units too, is converted from fathoms and
+left as given in feet, where read as metres it is wider than stated. A cell with an `M_UNIT`
+area whose `DUNITS` or `HUNITS` differ from the DSID's is refused with the reason: the
+cell-wide conversion would read that area in the wrong units. A saved index of an older
+version is not reused by a build (`build-reuse.ts`), so cells saved before the conversion are
+read again. An ENC
+states metres; the cells directory takes any S-57 file, and before, a cell in feet read 3.3
+times too deep and its bridges 3.3 times too high.
+
 **Advisory rank (decision, 2026-11-27, invariant 1).** Precedence is decided by rank, not band:
 an ENC cell ranks by its band, an advisory cell (the Traficom WFS, Open Data Charts) below
 every band. Where any ENC cell covers a tile, band-1 overview cells included, the advisory
@@ -567,6 +590,19 @@ whatever the thread count, and only one neighbourhood's features are held per th
    are then taken without distance tests.
 
 Expected cost is about 50 to 300 cell visits per look-ahead footprint.
+
+**Decision (footprint winding, 2026-12-07, invariant 1).** A footprint holds a point by the
+non-zero winding rule (`inEdges` with `nonZero`, laid out by `measureGeom`; the corners of
+`measuredRectWithin` go through the same edges). By the even-odd rule a tile wholly inside the
+part of a ring that is wound twice (a ring traced twice, a lasso whose inner loop turns the
+same way) read as outside: `POST /query` with such a ring over a 1 m shoal in a 30 m basin
+answered 30 m and P 0. For a simple ring the two rules give the same answer from the same
+crossings. The chart's own areas stay even-odd at build (`inRing`, `polygon-index.ts`,
+`geomRectDistance`), so the pyramid is unchanged. `POST /query` and acknowledged polygons
+refuse a ring that crosses, touches or runs back along itself (`ringSelfIntersects`, tested in
+Mercator, where the footprint's edges are straight). The look-ahead and the route check build
+convex rings and are not affected. Test: `__tests__/spatial/footprint-winding.property.test.ts`
+(a ring wound twice is never deeper or less risky than once).
 
 **Chart position in the query.** A charted object may lie off its drawn position by the
 accuracy of its source. Depth areas and lines are not widened when the pyramid is built, and
@@ -908,8 +944,17 @@ and `h = 0` would then assume more water than was last observed.
 - `signalk-tide` reads `heightNow`, `heightLow` and `timeLow`. `heightNow` applies for 5 min
   after the reading; after that the tide may be falling, so the lower of `heightNow` and
   `heightLow` applies until 6 h past `timeLow`, when the next flood has turned. Without
-  `timeLow` that bound ends 6 h after the reading, since the low may be due at once. Without
+  `timeLow` that bound ends 6 h after `heightLow` was read, since the low may be due at once;
+  a renewed `heightNow` does not extend it. Without
   `heightLow`, or past the bound, there is no level and the engine falls back.
+- What passes overhead takes a provider's bound from above (`highAt`; decision, 2026-12-07):
+  `signalk-tide` reads `heightHigh` and `timeHigh` too, and gives `heightNow` within its 5 min,
+  then the higher of `heightNow` and `heightHigh` until 6 h past `timeHigh`, or without `timeHigh`
+  6 h after `heightHigh` was read. Without `heightHigh`,
+  or past the bound, it gives no value, so the highest water is degraded and a clearance is held
+  to the 2 m of an unknown rise. Before, `highestWaterLevel` read `levelAt`, the lower bound, and
+  took the next low water as the highest: with heightNow 0.5 m and heightLow 0.3 m it gave 0.3 m.
+  FMI and manual levels are estimates and serve both ways.
 - Route checks take the lowest level over each leg's ETA interval at both of its ends, sampled
   every 10 minutes and at every FMI forecast point inside it. FMI answers only within 30 km of
   the point its forecast was fetched for, so a leg farther from the vessel gets the chart-datum
@@ -935,6 +980,11 @@ and `h = 0` would then assume more water than was last observed.
   request FMI does not answer (a timeout, a dropped connection) is made once more before the
   plan goes on: the first after a start took 11 s of the 15 s timeout on the running server,
   and a region whose request timed out was at chart datum for the next minute.
+  Only a point FMI refused is left out (decision, 2026-12-07, invariant 3): a point whose
+  request went unanswered twice, or whose forecast is over 30 minutes old with a failed refresh,
+  stays in the region with no level, so the region falls back, marked, with the point's reason.
+  Before, such a point was dropped and the region took the other points' level, possibly from a
+  point 30 km or more from the route.
   With no point answering, or a region over 48 cells, the region has no level: chart datum
   with σ 0.3 m, marked `WATER_LEVEL_FALLBACK`, never the vessel's last level. A source whose
   level does not depend on position (manual, Signal K tide, none) serves a region as it is.
@@ -1011,6 +1061,12 @@ with plugin configuration overriding.
 Decision (configuration v2, safety invariant 2): the boat is its keel's lowest point. The wave
 allowance only adds depth and stays automatic.
 
+Decision (stale wave height, 2026-12-07, invariant 3): a measured wave height older than
+`staleAfter` is not applied as measured. It counts as missing, as before any wave height
+arrives: W = 0 with σ 0 in the look-ahead, the UKC tiles and `POST /query`. A `normal` state then
+carries the reason "wave height stale: no wave allowance applied", as it carries "low speed".
+Before, the last wave height held for ever.
+
 Decided, removing heel (settings `keel` and `heelTable` gone, their saved values ignored): heel
 was the one term that could lower the draft, and its credit assumed the boat stays heeled across
 the look-ahead, which a tack, a bear-away or dropped sails ends; upright the keel is at its
@@ -1057,6 +1113,14 @@ P   = Φ(−UKC / σ)                                            // P(UKC < 0)
 | `alert`  | P ≥ 1 % and TTS > 120 s                                              |
 | `warn`   | P ≥ 5 % and TTS ≤ 120 s, or `NO_COVERAGE` ahead                      |
 | `alarm`  | P ≥ 20 % and TTS ≤ 60 s, or deterministic UKC < 0 at P50 within 30 s |
+
+**Decision (NaN fails closed, 2026-12-07, invariants 2 and 3).** Every status and class test
+reads P through `reaches(risk, level)`, which is `!(risk < level)` (`foundation/stats.ts`): a
+NaN P or a NaN level is `fail`, `danger` or at least `alert`, never `ok`, `clear` or `normal`.
+P(UKC < 0) of a NaN mean or σ is 1, and `thresholdDepth` and `sigmaExtra`, through which every
+scoring is set up, throw a RangeError on a non-finite result. No input that reaches a NaN was
+found; with `risk >= level` one would have read `ok`. Test:
+`__tests__/engine/nan-classifiers.property.test.ts`.
 
 **Warning styles (configuration v2).** The thresholds, the warn and alarm windows and the
 look-ahead distance come from a warning style; each expert value set overrides its field alone.
@@ -1268,6 +1332,51 @@ suppressing.
 **Stale data.** If position is older than 10 s, the state becomes `UNKNOWN` and the plugin
 raises a `notifications.navigation.underKeel` alert with the message "UKC monitoring
 degraded: position stale". It never reports `normal` on stale input.
+
+**Decision (tick containment, 2026-12-07, invariant 3).** A throw while a tick decides its state
+(evaluation, hysteresis, acknowledgements, the chart box's reason) publishes `unknown` with the
+reason "internal error: <message>", the notification as `alert`, and `app.error` once per
+distinct message; the 1 Hz interval keeps running. The state values and the notification are
+sent first; the integrity and grounding notifications, the envelope and its `rev`, the escape
+search, the plugin status and the after-tick watchers (pilotage) follow, each under its own
+guard, so display or advisory code cannot hold an alarm back. A watcher of a Signal K path
+that throws keeps no input from being recorded, and an FMI update never rejects (a throw is
+the source's error). Before, a throw left `navigation.underKeel.state` and the notification at
+their last values, possibly `normal`. A throw while the index found at start is handed over (the
+monitor, the living chart, the WFS box) leaves the engine `off` with the reason "chart index
+failed: …"; before, it was an unhandled rejection, which ends a Node server. Hysteresis and the
+escape search take a failed tick as published: hysteresis as an `unknown` gap, so a higher state
+on the next scored tick passes at once, and the escape search as idle, so its heading is cleared
+and a queued search dropped.
+
+**Decision (clock, 2026-12-07, invariants 3 and 5).** Two clocks, `Clock.now` (wall) and
+`Clock.monotonic` (`foundation/time.ts`):
+
+- Wall time dates data: Signal K timestamps, forecasts, tide readings, expiries. Every age of
+  wall-dated data goes through `ageOf`, which reads a time more than 5 s after now as infinitely
+  old: after the clock steps back, a fix, wave height, tide reading or forecast held with a time
+  more than 5 s ahead of it is stale while it is, and then ages as usual. Before, such an age was
+  negative and counted as fresh for the size of the step. A Signal K timestamp more than 5 s ahead
+  of the clock is replaced by the time of receipt when the delta arrives (`sampleTime`).
+- Monotonic time spaces what the plugin times itself: keep-alives of the published values, the
+  notification and status repeats, the escape search's spacing and tick timing, the FMI fetch
+  interval and retries, the block cache's read retry, the pilotage route retry, and the grounding
+  detector's gear-change quiet period and the time moving again before its alarm clears. Before,
+  a step back held these for the size of the step, and the gear-change quiet period ended at once.
+- `navigation.datetime` (GNSS time) is subscribed. Its last value is carried on the monotonic
+  clock; while the system clock differs from it by more than 60 s, a timed level (FMI, a
+  planned region's FMI points, the Signal K tide) is held back (`heldBack`): the level is the
+  marked fallback with the reason "system clock N s ahead of/behind GNSS time
+  (navigation.datetime)", on the request thread too. A manual level is not timed. Before the
+  first `navigation.datetime` nothing is checked. GNSS time is taken only from a live
+  receiver: a value that advanced from the one before by the monotonic time between their
+  arrivals, within 2 s. The server replays its last value on subscribe, and from a receiver
+  that has stopped that value is old, not GNSS time now; it is one delivery and does not
+  advance. Its age cannot tell it apart: with the system clock running ahead, a live value looks
+  as old. Reason: a Raspberry Pi without a real-time
+  clock or time sync boots on a stale clock, and a forecast or tide feed then gives the level
+  of another time with no mark. A receiver with a wrong date makes the level the fallback;
+  that is the cautious side.
 
 ### 4.9 Optional: actual-grounding detector
 
@@ -1562,7 +1671,12 @@ session whose `segment(a, b, window?)` is `checkLeg` at the window's lowest wate
 then never riskier than the box. A box over 25 km² with its buffer, or a leg whose corridor is,
 throws RangeError: their queries run without a pause and cost about their area. A session's
 speed, cross-track limit, probability and draft are held to the `/route-check` bounds before it
-starts (400), so a non-finite probability can never pass every leg. The session counts the work
+starts (400), so a non-finite probability can never pass every leg. A query's `window` throws
+RangeError when it is not finite, ends before it starts or reaches outside the session's
+departure..until (decision, 2026-12-07, invariants 2 and 3): over a reversed window the lowest
+level was the lower of its two ends, so a trough between them was missed, and outside the
+session's window the region's level was not planned for. The planner's arrival windows
+(`plan/timing.ts` `arrivalWindow`) are clamped into departure..until. The session counts the work
 its queries do. `defaults()` gives the route check's speed, cross-track limit and probability,
 the hull's half-beam (`planningBuffer`) and, while the vessel has one, the `draft` a session
 without its own takes (the configured draft, else Signal K `design.draft.maximum`), so a planner
@@ -1581,12 +1695,37 @@ request thread).
 **Rules besides depth** (the planner's R4). Decision: the route check, not the planner, holds a
 leg to what passes overhead and to the hard rules of the areas it crosses, so a planner's legs
 keep their statuses from the check (its invariants 1 and 4). Each cell's `BRIDGE`, `CBLOHD`,
-`PIPOHD`, `RESARE` and `TSSLPT` objects are read beside its depth features
+`PIPOHD`, `CONVYR` (conveyors and aerial cableways, from 2026-12-07), `RESARE` and `TSSLPT`
+objects are read beside its depth features
 (`src/ingest/rule-features.ts`) and kept apart from them, in the index's `rules.json` with a grid
 lookup (`src/spatial/rules.ts`), through every build path the hazards take (survey, reuse, region
 builds, the build process's hand-over). An index saved before `rules.json` is not current and is
 rebuilt, never read as one with no bridges. `src/engine/rule-check.ts` judges every corridor a
 route check, a box or a leg queries, and its status can only worsen the depth status:
+
+**Decision (overhead span, 2026-12-07, the planner's invariant 4).** An overhead object is held
+across the water it spans, for every chart source, at index build where land is known
+(`src/spatial/overhead-span.ts`, `RULES_VERSION` 5): an overhead line (`BRIDGE`, `CBLOHD`,
+`PIPOHD`, `CONVYR`) whose end lies in water is extended along its end segment until it reaches a
+land tile or leaves the chart coverage, at most 2 km per end. A point in water, or a polygon whose
+every vertex lies in water, becomes the water seen from its centre along 32 rays, each reaching
+land, the coverage edge or 2 km, and none shorter than the object's own extent over
+cos(π/32), so the chords between ray ends keep the object inside. A line end, a
+point or a vertex on land or outside the coverage is left as drawn, so an ENC bridge that ends on
+land is unchanged. Water past ±180° is read on the far side, and a spanned object is cut there as
+at ingest. A spanned object keeps its charted geometry (`drawn`); a build that takes rules from
+a saved index spans them again from it, so a line is never extended twice. Water is a pyramid tile with a finite depth and no `NO_COVERAGE`; a tile whose
+block is not loaded is not water, so it stops a span. `checkRules` stays a plain geometry test.
+Reason: the FTIA bridge is drawn as a 100 m stub across the navigation line under it, or a 50 m
+disk off any line (`ingest/ftia-clearances.ts`, the contract both repositories test against), and
+a leg more than 50 m off the line met no clearance: on the Helsinki Open Data Charts index
+(`idx-odc-hel`) a 60 m-mast leg 60–150 m beside 4 of its 60 bridge lines met none. An unknown
+span is taken wide, toward caution. Measured on four saved Open Data Charts indexes (Helsinki,
+Turku, Nauvo, Pargas–Korpo; 113 overhead objects, duplicates included): 66 lines extended, by a
+median of 109 m (Turku, Nauvo, Pargas–Korpo) and 194 m (Helsinki), at most 802 m, none to the
+2 km limit; afterwards no leg beside a bridge line met no clearance, at a cross-track limit of 0
+or 30 m, where 4, 1 and 2 bridges had such a leg before. A long span can hold a leg in a neighbouring
+channel that the bridge does not cross; land between them stops it.
 
 - **Clearance.** Only with an air height (the vessel's, or a request's or session's; the
   configured one holds when a request gives the draft of an otherwise unresolved vessel). A
@@ -1595,8 +1734,8 @@ route check, a box or a leg queries, and its status can only worsen the depth st
   rise above the clearance's datum, it must be at least the air height plus the air margin
   (`vessel.airMargin`, 0.5 m unless set, 0–10 m), else `fail`
   with `AIR_DRAFT`. The datum is the object's own `VERDAT`, else its cell's vertical datum; a
-  cell with datum areas of its own gives none. The rise is 0 above HAT (VERDAT 30) or the highest
-  water level (28), 0.5 m above a mean or spring high water datum (16, 17, 18, 20, 21, 29), and on
+  cell with datum areas of its own gives none. The rise is 0 above HAT (VERDAT 30), 0.5 m above a
+  high water datum (16, 17, 18, 20, 21, 28, 29), and on
   heights on the cell's sounding datum the highest water over the window above chart datum plus
   2σ (`highestWaterLevel`, each cell datum taken on its own, rounded up in the departure window).
   A clearance with no datum stated, the object's or its cell's, is held to that same highest
@@ -1612,6 +1751,12 @@ route check, a box or a leg queries, and its status can only worsen the depth st
   not known: it is taken as 2 m, so a clearance below the air height plus the margin plus 2 m is
   `unverified` with `CLEARANCE_UNKNOWN`, as is an object with no clearance, and a higher one
   passes marked `CLEARANCE_RISE_ASSUMED`, never silently.
+  Decision (high water datums, 2026-12-07): the 0.5 m rise above a high water datum is an
+  assumption no chart states, so a leg it passes is marked `CLEARANCE_RISE_ASSUMED` too (no
+  status changes); before it was `ok` with no flag. In macrotidal water the highest tide stands
+  more than 0.5 m above MHW. VERDAT 28 is S-57's higher high water large tide, a high water
+  datum, not a highest one: it takes the 0.5 m rise and the flag, where it took 0 before. The
+  0.5 m value stays: the cells carry nothing to bound it by.
 - **Restricted areas.** `RESTRN` 7 (entry prohibited) fails with `ENTRY_PROHIBITED`; 8 and 14 are
   named (`ENTRY_RESTRICTED`, `AREA_TO_BE_AVOIDED`) and change nothing.
 - **Traffic lanes.** A leg in a `TSSLPT` whose rhumb-line course, as the chart draws it, is within
@@ -1943,7 +2088,22 @@ On acknowledge, Freeboard POSTs to `/acks` with:
 - the heading is inside the sector;
 - the current water level is at least `h_ack − 0.05` and is not a fallback (a fallback level
   neither honours nor records an acknowledgement);
-- the current draft is no deeper than `T_ack`.
+- the current draft is no deeper than `T_ack`;
+- the water is no worse than acknowledged (below).
+
+**Decision (acknowledged risk, 2026-12-07, invariant 3).** An acknowledgement covers only the
+risk it acknowledged. An
+acknowledgement also records the tick's threshold depth (the depth at which the mean UKC is
+zero: draft, wave allowance and margin less the level) and the shallowest finite charted depth
+of its footprints, null when none had one. It covers a later tick only while that tick's
+threshold depth is at most 0.05 m higher and no risky footprint (at the alert level, or
+uncovered) has a charted depth more than 0.05 m shallower; land is always shallower, and with
+no charted depth recorded any charted depth is. A tick without a threshold depth is covered by
+none, and `POST /acks` answers 409 when the current tick has none. Reason: the level and draft
+conditions alone let an acknowledgement of a 3 m spot cover a 1 m spot, a living-chart sounding
+shallower than the chart, or a wave allowance that arrived later. An acknowledgement saved
+before this change records neither value; it is dropped on read and counted, the cautious
+choice, rather than read under the old rule.
 
 Suppression is published as `state: alert` with the message "acknowledged passage". It is
 never `normal`.

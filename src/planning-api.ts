@@ -70,7 +70,11 @@ export interface SessionParams {
 export interface Session {
   /** Corridor half-width: xteLimit + the hull's half-beam, metres. */
   readonly halfWidth: number;
-  /** Every point of the box with halfWidth around it, at the lowest level in the window. */
+  /**
+   * Every point of the box with halfWidth around it, at the lowest level in the window. A window
+   * that is not finite, ends before it starts or reaches outside departure..until throws
+   * RangeError, in `segment` too.
+   */
   box(sw: LonLat, ne: LonLat, window?: Window): Verdict;
   /**
    * The leg a → b, checked as /route-check checks a leg, over the window. A leg whose

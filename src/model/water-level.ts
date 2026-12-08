@@ -1,5 +1,6 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
+import { ageOf } from "../foundation/time";
 import type { DatumUse, LevelSeries } from "../ingest/datum";
 import type { ProviderState } from "./level-plan";
 import type { WaterLevel } from "./uncertainty";
@@ -41,7 +42,21 @@ export interface WaterLevelProvider {
    * "series": samples are above a named series and need each cell's datum.
    */
   readonly reference: "chart" | "series";
+  /**
+   * True when the levels are indexed by wall time (a forecast, a tide feed), so a wrong system
+   * clock gives the level of another time; `WaterLevelService` then holds them back.
+   */
+  readonly timed?: boolean;
+  /**
+   * The level at `t`: an estimate, or a bound from below where the source only knows that much
+   * (the Signal K tide's next low water). The look-ahead and every depth read take it.
+   */
   levelAt(position: LonLat | undefined, t: number, series: LevelSeries): LevelSample | undefined;
+  /**
+   * A bound from above on the level at `t`, for what passes overhead; undefined when the source
+   * cannot bound it. Absent, `levelAt` is an estimate that serves both ways.
+   */
+  highAt?(position: LonLat | undefined, t: number, series: LevelSeries): LevelSample | undefined;
   health(now: number): ProviderHealth;
   /**
    * Times in [start, end] where the level can turn, e.g. forecast points;
@@ -109,7 +124,13 @@ export interface TideState {
   sigma: number;
   now?: { h: number; at: number };
   low?: number;
+  /** When heightLow was read. */
+  lowRead?: number;
   timeLow?: number;
+  high?: number;
+  /** When heightHigh was read. */
+  highRead?: number;
+  timeHigh?: number;
 }
 
 /** heightNow stands for the level only this long after it was read. */
@@ -117,23 +138,38 @@ const TIDE_NOW_HOLD_MS = 5 * 60 * 1000;
 /**
  * The next low water bounds the level until the flood after it has turned:
  * about 6 h past timeLow on a semi-diurnal tide. Without timeLow the low may
- * be due at once, so the bound ends 6 h after the reading.
+ * be due at once, so the bound ends 6 h after heightLow was read, however often
+ * heightNow is renewed. The next high
+ * water bounds it from above for as long after timeHigh.
  */
 const TIDE_LOW_HOLD_MS = 6 * 3600 * 1000;
 
 /**
  * Reads `environment.tide.*` from whatever tide provider is installed in
- * Signal K. Only the current height and the next low water are published
- * there: heightNow holds for a few minutes, then the tide may be falling,
- * so the lower of heightNow and heightLow applies until six hours past the
- * next low water, and nothing is known after that.
+ * Signal K. Only the current height and the next low and high water are
+ * published there: heightNow holds for a few minutes, then the tide may be
+ * falling, so the lower of heightNow and heightLow applies until six hours
+ * past the next low water, and nothing is known after that. For what passes
+ * overhead (`highAt`) the higher of heightNow and heightHigh applies until six
+ * hours past the next high water; without heightHigh there is no bound.
  */
+/** A next-tide height and when it was read; none without the time. */
+function readingOf(
+  h: number | undefined,
+  at: number | undefined
+): { h: number; at: number } | undefined {
+  return h === undefined || at === undefined ? undefined : { h, at };
+}
+
 export class SignalKTideProvider implements WaterLevelProvider {
   readonly id = "signalk-tide";
   readonly reference = "chart";
+  readonly timed = true;
   private now?: { h: number; at: number };
-  private low?: number;
+  private low?: { h: number; at: number };
   private timeLow?: number;
+  private high?: { h: number; at: number };
+  private timeHigh?: number;
 
   constructor(private readonly sigma: number) {}
 
@@ -141,8 +177,10 @@ export class SignalKTideProvider implements WaterLevelProvider {
   static of(state: TideState): SignalKTideProvider {
     const p = new SignalKTideProvider(state.sigma);
     p.now = state.now && { ...state.now };
-    p.low = state.low;
+    p.low = readingOf(state.low, state.lowRead);
     p.timeLow = state.timeLow;
+    p.high = readingOf(state.high, state.highRead);
+    p.timeHigh = state.timeHigh;
     return p;
   }
 
@@ -151,8 +189,10 @@ export class SignalKTideProvider implements WaterLevelProvider {
       kind: "signalk-tide",
       sigma: this.sigma,
       ...(this.now && { now: { ...this.now } }),
-      ...(this.low !== undefined && { low: this.low }),
-      ...(this.timeLow !== undefined && { timeLow: this.timeLow })
+      ...(this.low && { low: this.low.h, lowRead: this.low.at }),
+      ...(this.timeLow !== undefined && { timeLow: this.timeLow }),
+      ...(this.high && { high: this.high.h, highRead: this.high.at }),
+      ...(this.timeHigh !== undefined && { timeHigh: this.timeHigh })
     };
   }
 
@@ -164,29 +204,52 @@ export class SignalKTideProvider implements WaterLevelProvider {
       return true;
     }
     if (path === "environment.tide.heightLow") {
-      this.low = h;
+      this.low = h === undefined ? undefined : { h, at };
       return true;
     }
     if (path === "environment.tide.timeLow") {
-      const t = typeof value === "string" ? Date.parse(value) : NaN;
-      this.timeLow = Number.isFinite(t) ? t : undefined;
+      this.timeLow = timeOf(value);
+      return true;
+    }
+    if (path === "environment.tide.heightHigh") {
+      this.high = h === undefined ? undefined : { h, at };
+      return true;
+    }
+    if (path === "environment.tide.timeHigh") {
+      this.timeHigh = timeOf(value);
       return true;
     }
     return false;
   }
 
   levelAt(_position: LonLat | undefined, t: number): LevelSample | undefined {
+    return this.bound(t, this.low, this.timeLow, Math.min);
+  }
+
+  highAt(_position: LonLat | undefined, t: number): LevelSample | undefined {
+    return this.bound(t, this.high, this.timeHigh, Math.max);
+  }
+
+  /**
+   * heightNow within the hold, then `pick` of it and the next tide until 6 h past its time `at`,
+   * or past when it was read.
+   */
+  private bound(
+    t: number,
+    next: { h: number; at: number } | undefined,
+    at: number | undefined,
+    pick: (a: number, b: number) => number
+  ): LevelSample | undefined {
     if (!this.now) {
       return undefined;
     }
     if (t - this.now.at <= TIDE_NOW_HOLD_MS) {
       return { h: this.now.h, sigma: this.sigma, source: "signalk-tide" };
     }
-    const until = (this.timeLow ?? this.now.at) + TIDE_LOW_HOLD_MS;
-    if (this.low === undefined || t > until) {
+    if (!next || t > (at ?? next.at) + TIDE_LOW_HOLD_MS) {
       return undefined;
     }
-    return { h: Math.min(this.now.h, this.low), sigma: this.sigma, source: "signalk-tide" };
+    return { h: pick(this.now.h, next.h), sigma: this.sigma, source: "signalk-tide" };
   }
 
   health(): ProviderHealth {
@@ -194,6 +257,59 @@ export class SignalKTideProvider implements WaterLevelProvider {
       ? { ok: true, lastUpdate: this.now.at }
       : { ok: false, message: "no environment.tide.heightNow received" };
   }
+}
+
+function timeOf(value: unknown): number | undefined {
+  const t = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(t) ? t : undefined;
+}
+
+/** Which bound of the level a reading takes: `levelAt` (depth) or `highAt` (overhead). */
+export type LevelBound = "low" | "high";
+
+function read(
+  p: WaterLevelProvider,
+  position: LonLat | undefined,
+  t: number,
+  series: LevelSeries,
+  bound: LevelBound
+): LevelSample | undefined {
+  return bound === "high" && p.highAt
+    ? p.highAt(position, t, series)
+    : p.levelAt(position, t, series);
+}
+
+/** What a `heldBack` provider holds (`ProviderState`): the reason and the held provider's data. */
+export interface HeldState {
+  kind: "held";
+  reason: string;
+  of: ProviderState;
+}
+
+/**
+ * `p` with its data held back for `reason`: its health is never ok, so every level read through
+ * it is the marked fallback, at no more than the last level `p` gave. Its state carries the
+ * reason, so the request thread holds the data back too.
+ */
+export function heldBack(p: WaterLevelProvider, reason: string): WaterLevelProvider {
+  return {
+    id: p.id,
+    reference: p.reference,
+    timed: p.timed,
+    levelAt: (position, t, series) => p.levelAt(position, t, series),
+    ...(p.highAt && {
+      highAt: (position: LonLat | undefined, t: number, series: LevelSeries) =>
+        p.highAt?.(position, t, series)
+    }),
+    health: (now) => ({ ok: false, lastUpdate: p.health(now).lastUpdate, message: reason }),
+    ...(p.knots && { knots: (start: number, end: number) => p.knots?.(start, end) ?? [] }),
+    ...(p.reach && { reach: () => p.reach?.() }),
+    ...(p.revision && { revision: () => p.revision?.() ?? 0 }),
+    state(): HeldState | undefined {
+      const of = p.state?.();
+      return of && { kind: "held", reason, of };
+    }
+  };
 }
 
 /** Why the provider cannot be used now, or undefined when it can. */
@@ -205,7 +321,10 @@ function unusable(p: WaterLevelProvider, now: number): string | undefined {
   if (health.lastUpdate === undefined) {
     return `water level from ${p.id}: no data`;
   }
-  const age = now - health.lastUpdate;
+  const age = ageOf(health.lastUpdate, now);
+  if (age === Infinity) {
+    return `water level from ${p.id} is dated after the system clock`;
+  }
   if (age > STALE_AFTER_MS) {
     return `water level from ${p.id} is ${Math.round(age / 60000)} min old`;
   }
@@ -232,15 +351,16 @@ function noValue(
   return `${from}: no ${series === undefined ? "" : `${series} `}value for ${iso(t)}`;
 }
 
-/** The level at `t`, or why there is none. */
+/** The level at `t` by `bound`, or why there is none. */
 function sampleAt(
   p: WaterLevelProvider,
   uses: readonly DatumUse[],
   position: LonLat | undefined,
-  t: number
+  t: number,
+  bound: LevelBound = "low"
 ): WaterLevel | string {
   if (p.reference === "chart") {
-    const s = p.levelAt(position, t, "mw");
+    const s = read(p, position, t, "mw", bound);
     return s ? { ...s } : noValue(p, position, t);
   }
   // Cells on different datums share one level: take the lowest and the
@@ -248,7 +368,7 @@ function sampleAt(
   let out: WaterLevel | undefined;
   const unknown: string[] = [];
   for (const use of uses) {
-    const s = p.levelAt(position, t, use.series);
+    const s = read(p, position, t, use.series, bound);
     if (!s) {
       return noValue(p, position, t, use.series);
     }
@@ -347,12 +467,13 @@ export function resolveWaterLevel(
   uses: readonly DatumUse[],
   position: LonLat | undefined,
   t: number,
-  now: number
+  now: number,
+  bound: LevelBound = "low"
 ): WaterLevel {
   if (!p) {
     return noSource(uses);
   }
-  const wl = unusable(p, now) ?? sampleAt(p, uses, position, t);
+  const wl = unusable(p, now) ?? sampleAt(p, uses, position, t, bound);
   return typeof wl === "string" ? fallback(wl, lastLevel(p, uses, now)) : wl;
 }
 
@@ -409,7 +530,8 @@ export function higherLevel(a: WaterLevel | undefined, b: WaterLevel): WaterLeve
 
 /**
  * The highest level, with the widest σ, over [start, end], each cell datum taken on its own,
- * for what passes overhead: a bridge's clearance shrinks as the water rises. Any fallback
+ * for what passes overhead: a bridge's clearance shrinks as the water rises. Each sample is the
+ * provider's bound from above (`highAt`) where it gives one. Any fallback
  * makes the result degraded, and a degraded level is no bound on the water: a fallback stands
  * at chart datum or below the source's last level.
  */
@@ -429,7 +551,7 @@ export function highestWaterLevel(
   let out: WaterLevel | undefined;
   for (const t of sampleTimes(p, start, end)) {
     for (const use of each) {
-      out = higherLevel(out, resolveWaterLevel(p, use, position, t, now));
+      out = higherLevel(out, resolveWaterLevel(p, use, position, t, now, "high"));
     }
   }
   return out as WaterLevel;

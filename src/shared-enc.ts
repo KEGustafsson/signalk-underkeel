@@ -1,6 +1,6 @@
 import path from "path";
 import type { PluginConfig } from "./config";
-import type { Clock } from "./monitor";
+import type { Clock } from "./clock";
 
 /**
  * ENC cells shared by signalk-charts-provider-simple. Its ENC store keeps the

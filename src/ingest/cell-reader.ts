@@ -109,6 +109,116 @@ export function cellInfoFrom(
   return areas.size > 0 ? { ...info, datumAreas: [...areas].sort((a, b) => a - b) } : info;
 }
 
+/**
+ * Metres per unit of the cell's depths, by `DSPM_DUNI`: 1 metres, 3 feet, 4 fathoms and
+ * fractions. 2, fathoms and feet in one value, is refused: read as fathoms it can be too deep
+ * where the feet are written as tenths.
+ */
+const DEPTH_UNITS: ReadonlyMap<number, number> = new Map([
+  [1, 1],
+  [3, 0.3048],
+  [4, 1.8288]
+]);
+/** Metres per unit of the cell's heights, by `DSPM_HUNI`: 1 metres, 2 feet. */
+const HEIGHT_UNITS: ReadonlyMap<number, number> = new Map([
+  [1, 1],
+  [2, 0.3048]
+]);
+/** Attributes in the cell's depth units. */
+const DEPTH_ATTRIBUTES = ["DRVAL1", "DRVAL2", "VALSOU", "DEPTH", "VALDCO"] as const;
+/**
+ * The sounding accuracy, also in depth units: converted from fathoms, and left as given in feet,
+ * where read as metres it is wider than stated, never narrower.
+ */
+const ACCURACY_ATTRIBUTE = "SOUACC";
+/** Attributes in the cell's height units: clearances and elevations. */
+const HEIGHT_ATTRIBUTES = ["VERCLR", "VERCCL", "VERCSA", "VERCOP", "HEIGHT", "ELEVAT"] as const;
+
+interface Units {
+  depth: number;
+  height: number;
+}
+
+/** Metres per depth and height unit the DSID states (absent: metres); unknown units throw. */
+export function unitsOf(props: Record<string, unknown>, name: string): Units {
+  const duni = numeric(props.DSPM_DUNI) ?? 1;
+  const huni = numeric(props.DSPM_HUNI) ?? 1;
+  const depth = DEPTH_UNITS.get(duni);
+  const height = HEIGHT_UNITS.get(huni);
+  if (depth === undefined || height === undefined) {
+    throw new Error(
+      `cell ${name}: depth units DSPM_DUNI ${duni} or height units DSPM_HUNI ${huni} are not read; only metres, feet and fathoms`
+    );
+  }
+  return { depth, height };
+}
+
+/**
+ * Throws when an `M_UNIT` area of the cell states depth or height units (`DUNITS`, `HUNITS`) other
+ * than its DSID's: the cell-wide conversion would read that area's values in the wrong units.
+ */
+export function checkLocalUnits(
+  areas: GeoJsonFeatureCollection | undefined,
+  u: Units,
+  name: string
+): void {
+  for (const f of areas?.features ?? []) {
+    const duni = numeric(f.properties?.DUNITS);
+    const huni = numeric(f.properties?.HUNITS);
+    if (
+      (duni !== undefined && DEPTH_UNITS.get(duni) !== u.depth) ||
+      (huni !== undefined && HEIGHT_UNITS.get(huni) !== u.height)
+    ) {
+      throw new Error(
+        `cell ${name}: an M_UNIT area states depth units DUNITS ${duni ?? "-"} or height units HUNITS ${huni ?? "-"} other than the DSID's; units by area are not read`
+      );
+    }
+  }
+}
+
+function scaled(v: unknown, k: number): unknown {
+  const n = numeric(v);
+  return n === undefined ? v : n * k;
+}
+
+/** A position's third value, a sounding's depth, in metres. */
+function scaledZ(c: unknown, k: number): unknown {
+  if (!Array.isArray(c)) {
+    return c;
+  }
+  if (typeof c[0] === "number") {
+    return c.length > 2 ? [c[0], c[1], scaled(c[2], k), ...c.slice(3)] : c;
+  }
+  return c.map((x) => scaledZ(x, k));
+}
+
+/** `collection` with its depths and heights in metres; the same object when both units are. */
+function inMetres(collection: GeoJsonFeatureCollection, u: Units): GeoJsonFeatureCollection {
+  if (u.depth === 1 && u.height === 1) {
+    return collection;
+  }
+  const features = collection.features.map((f) => {
+    const props: Record<string, unknown> = { ...f.properties };
+    for (const a of DEPTH_ATTRIBUTES) {
+      props[a] = scaled(props[a], u.depth);
+    }
+    props[ACCURACY_ATTRIBUTE] = scaled(props[ACCURACY_ATTRIBUTE], Math.max(1, u.depth));
+    for (const a of HEIGHT_ATTRIBUTES) {
+      props[a] = scaled(props[a], u.height);
+    }
+    const g = f.geometry as { coordinates?: unknown } | null;
+    const geometry =
+      g?.coordinates === undefined
+        ? f.geometry
+        : { ...g, coordinates: scaledZ(g.coordinates, u.depth) };
+    return { ...f, properties: props, geometry } as typeof f;
+  });
+  return { ...collection, features };
+}
+
+/** The meta layer of areas whose units differ from the DSID's. */
+export const UNITS_LAYER = "M_UNIT";
+
 /** A missing directory is an error, as is one without M_COVR coverage. */
 export function readCellDirectory(dir: string, cellRef: number, bandOverride?: number): ReadCell {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
@@ -130,6 +240,13 @@ export function readCellLayers(
   where = fallbackName
 ): ReadCell {
   const partial = cellInfoFrom(layers, fallbackName);
+  const units = unitsOf(layers("DSID")?.features[0]?.properties ?? {}, partial.name);
+  checkLocalUnits(layers(UNITS_LAYER), units, partial.name);
+  // Every layer read below is in metres.
+  const metric: CellLayers = (layer) => {
+    const read = layers(layer);
+    return read && inMetres(read, units);
+  };
   const band = bandOverride ?? partial.band;
   if (band === undefined) {
     throw new Error(
@@ -147,7 +264,7 @@ export function readCellLayers(
       : undefined;
   const features: ChartFeature[] = [];
   for (const layer of S57_LAYERS) {
-    const collection = layers(layer);
+    const collection = metric(layer);
     if (collection) {
       const ctx = { cellRef, band, advisory, topoSigma, ...(seam !== undefined && { seam }) };
       const scale = info.compilationScale;
@@ -160,7 +277,7 @@ export function readCellLayers(
     throw new Error(`cell ${info.name}: no M_COVR coverage in ${where}`);
   }
   const rules = RULE_LAYERS.flatMap((layer) => {
-    const collection = layers(layer);
+    const collection = metric(layer);
     return collection ? parseRuleLayer(layer, collection, cellRef) : [];
   });
   return { info, features, rules };

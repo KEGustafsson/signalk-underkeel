@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import type { Geom } from "../foundation/geometry";
+import { reaches } from "../foundation/stats";
 import { sigmaExtra, thresholdDepth } from "../model/uncertainty";
 import { vesselTerms } from "../model/vessel";
 import type { ChartIndex } from "../spatial/chart-index";
@@ -209,7 +210,7 @@ function* searchSteps(
     const r = minDepthOver(index.pyramid, geom, { bufferMetres, chartPosition: true, risk });
     budget.work += queryWork(r);
     const unchecked = (r.flags & UNCHECKED) !== 0;
-    return unchecked || r.maxRisk >= input.probability
+    return unchecked || reaches(r.maxRisk, input.probability)
       ? Infinity
       : 1 + (opts.alpha * r.maxRisk) / input.probability;
   };

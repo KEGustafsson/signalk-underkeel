@@ -8,7 +8,7 @@ import type { Zone } from "./engine/acks";
 import { suppress } from "./engine/acks";
 import { GroundingDetector } from "./engine/grounding-detect";
 import { Hysteresis } from "./engine/hysteresis";
-import { escapeFor, evaluateLookahead } from "./engine/lookahead";
+import { degraded, escapeFor, evaluateLookahead, freshValue } from "./engine/lookahead";
 import { notificationFor, notificationKey, NOTIFY_REFRESH_MS } from "./engine/notify";
 import type { LonLat } from "./foundation/geo";
 import type { RawSounding } from "./livechart/soundings";
@@ -19,17 +19,25 @@ import { IntegrityMonitor } from "./model/integrity";
 import type { AreaLevels } from "./model/level-regimes";
 import type { WaterLevel } from "./model/uncertainty";
 import type { VesselModel } from "./model/vessel";
-import { resolveVessel } from "./model/vessel";
 import type { ChartIndex } from "./spatial/chart-index";
-import { isPending, noIndexReason } from "./box-status";
+import { noIndexReason } from "./box-status";
 import { licenceNotes } from "./ingest/advisory";
 import type { WaterLevelStatus } from "./water-level-service";
 import { WaterLevelService } from "./water-level-service";
 import { ChangeNotifier, groundingNotification, integrityUpdate } from "./notifications";
-import { asNumber, INPUT_PATHS, NavInputs, sampleTime, selfValue } from "./nav-inputs";
-import type { Deferral } from "./escape-search";
+import { INPUT_PATHS, NavInputs, sampleTime, vesselOf } from "./nav-inputs";
+import type { Clock } from "./clock";
+import { onMonotonic, SYSTEM_CLOCK } from "./clock";
+import { ClockCheck, DATETIME_PATH } from "./clock-check";
 import { EscapeSearch } from "./escape-search";
-import { LIVENESS, StatusReporter, statusReason, ValuePublisher } from "./tick-publisher";
+import {
+  LIVENESS,
+  publishUnits,
+  StatusReporter,
+  StepGuard,
+  tickStatus,
+  ValuePublisher
+} from "./tick-publisher";
 
 /**
  * Signal K wiring for the look-ahead: keeps the latest navigation inputs,
@@ -46,19 +54,8 @@ type App = Pick<
   | "error"
 >;
 
-export interface Clock extends Deferral {
-  now(): number;
-  setInterval(fn: () => void, ms: number): unknown;
-  clearInterval(handle: unknown): void;
-}
-
-export const SYSTEM_CLOCK: Clock = {
-  now: () => Date.now(),
-  setInterval: (fn, ms) => setInterval(fn, ms),
-  clearInterval: (h) => clearInterval(h as NodeJS.Timeout),
-  defer: (fn) => setImmediate(fn),
-  cancel: (h) => clearImmediate(h as NodeJS.Immediate)
-};
+/** A tick whose state was not decided: the escape search stops and drops a queued search. */
+const UNDECIDED = { state: "unknown", escapable: false } as const;
 
 export class Monitor {
   private readonly inputs = new NavInputs();
@@ -72,9 +69,11 @@ export class Monitor {
   private readonly unsubscribes: Unsubscribes = [];
   /** The server does not merge overlapping subscriptions: each would deliver a delta again. */
   private readonly subscribed = new Set<string>();
+  private readonly steps: StepGuard;
   /** The water level service, read by the planning API for another index's datums. */
   readonly levels: WaterLevelService;
   private readonly integrity = new IntegrityMonitor();
+  private readonly clockCheck: ClockCheck;
   integrityResult?: IntegrityResult;
   private readonly notifier: ChangeNotifier;
   /** notifications.grounding is first written when the detector fires, never before. */
@@ -109,7 +108,10 @@ export class Monitor {
     private readonly clock: Clock = SYSTEM_CLOCK,
     fetch: FetchLike = globalThis.fetch
   ) {
-    this.levels = new WaterLevelService(config, index, fetch);
+    this.steps = new StepGuard((m) => app.error(m));
+    this.levels = new WaterLevelService(config, index, fetch, () => clock.monotonic());
+    this.clockCheck = new ClockCheck(clock);
+    this.levels.clockOff = () => this.clockCheck.off();
     this.notifier = new ChangeNotifier(app, pluginId);
     if (config.groundingDetector) {
       this.grounding = new GroundingDetector(config.groundingDetector);
@@ -118,20 +120,24 @@ export class Monitor {
     this.values = new ValuePublisher(app, pluginId, LIVENESS);
     this.status = new StatusReporter(app);
     this.escape = new EscapeSearch(
-      clock,
+      onMonotonic(clock),
       () => this.searchEscape(),
       (heading) =>
-        this.values.send([{ path: PATHS.escapeHeading, value: publishable(heading) }], clock.now())
+        this.values.send(
+          [{ path: PATHS.escapeHeading, value: publishable(heading) }],
+          clock.monotonic()
+        )
     );
-    this.last = this.evaluate();
+    this.last = this.contained(() => this.evaluate());
     this.since = clock.now();
   }
 
   /** Swaps in a rebuilt index; hysteresis, acks and subscriptions carry over. */
   setIndex(index: ChartIndex): void {
+    // The levels first: an index they cannot take is not used.
+    this.levels.setIndex(index);
     this.index = index;
     this.indexReason = undefined;
-    this.levels.setIndex(index);
   }
 
   /** Why there is still no index: being built or read, or failed. The state stays `off`. */
@@ -142,11 +148,12 @@ export class Monitor {
   start(): void {
     this.subscribe([
       ...INPUT_PATHS,
+      DATETIME_PATH,
       ...this.levels.paths(),
       ...(this.grounding?.paths() ?? []),
       ...this.watchers.flatMap((w) => [...w.paths])
     ]);
-    this.publishMeta();
+    publishUnits(this.app, this.pluginId);
     this.tick();
     this.timer = this.clock.setInterval(() => this.tick(), 1000);
   }
@@ -181,30 +188,23 @@ export class Monitor {
   }
 
   private record(path: string, value: unknown, at: number, source: string | undefined): void {
-    this.grounding?.record(path, value, at);
+    // A watcher's or the detector's throw never keeps an input from being recorded.
+    this.guarded("grounding detector", () =>
+      this.grounding?.record(path, value, at, this.clock.monotonic())
+    );
     for (const w of this.watchers) {
       if (w.paths.has(path)) {
-        w.fn(path, value, at);
+        this.guarded(`watcher of ${path}`, () => w.fn(path, value, at));
       }
     }
-    if (!this.levels.record(path, value, at)) {
+    if (!this.clockCheck.record(path, value) && !this.levels.record(path, value, at)) {
       this.inputs.record(path, value, at, source);
     }
   }
 
   /** The vessel as currently resolved from configuration and Signal K. */
   vessel(): VesselModel | undefined {
-    const draft = selfValue(this.app, "design.draft") as { maximum?: unknown } | undefined;
-    const length = selfValue(this.app, "design.length") as { overall?: unknown } | undefined;
-    const resolved = resolveVessel({
-      config: this.config.vessel,
-      signalk: {
-        draft: asNumber(draft?.maximum),
-        length: asNumber(length?.overall),
-        beam: asNumber(selfValue(this.app, "design.beam")),
-        airHeight: asNumber(selfValue(this.app, "design.airHeight"))
-      }
-    });
+    const resolved = vesselOf(this.app, this.config.vessel);
     this.vesselNotes = resolved.notes;
     return resolved.vessel;
   }
@@ -236,10 +236,7 @@ export class Monitor {
 
   /** Fresh true heading, else COG; undefined when neither is fresh. */
   heading(): number | undefined {
-    const now = this.clock.now();
-    const limit = this.config.lookahead.staleAfter * 1000;
-    const fresh = (x: Sample<number> | undefined) =>
-      x && now - x.at <= limit ? x.value : undefined;
+    const fresh = (x: Sample<number> | undefined) => this.freshValue(x);
     return fresh(this.nav.heading) ?? fresh(this.nav.cog);
   }
 
@@ -270,10 +267,7 @@ export class Monitor {
 
   /** The navigation inputs that are still fresh, for living-chart samples. */
   fresh(): Pick<RawSounding, "position" | "heading" | "hdop" | "methodQuality" | "sog"> {
-    const now = this.clock.now();
-    const limit = this.config.lookahead.staleAfter * 1000;
-    const f = <T>(x: Sample<T> | undefined): T | undefined =>
-      x && now - x.at <= limit ? x.value : undefined;
+    const f = <T>(x: Sample<T> | undefined): T | undefined => this.freshValue(x);
     const n = this.nav;
     return {
       position: f(n.position),
@@ -282,6 +276,16 @@ export class Monitor {
       methodQuality: f(n.methodQuality),
       sog: f(n.sog)
     };
+  }
+
+  /** The measured wave height while fresh; a stale one counts as missing, as in the look-ahead. */
+  waveHeight(): number | undefined {
+    return this.freshValue(this.nav.waveHeight);
+  }
+
+  /** A navigation input's value while fresh now, as the look-ahead takes it (`freshValue`). */
+  private freshValue<T>(x: Sample<T> | undefined, now = this.clock.now()): T | undefined {
+    return freshValue(x, now, this.config.lookahead.staleAfter * 1000);
   }
 
   /** Acknowledged passages to honour from now on. */
@@ -318,8 +322,7 @@ export class Monitor {
 
   /** Runs the integrity check on the inputs that are still fresh. */
   private checkIntegrity(now: number): IntegrityResult {
-    const fresh = <T>(x: Sample<T> | undefined): T | undefined =>
-      x && now - x.at <= this.config.lookahead.staleAfter * 1000 ? x.value : undefined;
+    const fresh = <T>(x: Sample<T> | undefined): T | undefined => this.freshValue(x, now);
     const n = this.nav;
     const result = this.integrity.update(
       {
@@ -340,17 +343,7 @@ export class Monitor {
 
   private evaluate(): LookaheadResult {
     if (!this.index) {
-      return {
-        state: "off",
-        reason: noIndexReason(this.indexReason, this.chartBox?.()),
-        clearance: null,
-        clearanceSigma: null,
-        risk: null,
-        timeToShoal: null,
-        escapeHeading: null,
-        horizon: 0,
-        footprints: []
-      };
+      return degraded("off", noIndexReason(this.indexReason, this.chartBox?.()));
     }
     const now = this.clock.now();
     const integrity = this.checkIntegrity(now);
@@ -370,74 +363,106 @@ export class Monitor {
     return at ? escapeFor(this.nav, at.inputs, this.index, at.now, this.config.lookahead) : null;
   }
 
+  /**
+   * One look-ahead tick. A throw while the state is decided publishes `unknown` with the reason
+   * "internal error: …" and the notification as `alert`, and the next tick runs as usual. The
+   * state and the notification go out before the envelope, the escape search and the watchers
+   * after the tick, each of which runs under its own guard, so none of them can hold an alarm
+   * back.
+   */
   tick(): void {
-    const t0 = this.clock.now();
-    this.levels.refresh(this.nav.position?.value, t0);
-    const raw = this.evaluate();
-    const escapable = raw.escapable !== false;
-    const held = this.hysteresis.next({
-      ...raw,
-      escapeHeading: this.escape.headingFor(raw.state, escapable)
-    });
-    // Hysteresis publishes this tick's heading, never a held one; headingFor gives null when
-    // the tick is not escapable.
-    const next = this.suppressed(withBoxReason(held, this.chartBox?.()));
+    const now = this.clock.now();
+    const t0 = this.clock.monotonic();
+    let evaluated: { state: LookaheadResult["state"]; escapable: boolean } = UNDECIDED;
+    let failed = false;
+    const next = this.contained(
+      () => {
+        this.levels.refresh(this.nav.position?.value, now);
+        const raw = this.evaluate();
+        const escapable = raw.escapable !== false;
+        const held = this.hysteresis.next({
+          ...raw,
+          escapeHeading: this.escape.headingFor(raw.state, escapable)
+        });
+        evaluated = { state: raw.state, escapable };
+        // Hysteresis publishes this tick's heading, never a held one; headingFor gives null when
+        // the tick is not escapable.
+        return this.suppressed(withBoxReason(held, this.chartBox?.()));
+      },
+      () => (failed = true)
+    );
+    if (failed) {
+      // Hysteresis and the escape search take the tick as published: a gap, with no heading.
+      evaluated = UNDECIDED;
+      this.guarded("hysteresis", () => this.hysteresis.next(next));
+    }
     if (next.state !== this.last.state) {
       this.since = this.clock.now();
     }
     this.last = next;
-    // A single footprint is the boat below low speed, where only GPS noise moves it.
-    const still = this.last.footprints.length === 1 ? ENVELOPE_DEADBAND : 0;
-    this.envelope.update(buildEnvelope(this.last, this.config.lookahead.thresholds), still);
-    const r = this.last;
-    this.values.send(
-      [
-        { path: PATHS.state, value: r.state },
-        { path: PATHS.clearance, value: publishable(r.clearance) },
-        { path: PATHS.clearanceSigma, value: publishable(r.clearanceSigma) },
-        { path: PATHS.risk, value: publishable(r.risk) },
-        { path: PATHS.timeToShoal, value: publishable(r.timeToShoal) },
-        { path: PATHS.escapeHeading, value: publishable(r.escapeHeading) },
-        { path: PATHS.envelopeRev, value: this.envelope.rev },
-        { path: PATHS.waterLevel, value: publishable(this.waterLevel().h) }
-      ],
-      this.clock.now()
+    const r = next;
+    this.guarded("state", () =>
+      this.values.send(
+        [
+          { path: PATHS.state, value: r.state },
+          { path: PATHS.clearance, value: publishable(r.clearance) },
+          { path: PATHS.clearanceSigma, value: publishable(r.clearanceSigma) },
+          { path: PATHS.risk, value: publishable(r.risk) },
+          { path: PATHS.timeToShoal, value: publishable(r.timeToShoal) },
+          { path: PATHS.escapeHeading, value: publishable(r.escapeHeading) },
+          { path: PATHS.waterLevel, value: publishable(this.waterLevel().h) }
+        ],
+        this.clock.monotonic()
+      )
     );
-    this.notify(r);
-    if (this.integrityResult) {
-      const integrity = integrityUpdate(this.integrityResult, this.clock.now());
-      this.notifier.send(PATHS.positionIntegrity, integrity.value, integrity.repeat);
-    }
-    this.checkGrounding(r);
-    this.escape.after(raw.state, this.clock.now() - t0, escapable);
-    this.report(r, this.chartBox?.().summary);
-    this.afterTick?.();
+    this.guarded("notification", () => this.notify(r));
+    this.guarded("integrity notification", () => {
+      if (this.integrityResult) {
+        const integrity = integrityUpdate(this.integrityResult, this.clock.monotonic());
+        this.notifier.send(PATHS.positionIntegrity, integrity.value, integrity.repeat);
+      }
+    });
+    this.guarded("grounding detector", () => this.checkGrounding(r));
+    this.guarded("envelope", () => {
+      // A single footprint is the boat below low speed, where only GPS noise moves it.
+      const still = r.footprints.length === 1 ? ENVELOPE_DEADBAND : 0;
+      this.envelope.update(buildEnvelope(r, this.config.lookahead.thresholds), still);
+      this.values.send(
+        [{ path: PATHS.envelopeRev, value: this.envelope.rev }],
+        this.clock.monotonic()
+      );
+    });
+    this.guarded("escape search", () =>
+      this.escape.after(evaluated.state, this.clock.monotonic() - t0, evaluated.escapable)
+    );
+    this.guarded("status", () => this.report(r));
+    this.guarded("after-tick watcher", () => this.afterTick?.());
   }
 
-  private report(r: LookaheadResult, boxNote?: string): void {
-    const now = this.clock.now();
-    if (!this.index) {
-      // The engine is off either way; a pending reason is a status, any other an error.
-      const reason = noIndexReason(this.indexReason, this.chartBox?.());
-      if (isPending(reason)) {
-        this.status.status(boxNote ? `${reason} · ${boxNote}` : reason, now);
-      } else {
-        this.status.error(reason, now);
-      }
-      return;
-    }
-    const notes = [
-      r.state === "normal"
-        ? "Monitoring: normal"
-        : `Monitoring: ${r.state} — ${statusReason(r.reason)}`,
-      // With an index, the reason only says why it was rebuilt or what was skipped.
-      this.indexReason,
-      this.escape.skipped,
-      boxNote,
-      // Neither the WFS licence nor Open Data Charts allow navigational use; say so.
-      ...licenceNotes(this.config, this.index?.catalogue.cells, r.reason)
-    ];
-    this.status.status(notes.filter((n) => n !== undefined).join(" · "), now);
+  /** The result of `decide`, or `unknown` with the reason, after `onThrow`, when it throws. */
+  private contained(decide: () => LookaheadResult, onThrow?: () => void): LookaheadResult {
+    return this.steps.value("look-ahead", decide, (m) => {
+      onThrow?.();
+      return degraded("unknown", `internal error: ${m}`);
+    });
+  }
+
+  /** Runs `step`; a throw is logged once per distinct message and the tick goes on. */
+  private guarded(what: string, step: () => void): void {
+    this.steps.run(what, step);
+  }
+
+  private report(r: LookaheadResult): void {
+    const s = tickStatus(r, {
+      indexed: this.index !== undefined,
+      indexReason: this.indexReason,
+      box: this.chartBox?.(),
+      skipped: this.escape.skipped,
+      licence: licenceNotes(this.config, this.index?.catalogue.cells, r.reason)
+    });
+    // The reporter spaces out repeats: on the monotonic clock.
+    const now = this.clock.monotonic();
+    return s.error ? this.status.error(s.text, now) : this.status.status(s.text, now);
   }
 
   /**
@@ -445,7 +470,11 @@ export class Monitor {
    * hazard changes, and its countdown at most every NOTIFY_REFRESH_MS.
    */
   notify(r: LookaheadResult): void {
-    const repeat = { key: notificationKey(r), refreshMs: NOTIFY_REFRESH_MS, now: this.clock.now() };
+    const repeat = {
+      key: notificationKey(r),
+      refreshMs: NOTIFY_REFRESH_MS,
+      now: this.clock.monotonic()
+    };
     this.notifier.send(PATHS.notification, notificationFor(r), repeat);
   }
 
@@ -453,28 +482,12 @@ export class Monitor {
   private checkGrounding(r: LookaheadResult): void {
     if (this.grounding) {
       const draft = this.vessel()?.draft;
-      const g = this.grounding.check(this.clock.now(), draft, r.footprints[0]?.risk ?? 0);
+      const risk = r.footprints[0]?.risk ?? 0;
+      const g = this.grounding.check(this.clock.now(), draft, risk, this.clock.monotonic());
       if (g.grounded || this.everGrounded) {
         this.everGrounded = true;
         this.notifier.send(PATHS.grounding, groundingNotification(g));
       }
     }
-  }
-
-  private publishMeta(): void {
-    this.app.handleMessage(this.pluginId, {
-      updates: [
-        {
-          meta: [
-            { path: PATHS.clearance as Path, value: { units: "m" } },
-            { path: PATHS.clearanceSigma as Path, value: { units: "m" } },
-            { path: PATHS.risk as Path, value: { units: "ratio" } },
-            { path: PATHS.timeToShoal as Path, value: { units: "s" } },
-            { path: PATHS.escapeHeading as Path, value: { units: "rad" } },
-            { path: PATHS.waterLevel as Path, value: { units: "m" } }
-          ]
-        }
-      ]
-    });
   }
 }

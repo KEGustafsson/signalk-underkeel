@@ -1,6 +1,7 @@
 import { splitLine, splitRing } from "../foundation/antimeridian";
 import type { LonLat } from "../foundation/geo";
 import { wrapLon } from "../foundation/geo";
+import { reaches } from "../foundation/stats";
 import { FLAGS } from "../spatial/node-store";
 import type { FootprintResult, LookaheadResult, Thresholds, WorstPoint } from "./lookahead";
 
@@ -49,13 +50,13 @@ export function classOf(
   th: Thresholds,
   degraded = false
 ): FootprintClass {
-  if (f.risk >= th.warn) {
+  if (reaches(f.risk, th.warn)) {
     return "danger";
   }
   if (f.uncovered || f.charted === null || ((f.flags ?? 0) & UNVERIFIED_FLAGS) !== 0) {
     return "unverified";
   }
-  if (f.risk >= th.alert) {
+  if (reaches(f.risk, th.alert)) {
     return "caution";
   }
   return degraded ? "unverified" : "clear";

@@ -229,8 +229,9 @@ describe("living chart on an index read block by block", () => {
     // Not settled against the stand-ins, whose prior is the 2 m rock.
     expect(svc.status()).toMatchObject({ unsettled: 1 });
     expect(cellsOf(svc)[0]?.chartDepth).toBeNaN();
-    const now = Date.now();
-    const later = jest.spyOn(Date, "now").mockReturnValue(now + RETRY_MS + 1000);
+    // The retry is timed on the monotonic clock (`foundation/time.ts`).
+    const now = performance.now();
+    const later = jest.spyOn(performance, "now").mockReturnValue(now + RETRY_MS + 1000);
     try {
       svc.flush();
       await svc.whenSettled();

@@ -1,5 +1,6 @@
 import type { ServerAPI } from "@signalk/server-api";
 import type { LookaheadOptions, Sample } from "./engine/lookahead";
+import { freshValue } from "./engine/lookahead";
 import { NOTIFY_REFRESH_MS } from "./engine/notify";
 import { roomOf } from "./engine/room";
 import type { PilotageVerdict, WatchedLeg } from "./engine/pilotage-watch";
@@ -7,7 +8,9 @@ import { legAt, pilotageVerdict } from "./engine/pilotage-watch";
 import type { LonLat } from "./foundation/geo";
 import { PATHS } from "./foundation/state";
 import type { IntegrityResult } from "./model/integrity";
+import type { Clock } from "./clock";
 import type { Monitor } from "./monitor";
+import { monotonic } from "./foundation/time";
 import { ChangeNotifier } from "./notifications";
 import type { ChartIndex } from "./spatial/chart-index";
 import { FALLBACK_HULL, hullBuffer } from "./model/vessel";
@@ -66,7 +69,7 @@ export class PilotageWatch {
   private href?: string;
   /** Counts the loads started: only the latest one's answer is taken. */
   private generation = 0;
-  /** When the active route is asked for again after its load failed. */
+  /** When the active route is asked for again after its load failed, monotonic ms. */
   private retryAt?: number;
   private legs: (WatchedLeg & { measured: boolean })[] = [];
   private index?: ChartIndex;
@@ -81,16 +84,17 @@ export class PilotageWatch {
    * The verdict at `position` on the active route, for the live buffer `need` (undefined when
    * the fix cannot be trusted), the room measured past `hull`, the hull's half-beam, up to
    * `least`, the look-ahead's least position buffer; none when no route is active, the boat is
-   * off it, or the leg it is on is not swept water narrower than `least` past the hull.
+   * off it, or the leg it is on is not swept water narrower than `least` past the hull. `mono`
+   * (monotonic ms) spaces out the retries of a failed route load.
    */
   check(
     index: ChartIndex | undefined,
     position: LonLat | undefined,
     need: number | undefined,
     c: { least: number; hull: number },
-    now = Date.now()
+    mono = monotonic()
   ): PilotageVerdict | undefined {
-    this.follow(now);
+    this.follow(mono);
     if (!index || !position || this.legs.length === 0) {
       return undefined;
     }
@@ -159,7 +163,10 @@ export interface PilotageTick {
   position?: Sample<LonLat>;
   /** The hull's half-beam, metres (`model/vessel.ts`, `hullBuffer`). */
   hull: number;
+  /** Wall time, the position's age is taken at. */
   now: number;
+  /** Monotonic time, retries and notification repeats are spaced on. */
+  mono: number;
 }
 
 /**
@@ -182,14 +189,19 @@ export class PilotageService {
   }
 
   /** Runs after each of `monitor`'s ticks, on the index `index` gives. */
-  attach(monitor: Monitor, index: () => ChartIndex | undefined, now: () => number): void {
+  attach(
+    monitor: Monitor,
+    index: () => ChartIndex | undefined,
+    clock: Pick<Clock, "now" | "monotonic">
+  ): void {
     monitor.afterTick = () => {
       this.tick({
         integrity: monitor.integrityResult,
         index: index(),
         position: monitor.nav.position,
         hull: hullBuffer(monitor.vessel() ?? FALLBACK_HULL),
-        now: now()
+        now: clock.now(),
+        mono: clock.monotonic()
       });
     };
   }
@@ -197,7 +209,7 @@ export class PilotageService {
   tick(t: PilotageTick): void {
     const l = this.lookahead();
     const p = t.position;
-    const fresh = p && t.now - p.at <= l.staleAfter * 1000 ? p.value : undefined;
+    const fresh = freshValue(p, t.now, l.staleAfter * 1000);
     // A failing integrity check leaves no buffer the fix can be trusted to.
     const need = t.integrity?.ok ? l.kp * t.integrity.sigmaPos : undefined;
     const v = this.watch.check(
@@ -205,7 +217,7 @@ export class PilotageService {
       fresh,
       need,
       { least: l.positionBuffer, hull: t.hull },
-      t.now
+      t.mono
     );
     if (!v) {
       this.notifier.clear(PATHS.pilotage, "Pilotage: no swept leg of the active route here");
@@ -218,7 +230,7 @@ export class PilotageService {
     this.notifier.send(
       PATHS.pilotage,
       { state: v.state, method: warn ? ["visual", "sound"] : [], message: v.message, data: v.data },
-      { key, refreshMs: NOTIFY_REFRESH_MS, now: t.now }
+      { key, refreshMs: NOTIFY_REFRESH_MS, now: t.mono }
     );
   }
 

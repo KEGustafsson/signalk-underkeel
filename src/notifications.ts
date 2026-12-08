@@ -77,6 +77,7 @@ export interface Repeat {
   key: string;
   /** A notification with the same key but another message waits this long, ms. */
   refreshMs: number;
+  /** Monotonic ms (`Clock.monotonic`): a wall clock that steps back would hold the repeat. */
   now: number;
 }
 

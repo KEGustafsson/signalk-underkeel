@@ -2,6 +2,84 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- `POST /query` with a footprint ring that overlaps itself (a ring traced twice, a lasso) no
+  longer reads the part wound twice as outside, where it answered `clear` over a shoal: a
+  footprint holds a point by the non-zero winding rule, and `POST /query` and acknowledged
+  polygons refuse a ring that crosses, touches or runs back along itself.
+- A NaN risk, threshold or probability is never `ok`, `clear` or `normal`: every status and
+  class test reads it as reaching every level, P(UKC < 0) of a NaN mean or σ is 1, and a
+  non-finite threshold depth or σ is refused where scoring is set up.
+
+- Planning API: a session's `box` and `segment` refuse with RangeError a `window` that is not
+  finite, ends before it starts or reaches outside the session's departure..until. A reversed
+  window was scored at the lower of its two ends and missed a low tide between them.
+
+- A look-ahead tick that throws publishes state `unknown` with the reason "internal error: …"
+  and the notification as `alert`, and the next tick runs; before, the state and notification
+  kept their last values. The state and notification are sent before the envelope, the escape
+  search and the pilotage watch, which each run under their own guard. A throw while the index
+  is handed over at start leaves the engine `off` with "chart index failed: …" instead of an
+  unhandled rejection.
+
+- A planned region whose FMI forecast point timed out twice, or whose forecast went stale, is
+  at the marked fallback level (legs `unverified`), not at the level of the region's other
+  points; only a point FMI refused (no forecast there) is left out.
+
+- With the Signal K tide source, bridges and cables are held to the next high water
+  (`environment.tide.heightHigh` and `timeHigh`, now subscribed), not to the next low water;
+  without a high water the rise above a clearance is not known and the leg is marked so. Before,
+  the "highest water" was the lower of heightNow and heightLow.
+- A clearance above a high water datum (VERDAT 16, 17, 18, 20, 21, 28, 29) passes marked
+  `CLEARANCE_RISE_ASSUMED`, since its 0.5 m rise is assumed; before it passed with no flag.
+  VERDAT 28 (higher high water large tide) takes that rise; before it took none.
+
+- A cell whose DSID states depths in feet or fathoms, or heights in feet, is read in metres;
+  before, a cell in feet read 3.3 times too deep. A cell in fathoms and feet, or in units S-57
+  does not list, is refused with the reason, as is a cell whose `M_UNIT` areas state other
+  units than its DSID. A sounding accuracy (`SOUACC`) in fathoms is read in metres.
+- A rebuild no longer reuses cells or tiles from a saved index of an older version: their
+  depths were read before the unit conversion and their rules without conveyors. With the
+  charts away (an unmounted drive, no S-57 cell found) or no source set, such an index is not
+  loaded either. The reason names the older version and asks for the charts to be mounted
+  when they are away, or for a charts provider to be chosen when no source is set. A reason
+  that already refuses the index, such as advisory depths whose source is off, is given
+  first.
+- Conveyors and aerial cableways (`CONVYR`) are held to the boat's air height like bridges and
+  overhead cables.
+
+- A measured wave height older than the look-ahead's stale limit is no longer applied: it
+  counts as missing, as when none has arrived, and a normal state says "wave height stale: no
+  wave allowance applied". Before, the last wave height held for ever.
+
+- An acknowledged passage no longer covers a worse risk than the one acknowledged: an
+  acknowledgement records the threshold depth and the shallowest charted depth, and covers a
+  warning only while neither is more than 5 cm worse. Before, an acknowledgement of a 3 m spot
+  covered a 1 m spot in the same polygon, a shallower living-chart sounding or a later wave
+  allowance. Acknowledgements saved before this change are dropped on load; acknowledge again.
+
+- After the system clock steps back, a fix, wave height, tide reading or FMI forecast dated
+  ahead of it is stale instead of fresh for the size of the step, and keep-alives, notification
+  repeats, FMI fetches and read retries go on: they are timed on a monotonic clock.
+- A bridge, overhead cable, pipe or conveyor drawn shorter than the water it crosses is held
+  across it: at index build, a line end in water is extended to land or the chart's edge, at
+  most 2 km, and a point or disk in open water grows to the water around it. Before, an FTIA
+  bridge, drawn as a 100 m stub across the navigation line, let a leg 60 m beside the line pass
+  a mast taller than its clearance. Saved indexes are rebuilt (`rules.json` version 5). A
+  polygon grown so lies wholly inside the grown area, a span is read and cut across ±180°, and a
+  rebuild that reuses saved cells spans from the charted geometry, never extending a line twice.
+- `navigation.datetime` is subscribed: while the system clock differs from GNSS time by more
+  than 60 s, an FMI or Signal K tide level is the marked fallback with the reason, since it would
+  be the level of another time. GNSS time is taken from two deliveries of
+  `navigation.datetime` that advance with the time between them, so the last value of a
+  receiver that has stopped, replayed on subscribe, is no clock fault.
+- With the Signal K tide source and no `timeLow` or `timeHigh`, the next low or high water
+  bounds the level for 6 h after it was read; before, each new `heightNow` extended the bound
+  of a `heightLow` or `heightHigh` that was no longer sent.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added

@@ -173,12 +173,12 @@ function inMeasured(x: number, y: number, m: MeasuredPolygon): boolean {
     return false;
   }
   // `inPolygon` over the laid-out edges: inside the outer ring and outside every hole.
-  const { edges, ends } = m;
-  if (!inEdges(x, y, edges, 0, ends[0] as number)) {
+  const { edges, ends, nonZero } = m;
+  if (!inEdges(x, y, edges, 0, ends[0] as number, nonZero)) {
     return false;
   }
   for (let h = 1; h < ends.length; h++) {
-    if (inEdges(x, y, edges, ends[h - 1] as number, ends[h] as number)) {
+    if (inEdges(x, y, edges, ends[h - 1] as number, ends[h] as number, nonZero)) {
       return false;
     }
   }
@@ -240,12 +240,17 @@ export interface MeasuredGeom {
 /** The edges of a geometry that is no line: none, and nothing writes to it. */
 const NO_LINE = new Float64Array(0);
 
-/** Lays out `geom` for `measuredRectDistance`. */
+/**
+ * Lays out a footprint `geom` for `measuredRectDistance`. A footprint's polygons hold a point
+ * by the non-zero winding rule; a chart area's (`geomRectDistance`) by even-odd.
+ */
 export function measureGeom(geom: Geom): MeasuredGeom {
   return {
     geom,
     polygons:
-      geom.type === "polygon" ? geom.polygons.map((p) => measurePolygon(p, emptyPolygon())) : [],
+      geom.type === "polygon"
+        ? geom.polygons.map((p) => measurePolygon(p, emptyPolygon(), true))
+        : [],
     line: geom.type === "line" ? measureLine(geom.coords) : NO_LINE
   };
 }
@@ -281,7 +286,8 @@ export function measureGeomInto(geom: Geom, into: MeasuredGeom): MeasuredGeom {
     const reuse = held !== undefined && held.edges.length <= KEPT_EDGE_VALUES;
     into.polygons[k] = measurePolygon(
       geom.polygons[k] as PolygonGeom,
-      reuse ? held : emptyPolygon()
+      reuse ? held : emptyPolygon(),
+      true
     );
   }
   into.polygons.length = n;
@@ -383,14 +389,80 @@ export function measuredRectWithin(m: MeasuredGeom, r: Rect, d: number): boolean
   }
   for (let k = 0; k < geom.polygons.length; k++) {
     const poly = geom.polygons[k] as PolygonGeom;
+    const mp = m.polygons[k] as MeasuredPolygon;
+    // The corners by the layout's own rule, as `measuredRectDistance` reads them.
     const inside =
-      inPolygon(r.minX, r.minY, poly) &&
-      inPolygon(r.maxX, r.minY, poly) &&
-      inPolygon(r.maxX, r.maxY, poly) &&
-      inPolygon(r.minX, r.maxY, poly) &&
-      boundaryDistance(m.polygons[k] as MeasuredPolygon, r, 0) > 0;
+      inMeasured(r.minX, r.minY, mp) &&
+      inMeasured(r.maxX, r.minY, mp) &&
+      inMeasured(r.maxX, r.maxY, mp) &&
+      inMeasured(r.minX, r.maxY, mp) &&
+      boundaryDistance(mp, r, 0) > 0;
     if (inside || (d > 0 && pathHoldsRect(poly.outer, true, r, d))) {
       return true;
+    }
+  }
+  return false;
+}
+
+function turn(a: XY, b: XY, c: XY): number {
+  return Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+}
+
+/** c, known to be on the line through a and b, lies within the segment's box. */
+function onSegment(a: XY, b: XY, c: XY): boolean {
+  return (
+    Math.min(a[0], b[0]) <= c[0] &&
+    c[0] <= Math.max(a[0], b[0]) &&
+    Math.min(a[1], b[1]) <= c[1] &&
+    c[1] <= Math.max(a[1], b[1])
+  );
+}
+
+/** Segments a→b and c→d share a point, an end touching included. */
+function segmentsTouch(a: XY, b: XY, c: XY, d: XY): boolean {
+  const [t1, t2, t3, t4] = [turn(a, b, c), turn(a, b, d), turn(c, d, a), turn(c, d, b)];
+  if (t1 !== t2 && t3 !== t4) {
+    return true;
+  }
+  return (
+    (t1 === 0 && onSegment(a, b, c)) ||
+    (t2 === 0 && onSegment(a, b, d)) ||
+    (t3 === 0 && onSegment(c, d, a)) ||
+    (t4 === 0 && onSegment(c, d, b))
+  );
+}
+
+/** Edge b→c turns straight back along a→b. */
+function foldsBack(a: XY, b: XY, c: XY): boolean {
+  return turn(a, b, c) === 0 && (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) > 0;
+}
+
+/**
+ * The implicitly closed `ring` crosses, touches or runs back along itself: two edges that are not
+ * neighbours share a point, or one edge folds back along the one before. A repeated vertex is
+ * skipped. O(n²) in the vertices.
+ */
+export function ringSelfIntersects(ring: Ring): boolean {
+  const pts = ring.filter((p, i) => {
+    const q = ring[(i + ring.length - 1) % ring.length] as XY;
+    return p[0] !== q[0] || p[1] !== q[1];
+  });
+  const n = pts.length;
+  if (n < 3) {
+    return false;
+  }
+  const at = (i: number): XY => pts[i % n] as XY;
+  for (let i = 0; i < n; i++) {
+    if (foldsBack(at(i), at(i + 1), at(i + 2))) {
+      return true;
+    }
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) {
+        continue;
+      }
+      if (segmentsTouch(at(i), at(i + 1), at(j), at(j + 1))) {
+        return true;
+      }
     }
   }
   return false;

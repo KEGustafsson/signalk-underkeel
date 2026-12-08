@@ -71,9 +71,10 @@ export const gridStep = (z: number, extent: number): number =>
  * in any country's charts, no longer by a list of fairway authorities. 7: the charts' own rule
  * and line objects (bridges, overhead cables, restricted areas, traffic lanes, anchorages,
  * leading lines, tracks), a fairway authority's navigation lines among the tracks as `NAVLINE`
- * (`ingest/odc-lines.ts`), and centre lines derived only where none runs.
+ * (`ingest/odc-lines.ts`), and centre lines derived only where none runs. 8: conveyors and
+ * aerial cableways (`CONVYR`) among the overhead objects.
  */
-export const ODC_READING = 7;
+export const ODC_READING = 8;
 
 /**
  * The S-57 layers of a tile the index uses; coverage and quality come from the box. Besides the

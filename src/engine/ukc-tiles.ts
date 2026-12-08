@@ -1,4 +1,4 @@
-import { probabilityBelowZero } from "../foundation/stats";
+import { probabilityBelowZero, reaches } from "../foundation/stats";
 import type { NodeStore, NodeValues } from "../spatial/node-store";
 import { FLAGS } from "../spatial/node-store";
 import type { Thresholds } from "./lookahead";
@@ -85,13 +85,13 @@ function classed(
   if (range) {
     narrowAll(range, v, bound, input, sigma, risk);
   }
-  if (risk >= warn) {
+  if (reaches(risk, warn)) {
     return "danger";
   }
   if (v.flags & UNVERIFIED) {
     return "unverified";
   }
-  if (risk >= alert) {
+  if (reaches(risk, alert)) {
     return "caution";
   }
   return input.degraded ? "unverified" : "clear";

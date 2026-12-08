@@ -90,7 +90,9 @@ describe("durable writes", () => {
         heading: 1,
         sector: 0.3,
         waterLevel: 0.1,
-        draft: 1.8
+        draft: 1.8,
+        threshold: 2,
+        charted: 3
       });
       const lc = new LivechartService(
         buildPyramid(basin([22.0, 60.0, 22.1, 60.1], 8), { minZoom: 12, leafZoom: 18 }),

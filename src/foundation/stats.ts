@@ -20,14 +20,31 @@ export function normalCdf(x: number): number {
 
 /**
  * P(X < 0) for X ~ N(mean, sigma²). With sigma 0 the answer is 0 or 1;
- * mean −Infinity (land) is always 1.
+ * mean −Infinity (land) and a NaN mean or σ are always 1.
  */
 export function probabilityBelowZero(mean: number, sigma: number): number {
-  if (mean === -Infinity) {
+  if (mean === -Infinity || Number.isNaN(mean) || Number.isNaN(sigma)) {
     return 1;
   }
   if (!(sigma > 0)) {
     return mean < 0 ? 1 : 0;
   }
   return normalCdf(-mean / sigma);
+}
+
+/**
+ * `risk` is at or above `level`. Written as `!(risk < level)` so a NaN risk or a NaN level
+ * reaches every level: every status and class test reads risk through this, and NaN is never
+ * `ok`, `normal` or `clear`.
+ */
+export function reaches(risk: number, level: number): boolean {
+  return !(risk < level);
+}
+
+/** `v`, or a RangeError naming `what` when `v` is not a finite number. */
+export function finite(v: number, what: string): number {
+  if (!Number.isFinite(v)) {
+    throw new RangeError(`${what} is not a finite number: ${v}`);
+  }
+  return v;
 }

@@ -1,4 +1,5 @@
 import type { LonLat } from "../foundation/geo";
+import { reaches } from "../foundation/stats";
 import type { VesselModel } from "../model/vessel";
 import type { ChartIndex } from "../spatial/chart-index";
 import type { Motion, Scoring } from "./fan";
@@ -33,7 +34,7 @@ function headingTts(
     }
     const span = spanOf(times[i - 1], step);
     const fp = footprint(t, origin, tracks, m, vessel, index, s, opts, true, span);
-    if (fp.uncovered || fp.risk >= opts.thresholds.warn) {
+    if (fp.uncovered || reaches(fp.risk, opts.thresholds.warn)) {
       return t;
     }
   }

@@ -1,4 +1,5 @@
 import type { UnderKeelState } from "../foundation/state";
+import { reaches } from "../foundation/stats";
 import { WFS_NOTICE } from "../ingest/wfs";
 import type { WaterLevel } from "../model/uncertainty";
 import { FLAGS } from "../spatial/node-store";
@@ -50,8 +51,8 @@ export function classify(
   const th = opts.thresholds;
   const alarm = fps.find(
     (f) =>
-      (f.t <= opts.alarmWithin && f.risk >= th.alarm) ||
-      (f.t <= opts.certainWithin && f.mean !== null && f.mean < 0)
+      (f.t <= opts.alarmWithin && reaches(f.risk, th.alarm)) ||
+      (f.t <= opts.certainWithin && f.mean !== null && !(f.mean >= 0))
   );
   const first = (holds: (f: FootprintResult) => boolean, full = false) => {
     for (let i = 0; i < fps.length; i++) {
@@ -63,7 +64,7 @@ export function classify(
     }
     return undefined;
   };
-  const warn = first((f) => f.risk >= th.warn);
+  const warn = first((f) => reaches(f.risk, th.warn));
   const tts = warn?.t ?? null;
   if (alarm) {
     const reason = alarm.t === 0 ? "shoal under the vessel" : `shoal ahead in ${inS(alarm.t)}`;
@@ -80,7 +81,7 @@ export function classify(
     const where = uncovered.t === 0 ? "at the vessel" : `ahead in ${inS(uncovered.t)}`;
     return { state: "warn", reason: `${NO_COVERAGE} ${where}`, tts };
   }
-  const alert = first((f) => f.risk >= th.alert);
+  const alert = first((f) => reaches(f.risk, th.alert));
   if (alert) {
     return { state: "alert", reason: `shoal risk ahead in ${inS(alert.t)}`, tts };
   }

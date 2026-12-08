@@ -1,5 +1,6 @@
 import type { LonLat } from "../foundation/geo";
-import { haversine } from "../foundation/geo";
+import { haversine, toMercator } from "../foundation/geo";
+import { ringSelfIntersects } from "../foundation/geometry";
 import type { Parsed } from "./route-request";
 
 /**
@@ -88,7 +89,13 @@ export function parsePolygon(rings: unknown[], errors: string[]): LonLat[] | und
     errors.push("polygon outer ring must be closed");
     return undefined;
   }
-  return r.slice(0, -1);
+  const open = r.slice(0, -1);
+  // The footprint's edges are straight in Mercator, so the ring is tested there.
+  if (ringSelfIntersects(open.map((p) => toMercator(p[0], p[1])))) {
+    errors.push("polygon outer ring must not cross or touch itself");
+    return undefined;
+  }
+  return open;
 }
 
 function parseGeometry(g: unknown, errors: string[]): LonLat[] | undefined {

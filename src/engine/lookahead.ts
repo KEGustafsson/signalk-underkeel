@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { project, tileSize } from "../foundation/geo";
 import { geomBounds } from "../foundation/geometry";
+import { ageOf } from "../foundation/time";
 import type { UnderKeelState } from "../foundation/state";
 import type { VesselTerms, WaterLevel } from "../model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "../model/uncertainty";
@@ -192,6 +193,11 @@ export interface LookaheadResult {
   footprints: FootprintResult[];
   worst?: WorstPoint;
   waterLevel?: WaterLevel;
+  /**
+   * The charted depth below which the mean UKC is negative this tick (`thresholdDepth`: draft,
+   * wave allowance and margin less the water level), metres. Absent when no tick was scored.
+   */
+  threshold?: number;
 }
 
 export interface LookaheadInputs {
@@ -210,10 +216,26 @@ export interface LookaheadInputs {
 }
 
 function stale(sample: Sample<unknown> | undefined, now: number, opts: LookaheadOptions): boolean {
-  return sample === undefined || now - sample.at > opts.staleAfter * 1000;
+  return freshValue(sample, now, opts.staleAfter * 1000) === undefined;
 }
 
-function degraded(state: UnderKeelState, reason: string): LookaheadResult {
+/**
+ * The sample's value while it is at most `limitMs` old at `now`; undefined when it is older,
+ * missing, or dated ahead of the clock (`ageOf`). Every age of a navigation input goes here.
+ */
+export function freshValue<T>(
+  sample: Sample<T> | undefined,
+  now: number,
+  limitMs: number
+): T | undefined {
+  return sample && ageOf(sample.at, now) <= limitMs ? sample.value : undefined;
+}
+
+/** The reason a normal state carries while the measured wave height is stale. */
+export const WAVE_STALE = "wave height stale: no wave allowance applied";
+
+/** A result with no reading: `state` and `reason` only. */
+export function degraded(state: UnderKeelState, reason: string): LookaheadResult {
   return {
     state,
     reason,
@@ -350,8 +372,9 @@ function scoringFor(
   opts: LookaheadOptions
 ): Scoring {
   const fresh = <T>(x: Sample<T> | undefined): T | undefined =>
-    stale(x, now, opts) ? undefined : x?.value;
-  const terms = vesselTerms(vessel, { waveHeight: nav.waveHeight?.value }, inputs.dynamics);
+    freshValue(x, now, opts.staleAfter * 1000);
+  // A wave height older than staleAfter is no measurement: it counts as missing, W = 0.
+  const terms = vesselTerms(vessel, { waveHeight: fresh(nav.waveHeight) }, inputs.dynamics);
   const wl = inputs.waterLevel;
   return {
     terms,
@@ -462,9 +485,13 @@ export function evaluateLookahead(
   );
   const fps = scored.footprints;
   const assessed = degrade(classify(fps, opts, scored), m, wl, fps, noticeOf(u.chart, fps));
-  const verdict = u.capped
+  const capped = u.capped
     ? uncertainPosition(assessed, s.sigmaPos, inputs.positionReason)
     : assessed;
+  const verdict =
+    capped.state === "normal" && nav.waveHeight !== undefined && stale(nav.waveHeight, now, opts)
+      ? { ...capped, reason: [capped.reason, WAVE_STALE].filter((r) => r !== "").join("; ") }
+      : capped;
   const escapable = m.moving && !u.capped;
   const searched = inputs.escape === true && escapable;
   const escape =
@@ -486,7 +513,8 @@ export function evaluateLookahead(
     horizon: times[times.length - 1] as number,
     footprints: fps,
     worst: worstOf(fps, u.chart, s, wl),
-    waterLevel: wl
+    waterLevel: wl,
+    threshold: s.threshold
   };
 }
 

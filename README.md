@@ -245,8 +245,14 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   acknowledgements and own soundings are not used until a source is configured. The reason names
   the source to set: `fmi` in Finnish waters, otherwise `signalk-tide` or `manual`.
 - `manual`: a fixed height above chart datum with its σ.
-- `signalk-tide`: `environment.tide.heightNow` for 5 minutes after each reading, then the
-  lower of it and `heightLow` until 6 h past `timeLow`.
+- `signalk-tide`: for 5 minutes after each reading, `environment.tide.heightNow` alone, for
+  depth and for bridges and cables. After that, depth takes the lower of `heightNow` and
+  `heightLow` until 6 h past `timeLow`, and bridges and cables the higher of `heightNow` and
+  `heightHigh` until 6 h past `timeHigh`. Without `timeLow` or `timeHigh` the bound ends 6 h
+  after `heightLow` or `heightHigh` was read. Without `heightHigh` the rise above a clearance is
+  not known (2 m, `CLEARANCE_RISE_ASSUMED` or `CLEARANCE_UNKNOWN`). Two datums take their own
+  rule whatever the tide feed sends: a clearance above a high water datum (MHW, MHWS and the
+  like) a rise of 0.5 m, marked `CLEARANCE_RISE_ASSUMED`, and one above HAT no rise and no flag.
 - `fmi`: the Finnish Meteorological Institute sea-level forecast at the vessel, anchored to the
   nearest tide gauge. FMI reports above theoretical mean water and above N2000. S-57 vertical
   datum codes 3, 19 and 26 map to mean water by default; cells on N2000 need an entry under
@@ -258,8 +264,10 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   marked, where FMI has no forecast.
 
 A source that stops updating falls back to chart datum, or to its last level when that was
-lower, with a wider σ. While the level is a fallback the state is at least `alert` with the
-reason, and route legs are `unverified`.
+lower, with a wider σ. So does `fmi` or `signalk-tide` while the system clock differs from GNSS
+time (`navigation.datetime`) by more than 60 s, since its level would be for another time.
+While the level is a fallback the state is at least `alert` with the reason, and route legs are
+`unverified`.
 
 ## What you see
 
@@ -311,8 +319,9 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 
 - **Acknowledged passages.** A known shallow but passable spot can be acknowledged with
   `POST /acks`. Inside its polygon, heading within ±20°, water level at most 5 cm lower and draft
-  no deeper than when acknowledged, `warn` and `alarm` are published as `alert` with the reason
-  "acknowledged passage". A fallback water level honours none.
+  no deeper than when acknowledged, and no shallower depth or larger wave and margin allowance
+  than acknowledged, `warn` and `alarm` are published as `alert` with the reason "acknowledged
+  passage". A fallback water level honours none.
 - **Mooring zones.** Inside a listed Signal K region, `warn` and `alarm` are published as
   `alert` with the zone named.
 - **Living chart** (off by default). Depth readings that pass a quality gate (good fix, HDOP
@@ -521,14 +530,18 @@ how well the chart places it.
 A leg is also held to what the charts say besides depth. With an air height (`vessel.airHeight`,
 **Air height** in the setup steps and under the expert boat settings, or Signal K
 `design.airHeight`), a bridge or an
-overhead cable or pipe whose clearance, less the water's rise above its datum at the highest
+overhead cable, pipe, conveyor or cableway whose clearance, less the water's rise above its datum at the highest
 water while the boat is there, is below the air height plus the air margin (**Air margin** in the
 setup steps and under the expert boat settings, 0.5 m unless set) fails the leg (`AIR_DRAFT`).
-With no air height set in either place no bridge or cable is checked; the setup check says so. A clearance that states
+With no air height set in either place no bridge or cable is checked; the setup check says so.
+A bridge or cable the chart draws shorter than the water under it, as the FTIA's 100 m bridge
+lines and 50 m disks, is held across that water: its ends in water are extended to land or the
+chart's edge, at most 2 km. A clearance that states
 no datum is held to the highest water above chart datum, and one whose stated datum the water
 level cannot be related to, or with no water level known, to a rise of 2 m: too low at that, or
 not charted at all, it leaves the leg `unverified` (`CLEARANCE_UNKNOWN`); a higher one
-passes marked `CLEARANCE_RISE_ASSUMED`. A restricted area with entry
+passes marked `CLEARANCE_RISE_ASSUMED`. A clearance above a high water datum (MHW, MHWS and
+the like) is held to a rise of 0.5 m and also passes marked `CLEARANCE_RISE_ASSUMED`. A restricted area with entry
 prohibited fails it (`ENTRY_PROHIBITED`), and a traffic separation lane fails a leg that runs
 against its direction or crosses it more than 20° from a right angle (`TSS_WRONG_WAY`). Areas
 with entry restricted or to be avoided, and lanes, are named in the flags. The request and response

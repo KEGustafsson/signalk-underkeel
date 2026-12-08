@@ -1,6 +1,10 @@
 import path from "path";
 import type { PluginConfig } from "./config";
+import type { CellInfo } from "./ingest/cells";
 import type { CellScan } from "./ingest/cell-source";
+import { lackingNote, staleNote } from "./ingest/advisory";
+import { readCellInfo } from "./ingest/cell-reader";
+import { savedIndexIsCurrent } from "./spatial/chart-index";
 import { readSource } from "./spatial/build-source";
 
 /**
@@ -82,4 +86,56 @@ export function sourceDropped(
   indexDir: string
 ): string | undefined {
   return indexSource(cfg) === undefined ? sourceChanged(cfg, indexDir) : undefined;
+}
+
+/**
+ * `refused`, why the saved index is not loaded as it stands when it cannot be rebuilt because
+ * `unbuilt` holds (the charts are away, or no source is set): it holds advisory depths whose
+ * source is off, it records an ENC source and none is set now, or it is of an older index
+ * version or a header of it is damaged, when its depths may be in feet and its overhead
+ * objects not held across their water. Every path that loads a saved index without a build
+ * asks this one predicate. `mismatch`, why the saved index is not used as is: none is saved, those, the source is on
+ * and the saved index lacks its cell, or the index was saved by an older version of its
+ * pyramid or hazard file.
+ */
+export function savedMatches(
+  cfg: PluginConfig,
+  indexDir: string,
+  saved: readonly CellInfo[] | undefined,
+  extraDirs: string[]
+): { refused: (unbuilt: string) => string | undefined; mismatch: string | undefined } {
+  const stale = staleNote(cfg, saved);
+  const outdated = saved !== undefined && !currentIndex(indexDir);
+  const sources = extraDirs.map((d) => readCellInfo(d).source);
+  const lacking = lackingNote(sources, saved);
+  const dropped = saved && sourceDropped(cfg, indexDir);
+  const mismatch =
+    saved === undefined
+      ? `no index saved in ${indexDir}`
+      : stale
+        ? `the saved one ${stale}`
+        : outdated
+          ? `the saved one ${OUTDATED}`
+          : lacking !== undefined
+            ? `the saved one ${lacking}`
+            : dropped;
+  const refusal = stale
+    ? `the saved index ${stale}; choose the charts provider`
+    : dropped && extraDirs.length === 0
+      ? `not using the saved index: ${dropped}; choose the charts provider`
+      : undefined;
+  const refused = (unbuilt: string): string | undefined =>
+    refusal ?? (outdated ? `the saved index ${OUTDATED}, and ${unbuilt}` : undefined);
+  return { refused, mismatch };
+}
+
+const OUTDATED = "is from an older index version or its header is damaged";
+
+/** `savedIndexIsCurrent`, false where a file of the index cannot be read. */
+function currentIndex(indexDir: string): boolean {
+  try {
+    return savedIndexIsCurrent(indexDir);
+  } catch {
+    return false;
+  }
 }

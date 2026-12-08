@@ -131,7 +131,8 @@ cut during a save can leave them; the reason then names the read error.
 
 A charts provider store that is gone, or holds no cell while the saved index holds S-57
 cells, most likely sits on a drive that is not mounted: the saved index stays in use, and the
-reason says so. A Traficom WFS refresh then keeps that index too, rather than replace its
+reason says so. A saved index of an older index version is not used then: the reason asks for
+the charts to be mounted so it can be rebuilt. A Traficom WFS refresh then keeps that index too, rather than replace its
 charted hazards with WFS depths alone; with an index of WFS depths alone, or none, it builds
 without ENC. The index records the source it was built from (`source.json`: the charts
 provider, wherever its store is), so this holds only for that source. A source chosen since that has no cells yet does not keep another source's index: the
@@ -522,10 +523,13 @@ uses daily. `POST /acks` records an acknowledgement for the current situation:
 - the area of the current look-ahead footprints, or a polygon given in the request;
 - a heading sector, ±20° by default;
 - the current water level and draft;
+- the depth at which the mean UKC is zero (draft, wave allowance and margin less the level), and
+  the shallowest charted depth the look-ahead read;
 - an optional expiry.
 
 Later, while the footprint is inside that area, the heading inside the sector, the water level
-no more than 5 cm lower and the draft no deeper, `warn` and `alarm` are published as `alert`
+no more than 5 cm lower, the draft no deeper, that zero-UKC depth no more than 5 cm higher and
+no risky footprint over a charted depth (or land) more than 5 cm shallower, `warn` and `alarm` are published as `alert`
 with the reason "acknowledged passage". They are never published as `normal`. A negative mean
 UKC within 30 s is never suppressed: an acknowledgement covers an uncertain chart, not a charted
 depth shallower than the keel. Nor is any `warn` or `alarm` while the position uncertainty
@@ -559,12 +563,12 @@ It holds until SOG stays above 0.5 m/s for 10 s.
 
 ## 8. Water level
 
-| Source         | What it reads                                                                                                                                                   | σ                                                         |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `none`         | chart datum (0 m); a guess (at least `alert`, legs at best `unverified`) on a chart whose datum is not low water, and the reason names the source to set, below | 0.3 m                                                     |
-| `manual`       | the height you enter above chart datum                                                                                                                          | the σ you enter                                           |
-| `signalk-tide` | `environment.tide.heightNow`; from 5 min after the reading the lower of it and `heightLow`, until 6 h past `timeLow` (or the reading)                           | the σ you enter                                           |
-| `fmi`          | Finnish Meteorological Institute sea-level forecast, anchored to the nearest gauge                                                                              | grows with lead time and gauge distance, plus the datum σ |
+| Source         | What it reads                                                                                                                                                                                                                                                        | σ                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `none`         | chart datum (0 m); a guess (at least `alert`, legs at best `unverified`) on a chart whose datum is not low water, and the reason names the source to set, below                                                                                                      | 0.3 m                                                     |
+| `manual`       | the height you enter above chart datum                                                                                                                                                                                                                               | the σ you enter                                           |
+| `signalk-tide` | `environment.tide.heightNow`; from 5 min after the reading the lower of it and `heightLow`, until 6 h past `timeLow` (or the `heightLow` reading); for bridges and cables the higher of it and `heightHigh`, until 6 h past `timeHigh` (or the `heightHigh` reading) | the σ you enter                                           |
+| `fmi`          | Finnish Meteorological Institute sea-level forecast, anchored to the nearest gauge                                                                                                                                                                                   | grows with lead time and gauge distance, plus the datum σ |
 
 ```mermaid
 flowchart TD
@@ -605,6 +609,15 @@ not the vessel's: the forecast is fetched at points across the region, and the p
 the lowest of them for depth and the highest for bridges. A trip at Helsinki planned from a boat
 at Pargas reads Helsinki's water. Where FMI has no forecast the plan is made at chart datum and
 its legs say so (`WATER_LEVEL_FALLBACK`).
+
+A forecast or tide feed gives the level for a time on the system clock. A Raspberry Pi without
+a real-time clock or time sync can boot hours off, so the plugin compares the system clock with
+GNSS time (`navigation.datetime`, taken once two values advance with the time between them, so
+a stopped receiver's last value is not GNSS time): while they differ by more than 60 s, an `fmi` or
+`signalk-tide` level is the fallback above, with the reason "system clock N s ahead of GNSS
+time". Stored data dated more than 5 s after the system clock, as after the clock is set back,
+is stale until the clock passes its time again. An incoming Signal K value stamped more than 5 s
+ahead is taken with its time of receipt.
 
 `GET /plugins/signalk-underkeel/v1/status` shows the source, the level applied, the source's
 health and the datum mapping per cell.
@@ -735,14 +748,20 @@ Depth is not all a leg is held to. With the boat's air height set (**Air height*
 `design.airHeight`), a bridge or an overhead cable the corridor passes under must clear it by
 the air margin (**Air margin** in the setup steps and under the expert boat settings, 0.5 m
 unless you set another) at the highest water while the boat is there: a 17 m mast passes
-under an 18 m bridge at mean water and fails it (`AIR_DRAFT`) when the sea stands 1 m above. A clearance the chart does
+under an 18 m bridge at mean water and fails it (`AIR_DRAFT`) when the sea stands 1 m above.
+Some sources draw a bridge shorter than the water under it: the FTIA's are 100 m lines across the
+navigation line, or 50 m disks. When the index is built, an end of an overhead line that lies in
+water is extended to the land or the edge of the chart, at most 2 km, and a point or disk in open
+water grows to the water around it, so a leg beside the drawn line is still held to the
+clearance. A clearance the chart does
 not give leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
 on the Traficom WFS and Open Data Charts, is held to the highest water above chart datum: a
 6 m bridge passes a boat 4 m high while the forecast with its uncertainty stays under 1.5 m.
 One whose stated datum the water level cannot be related to, or measured against no
 water-level source, is held to 2 m of rise. Too low at that, each leaves the leg `unverified`;
 a higher one passes, marked
-`CLEARANCE_RISE_ASSUMED`. A restricted area with entry prohibited fails the leg, and so does a traffic
+`CLEARANCE_RISE_ASSUMED`. One above a high water datum (MHW, MHWS and the like) is held to a
+rise of 0.5 m and passes marked the same. A restricted area with entry prohibited fails the leg, and so does a traffic
 separation lane sailed against its direction or crossed at a shallow angle. Over the Traficom
 WFS or Open Data Charts a leg is `unverified` already, and with an air height its reason adds
 "air height checked only against the bridges and overhead cables these charts show, which may

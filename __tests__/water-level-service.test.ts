@@ -3,6 +3,7 @@ import { parseConfig } from "../src/config";
 import type { LonLat } from "../src/foundation/geo";
 import { haversine, tileAt, toMercator } from "../src/foundation/geo";
 import type { FetchLike } from "../src/model/fmi";
+import { levelOf } from "../src/model/level-plan";
 import { levelOver, tileCorners } from "../src/model/level-regimes";
 import type { ChartIndex } from "../src/spatial/chart-index";
 import { WaterLevelService } from "../src/water-level-service";
@@ -82,7 +83,8 @@ async function degradedSeconds(
   const s = new WaterLevelService(
     parseConfig({ waterLevel: { source: "fmi", updateInterval } }),
     index,
-    fetch
+    fetch,
+    () => clock
   );
   const degraded: number[] = [];
   for (let k = 0; k <= seconds; k++) {
@@ -112,10 +114,12 @@ describe("the level over an interval, kept by the service", () => {
         text: () => Promise.resolve(url.includes("forecast") ? forecastXml(cm) : "<x/>")
       });
     };
+    let mono = NOW;
     const s = new WaterLevelService(
       parseConfig({ waterLevel: { source: "fmi", updateInterval: 600 } }),
       index,
-      fetch
+      fetch,
+      () => mono
     );
     const settle = async (): Promise<void> => {
       for (let i = 0; i < 5; i++) {
@@ -129,6 +133,7 @@ describe("the level over an interval, kept by the service", () => {
     expect(s.over(NOW, NOW + 6 * HOUR, [KEMI], NOW + 1000)).toEqual(first);
     expect(s.highest(NOW, NOW + 6 * HOUR, [KEMI], NOW + 1000).h).toBeCloseTo(first.h, 9);
     cm = 12;
+    mono = NOW + 601_000;
     s.refresh(KEMI, NOW + 601_000);
     await settle();
     expect(forecasts).toBe(2);
@@ -138,7 +143,7 @@ describe("the level over an interval, kept by the service", () => {
 });
 
 describe("water-level service", () => {
-  test("the Signal K tide source reads heightNow, heightLow and timeLow", () => {
+  test("the Signal K tide source reads heightNow, the next low and the next high water", () => {
     const s = new WaterLevelService(
       parseConfig({ waterLevel: { source: "signalk-tide" } }),
       undefined,
@@ -147,9 +152,12 @@ describe("water-level service", () => {
     expect(s.paths()).toEqual([
       "environment.tide.heightNow",
       "environment.tide.heightLow",
-      "environment.tide.timeLow"
+      "environment.tide.timeLow",
+      "environment.tide.heightHigh",
+      "environment.tide.timeHigh"
     ]);
     expect(s.record("environment.tide.timeLow", new Date(NOW).toISOString(), NOW)).toBe(true);
+    expect(s.record("environment.tide.timeHigh", new Date(NOW).toISOString(), NOW)).toBe(true);
   });
 
   test("with no source the level is degraded on a mean-water chart, not on a low-water one", () => {
@@ -176,6 +184,47 @@ describe("water-level service", () => {
   test("a failed FMI refetch is retried before the held forecast goes stale", async () => {
     expect(await degradedSeconds(600, 3600, (request) => request === 1)).toEqual([]);
     expect(await degradedSeconds(1800, 3600, (request) => request === 1)).toEqual([]);
+  });
+});
+
+describe("clock", () => {
+  test("FMI is fetched again at its interval after the system clock steps back", async () => {
+    let forecasts = 0;
+    const fetch: FetchLike = (url) => {
+      forecasts += url.includes("forecast") ? 1 : 0;
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => Promise.resolve(url.includes("forecast") ? forecastXml() : "<x/>")
+      });
+    };
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "fmi", updateInterval: 600 } }),
+      index,
+      fetch,
+      () => mono
+    );
+    s.refresh(KEMI, NOW);
+    await new Promise((r) => setImmediate(r));
+    // Ten minutes on, the clock is set back an hour.
+    mono = 601_000;
+    s.refresh(KEMI, NOW - HOUR + 601_000);
+    expect(forecasts).toBe(2);
+  });
+
+  test("a timed level is held back while the clock is off, on the request thread too", async () => {
+    const s = await fmiAtKemi();
+    const off = "system clock 3600 s ahead of GNSS time (navigation.datetime)";
+    s.clockOff = () => off;
+    const why = `water level from fmi: ${off}`;
+    expect(s.now(KEMI, NOW)).toMatchObject({ source: "fallback", degraded: why });
+    expect(s.over(NOW, NOW + HOUR, [KEMI], NOW).degraded).toBe(why);
+    expect(s.highest(NOW, NOW + HOUR, [KEMI], NOW).degraded).toBeDefined();
+    const plan = s.plan("low");
+    expect(plan && levelOf(plan, () => NOW)(NOW, NOW + HOUR, [KEMI]).degraded).toBe(why);
+    s.clockOff = () => undefined;
+    expect(s.now(KEMI, NOW).degraded).toBeUndefined();
   });
 });
 
