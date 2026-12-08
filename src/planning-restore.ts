@@ -49,6 +49,33 @@ export interface HoldInputs {
   source?: string;
   /** Open Data Charts depths, when that source is on. */
   odc?: OdcSource;
+  /** The sources' stamps as one pass of `prepare` read them (`onePass`); read now when absent. */
+  scanned?: () => Scan;
+}
+
+/** The stamps of the chart cells and of every source a build reads (with the WFS cell). */
+interface Scan {
+  cells: string[];
+  sources: string[];
+}
+
+/** Reads every chart cell's header once: their stamps, and with the WFS cell's, the sources'. */
+function scan(d: HoldInputs): Scan {
+  const cells = cellSources(d.cellsDir);
+  const keys = sourceKeys(cells);
+  const wfs = "url" in d.config ? sourceKeys([d.dir]) : [];
+  return { cells: keys, sources: [...keys, ...wfs].sort() };
+}
+
+/**
+ * `d` with the sources read once for one pass of `prepare` (`readable`, the kept indexes it
+ * looks at, `restorable` of the index a build replaces): they read the cells' headers at the
+ * same moment. A build's own stamps, before it reads and after it commits (`cellsStamp`,
+ * `recordHold`), are read afresh from `holdInputsOf`, never from this.
+ */
+export function onePass(d: HoldInputs): HoldInputs {
+  let read: Scan | undefined;
+  return { ...d, scanned: () => (read ??= scan(d)) };
 }
 
 /**
@@ -64,9 +91,8 @@ export function holdStamp(d: HoldInputs, bbox: Bbox): string | undefined {
     if (d.odc && charts === undefined) {
       return undefined;
     }
-    const dirs = [...cellSources(d.cellsDir), ...(wfs ? [d.dir] : [])];
     return JSON.stringify({
-      sources: sourceKeys(dirs),
+      sources: (d.scanned ?? (() => scan(d)))().sources,
       leafZoom: d.leafZoom,
       source: d.source ?? null,
       wfs: wfs ? { url: wfs.url, catzoc: wfs.catzoc, via: wfs.viaChartsProvider } : null,
@@ -94,6 +120,18 @@ export function cellsStamp(d: HoldInputs): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** `holdStamp` and `cellsStamp` of `d` in `bbox`, from one read of the cells' headers. */
+function stampsNow(d: HoldInputs, bbox: Bbox): { stamp?: string; cells?: string } {
+  let read: Scan;
+  try {
+    read = scan(d);
+  } catch {
+    return {};
+  }
+  const stamp = holdStamp({ ...d, scanned: () => read }, bbox);
+  return stamp === undefined ? {} : { stamp, cells: JSON.stringify(read.cells) };
 }
 
 const isBbox = (v: unknown): v is Bbox =>
@@ -176,9 +214,10 @@ export function recordHold(
   now: number,
   read: string | undefined
 ): void {
-  const stamp = holdStamp(d, held.bbox);
-  // Taken after `stamp`, so a change up to the moment it was taken is seen.
-  if (stamp === undefined || read === undefined || cellsStamp(d) !== read) {
+  // The stamp recorded and the change check from one read, after the commit: a cell changed
+  // after it is in neither, and the record then does not match the cells when next read.
+  const { stamp, cells } = stampsNow({ ...d, scanned: undefined }, held.bbox);
+  if (stamp === undefined || read === undefined || cells !== read) {
     return;
   }
   const parts = held.parts?.map((p): Bbox => [p[0], p[1], p[2], p[3]]);

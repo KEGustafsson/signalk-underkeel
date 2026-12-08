@@ -15,16 +15,17 @@ import { FTIA_WFS_URL } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { OdcBox } from "./odc-box";
 import { keep, readable } from "./planning-kept";
-import type { SavedHold } from "./planning-restore";
-import { dropDamagedHold, dropHold, holdInputsOf, restorable } from "./planning-restore";
+import type { HoldInputs, SavedHold } from "./planning-restore";
+import { dropDamagedHold, dropHold, holdInputsOf, onePass, restorable } from "./planning-restore";
 import { buildPlanningIndex } from "./planning-build";
 import {
   bboxKm2,
   covers,
   failedKm2,
   holds,
+  ListedCells,
   planningBbox,
-  tooLarge as boxTooLarge
+  sizeRefusal
 } from "./planning-region";
 
 export { carryAdjustments } from "./planning-adjustments";
@@ -157,30 +158,29 @@ export class PlanningBoxes {
     parts?: readonly Bbox[]
   ): Promise<PrepareOutcome> {
     const bbox = planningBbox(region);
+    const listed = new ListedCells();
+    const size = (): PrepareOutcome | undefined =>
+      sizeRefusal(this.deps.job(), this.maxKm2, bbox, parts, listed);
     return this.exclusive<PrepareOutcome>(
       signal,
       () => {
+        listed.turn();
         const held = this.held;
         if (held && covers(held, region, parts)) {
           held.usedAt = this.deps.clock.now();
           return { ok: true, held };
         }
         // Checked again after each wait: a build that ran out of memory meanwhile lowers the cap.
-        let tooLarge: string | undefined;
-        try {
-          tooLarge = boxTooLarge(this.deps.job(), this.maxKm2, bbox, parts);
-        } catch (err) {
-          // cellsDir unreadable: its cells, and so the area held to the cap, are unknown.
-          return {
-            ok: false,
-            status: 503,
-            error: `the chart cells could not be read: ${(err as Error).message}`
-          };
-        }
-        return tooLarge === undefined ? undefined : { ok: false, status: 413, error: tooLarge };
+        return size();
       },
       async () => {
-        const restored = await this.restore(region, signal, parts);
+        // The cells listed while it waited are listed again before a build is measured by them.
+        const late = listed.dropStale() ? size() : undefined;
+        if (late) {
+          return late;
+        }
+        const pass = onePass(holdInputsOf(this.deps));
+        const restored = await this.restore(region, signal, parts, pass);
         if (restored !== undefined) {
           return restored;
         }
@@ -188,10 +188,10 @@ export class PlanningBoxes {
         // or the chart box taken the build process: the loop answers each.
         return this.stopped || signal.aborted || this.running || this.deps.boxBusy()
           ? "again"
-          : this.build(region, bbox, signal, progress, parts);
+          : this.build(region, bbox, signal, progress, parts, pass);
       },
       // While the chart box builds: the saved index read back, which needs no build process.
-      () => this.restore(region, signal, parts)
+      () => this.restore(region, signal, parts, onePass(holdInputsOf(this.deps)))
     );
   }
 
@@ -204,10 +204,11 @@ export class PlanningBoxes {
   private async restore(
     region: Bbox,
     signal: AbortSignal,
-    parts: readonly Bbox[] | undefined
+    parts: readonly Bbox[] | undefined,
+    pass: HoldInputs
   ): Promise<PrepareOutcome | "again" | undefined> {
     const now = this.deps.clock.now();
-    const saved = readable(holdInputsOf(this.deps), now, (h) => covers(h, region, parts));
+    const saved = readable(pass, now, (h) => covers(h, region, parts));
     if (!saved) {
       return undefined;
     }
@@ -259,7 +260,7 @@ export class PlanningBoxes {
     if (this.running) {
       return none;
     }
-    const r = await this.restore(region, signal, parts);
+    const r = await this.restore(region, signal, parts, onePass(holdInputsOf(this.deps)));
     return r === undefined || r === "again" ? none : r;
   }
 
@@ -471,7 +472,8 @@ export class PlanningBoxes {
     bbox: Bbox,
     signal: AbortSignal,
     progress: OnProgress | undefined,
-    parts: readonly Bbox[] | undefined
+    parts: readonly Bbox[] | undefined,
+    pass: HoldInputs
   ): Promise<PrepareOutcome | "again"> {
     const problem = indexDirProblem(this.deps.indexDir);
     if (problem !== undefined) {
@@ -479,7 +481,7 @@ export class PlanningBoxes {
     }
     let prior: SavedHold | undefined;
     try {
-      prior = restorable(holdInputsOf(this.deps), this.deps.clock.now());
+      prior = restorable(pass, this.deps.clock.now());
     } catch (err) {
       const why = (err as Error).message;
       return Promise.resolve({ ok: false, status: 503, error: `planning box: ${why}` });
@@ -531,6 +533,4 @@ export const NOT_HELD = "no planning box held serves the region";
 
 type Refusal = { ok: false; status: number; error: string };
 
-function aborted(): Refusal {
-  return { ok: false, status: 503, error: "planning box request aborted" };
-}
+const aborted = (): Refusal => ({ ok: false, status: 503, error: "planning box request aborted" });

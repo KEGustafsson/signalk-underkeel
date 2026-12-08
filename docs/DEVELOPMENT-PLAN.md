@@ -1898,7 +1898,14 @@ again offline. An index that fails to load when read back loses its record (a re
 may pass, such as EMFILE, keeps it), so it is neither tried again nor kept by the build that
 follows. The
 cells' stamps are taken as the build begins to read them; a build that finds them changed once it
-has committed records nothing, so an index read back never holds a cell older than its stamp.
+has committed records nothing, so an index read back never holds a cell older than its stamp. Each
+stamp lists the cells directory and reads every cell's header, on the server's thread. From
+2026-12-07 one pass of `prepare` reads them once (`onePass`) for the saved index, the kept
+ones it looks at and the index a build replaces, where it read them for each; the build's stamps
+before it reads and after it commits are read afresh, the latter once for the record and its
+change check (a `prepare` that builds lists the cells 4 times, was 6). The size check a
+corridor's `prepare` repeats each second while it waits for the chart box lists the cells once
+for the wait, and again before a build starts (`ListedCells`).
 The WFS depths read back are those downloaded then: 7 days bounds their age, where the box around
 the vessel is downloaded again as the boat moves. The index a build is about to replace is copied
 first, with its record, to `planning-index.kept/<when it was built>` (`src/planning-kept.ts`): up

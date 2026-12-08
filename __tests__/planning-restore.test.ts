@@ -2,6 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { parseConfig } from "../src/config";
+import * as loader from "../src/index-loader";
 import { ODC_READING } from "../src/ingest/odc";
 import type { LonLat } from "../src/foundation/geo";
 import type { Bbox } from "../src/ingest/wfs";
@@ -328,6 +329,78 @@ describe("a planning build and its record", () => {
     expect((await inside).ok).toBe(true);
     expect(both.map((r) => r.ok)).toEqual([true, true]);
     expect(c.builds()).toBe(2);
+    b.stop();
+  });
+
+  test("a prepare that builds reads the cells' headers once for its pass, and afresh before and after", async () => {
+    const c = counting();
+    await boxes(c.refresh).prepare(REGION, NEVER);
+    const listed = jest.spyOn(loader, "cellSources");
+    try {
+      const b = boxes(c.refresh);
+      expect((await b.prepare(FAR, NEVER)).ok).toBe(true);
+      // The pass (the saved index that does not serve, and the one the build replaces), the
+      // build's stamp before it reads, the build's own listing, and the stamp after its commit.
+      expect(listed).toHaveBeenCalledTimes(4);
+      b.stop();
+    } finally {
+      listed.mockRestore();
+    }
+  });
+
+  test("a corridor waiting for the chart box lists the cells as often however long it waits", async () => {
+    const c = counting();
+    await boxes(c.refresh).prepare(REGION, NEVER);
+    const listings: number[] = [];
+    for (const [n, region] of [
+      [2, FAR],
+      [6, [10.3, 50, 10.5, 50.1] as Bbox]
+    ] as const) {
+      let waits = 0;
+      const wait = (): Promise<void> => {
+        waits++;
+        return Promise.resolve();
+      };
+      const listed = jest.spyOn(loader, "cellSources");
+      try {
+        const b = boxes(c.refresh, { boxBusy: () => waits < n, wait });
+        expect((await b.prepare(region, NEVER, undefined, [region])).ok).toBe(true);
+        expect(waits).toBe(n);
+        listings.push(listed.mock.calls.length);
+        b.stop();
+      } finally {
+        listed.mockRestore();
+      }
+    }
+    expect(listings[1]).toBe(listings[0]);
+  });
+
+  test("cells that arrive while a corridor waits for the chart box are counted before it builds", async () => {
+    const cells = path.join(dir, "cells");
+    fs.mkdirSync(cells, { recursive: true });
+    let waits = 0;
+    const wait = (): Promise<void> => {
+      if (waits++ === 0) {
+        fs.cpSync(CELLS, cells, { recursive: true });
+      }
+      return Promise.resolve();
+    };
+    const refuse: WfsRefresher = () => Promise.reject(new Error("built"));
+    const b = boxes(refuse, {
+      boxBusy: () => waits < 3,
+      wait,
+      maxKm2: 10,
+      job: () => ({
+        config: { url: "https://example.invalid/wfs", radiusKm: 10, catzoc: 2 },
+        cellsDir: cells,
+        index: () => undefined,
+        leafZoom: 16
+      })
+    });
+    // Measured by its corridor while there are no cells, by its whole box once there are.
+    const r = await b.prepare(REGION, NEVER, undefined, [INSIDE]);
+    expect(r).toMatchObject({ ok: false, status: 413 });
+    expect(waits).toBe(3);
     b.stop();
   });
 

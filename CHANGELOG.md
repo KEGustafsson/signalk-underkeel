@@ -38,6 +38,10 @@ All notable changes to signalk-underkeel are documented here.
 - A saved planning index is read back while the chart box around the vessel is being built:
   `prepare` with `how.held` no longer answers 404 then, and `prepare` no longer waits out the
   build for a read-back that takes about a second. A planning build still waits for it.
+- A planner's `prepare` reads the chart cells' headers once for its look at the saved planning
+  indexes instead of once for each, and a corridor waiting for the chart box lists the cells
+  directory once for its wait instead of every second. A build's own before and after stamps are
+  still read when it reads and commits.
 
 ### Fixed
 
