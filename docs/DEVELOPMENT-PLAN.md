@@ -452,7 +452,13 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    write as several S-57 records (another RCID, the same LNAM, attributes and geometry; the FTIA's
    leading line 3473 as RCID 28614 and 28615) is written once (`ingest/repeats.ts`): 492 of 14 007
    features of the Helsinki box and 463 of 43 728 of the Turku box were such repeats, among them
-   307 and 302 of the rule features, each drawn twice for a planner and checked twice. A tile of
+   307 and 302 of the rule features, each drawn twice for a planner and checked twice. Two
+   records compare their attributes in key order, whatever order each tile lists its tags in
+   (2026-12-08). This does not raise `ODC_READING`: the 1 739 tiles of the Turku archipelago
+   box 22.0–22.4° E, 60.1–60.35° N (`Saaristomeri.mbtiles`) write 24 920 features at reading 9,
+   and no two of a layer are equal once their keys are sorted, so the cell of those tiles is
+   unchanged; a copy left in another box's cell is an exact copy of an object kept, one more
+   planner leg and rule lookup, and changes no depth, clearance or rule. A tile of
    MVT version 1 (whose ring winding the decoder does not read), on fewer than 1024 units (a
    seam of about 6 Mercator metres or more at z15) or whose polygon begins with an interior ring is
    refused, as is one that unzips to more than 16 MiB. From z15 a unit

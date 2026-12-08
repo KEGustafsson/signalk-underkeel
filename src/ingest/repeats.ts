@@ -49,9 +49,17 @@ interface Seen {
   whole?: string;
 }
 
+/**
+ * `f`'s attributes but the record id, in key order: a tile lists a feature's tags in its own
+ * order, and two copies of one object compare equal whatever order each lists them in.
+ */
 function withoutRecord(f: GeoJsonFeature): Record<string, unknown> {
   const { RCID: _record, ...attributes } = f.properties ?? {};
-  return attributes;
+  return Object.fromEntries(
+    Object.keys(attributes)
+      .sort()
+      .map((k) => [k, attributes[k]])
+  );
 }
 
 const wholeOf = (f: GeoJsonFeature): string => JSON.stringify([withoutRecord(f), f.geometry]);
