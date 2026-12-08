@@ -1,8 +1,8 @@
 import type { XY } from "../foundation/geo";
-import { mercatorYToLat, tileAt, tileSize } from "../foundation/geo";
+import { MERCATOR_HALF_WORLD, mercatorYToLat, tileAt, tileSize } from "../foundation/geo";
 import type { Geom } from "../foundation/geometry";
 import type { RuleFeature } from "../ingest/rule-features";
-import { OVERHEAD_CLASSES } from "../ingest/rule-features";
+import { cutAtAntimeridian, OVERHEAD_CLASSES } from "../ingest/rule-features";
 import type { NodeStore } from "./node-store";
 import { FLAGS } from "./node-store";
 
@@ -13,8 +13,9 @@ import { FLAGS } from "./node-store";
  * where land is known, an overhead line whose end lies in water is extended along its end
  * segment until it reaches land or leaves the chart coverage, at most SPAN_LIMIT_M per end. A
  * point in water, or a polygon whose every vertex lies in water, becomes the water seen from its
- * centre: RAYS rays, each as far, and none shorter than the object's own extent. A line end, a
- * point or a polygon vertex on land or outside the coverage is left as drawn.
+ * centre: RAYS rays, each as far, and the polygon of their ends holding the object's own extent.
+ * A line end, a point or a polygon vertex on land or outside the coverage is left as drawn. Water
+ * past ±180° is read on the far side, and the spanned object is cut there as at ingest.
  */
 
 /** The farthest an overhead object is extended, ground metres. */
@@ -30,8 +31,11 @@ const OVERHEAD = new Set<string>(OVERHEAD_CLASSES);
  * is not loaded are not water.
  */
 export function inWater(store: NodeStore, p: XY): boolean {
+  // Past ±180° the tile is on the far side; `tileAt` would clamp it to this side's last.
+  const world = 2 * MERCATOR_HALF_WORLD;
+  const x = p[0] - world * Math.round(p[0] / world);
   for (let z = store.minZoom; z <= store.leafZoom; z++) {
-    const t = tileAt(z, p[0], p[1]);
+    const t = tileAt(z, x, p[1]);
     const i = store.find(z, t.x, t.y);
     if (i < 0) {
       return false;
@@ -84,15 +88,18 @@ function extendEnd(store: NodeStore, coords: readonly XY[]): XY[] {
 
 /**
  * The water seen from `centre`, each of RAYS rays reaching land, the coverage edge or
- * SPAN_LIMIT_M, and at least `r0` Mercator metres.
+ * SPAN_LIMIT_M, and holding the disk of `r0` Mercator metres: every ray at least r0 / cos(π/RAYS)
+ * long, so the chord between two adjacent ray ends, both that far out, passes at least r0 from
+ * the centre.
  */
 function grown(store: NodeStore, centre: XY, r0: number): Geom {
   const limit = limitAt(centre);
+  const least = r0 / Math.cos(Math.PI / RAYS);
   const outer = Array.from({ length: RAYS }, (_, k): XY => {
     const a = (2 * Math.PI * k) / RAYS;
     const d: XY = [Math.cos(a), Math.sin(a)];
     const p = reach(store, centre, d, limit);
-    const r = Math.max(Math.hypot(p[0] - centre[0], p[1] - centre[1]), r0);
+    const r = Math.max(Math.hypot(p[0] - centre[0], p[1] - centre[1]), least);
     return [centre[0] + d[0] * r, centre[1] + d[1] * r];
   });
   return { type: "polygon", polygons: [{ outer, holes: [] }] };
@@ -119,13 +126,32 @@ export function spanned(store: NodeStore, geom: Geom): Geom {
   return grown(store, centre, r0);
 }
 
-/** `rules` with every overhead object held across the water it spans (`spanned`). */
+/**
+ * `rules` with every overhead object held across the water it spans (`spanned`), each part
+ * within ±180°. A spanned object keeps the geometry as charted (`drawn`), and its parts past
+ * the first are marked (`spanPart`): rules a build takes from a saved index are spanned again
+ * from what was charted, never extended twice.
+ */
 export function spanOverhead(rules: readonly RuleFeature[], store: NodeStore): RuleFeature[] {
-  return rules.map((f) => {
+  return rules.flatMap((f): RuleFeature[] => {
     if (!OVERHEAD.has(f.objectClass)) {
-      return f;
+      return [f];
     }
-    const geom = spanned(store, f.geom);
-    return geom === f.geom ? f : { ...f, geom };
+    if (f.spanPart) {
+      return [];
+    }
+    const { drawn, spanPart: _part, ...own } = f;
+    const charted = drawn ?? f.geom;
+    const geom = spanned(store, charted);
+    if (geom === charted) {
+      return drawn ? [{ ...own, geom: charted }] : [f];
+    }
+    const [first, ...rest] = cutAtAntimeridian(geom);
+    return first
+      ? [
+          { ...own, geom: first, drawn: charted },
+          ...rest.map((g): RuleFeature => ({ ...own, geom: g, spanPart: true }))
+        ]
+      : [{ ...own, geom: charted }];
   });
 }

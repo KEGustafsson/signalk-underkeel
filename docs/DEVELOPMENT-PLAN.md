@@ -1698,9 +1698,12 @@ across the water it spans, for every chart source, at index build where land is 
 `PIPOHD`, `CONVYR`) whose end lies in water is extended along its end segment until it reaches a
 land tile or leaves the chart coverage, at most 2 km per end. A point in water, or a polygon whose
 every vertex lies in water, becomes the water seen from its centre along 32 rays, each reaching
-land, the coverage edge or 2 km, and none shorter than the object's own extent. A line end, a
+land, the coverage edge or 2 km, and none shorter than the object's own extent over
+cos(π/32), so the chords between ray ends keep the object inside. A line end, a
 point or a vertex on land or outside the coverage is left as drawn, so an ENC bridge that ends on
-land is unchanged. Water is a pyramid tile with a finite depth and no `NO_COVERAGE`; a tile whose
+land is unchanged. Water past ±180° is read on the far side, and a spanned object is cut there as
+at ingest. A spanned object keeps its charted geometry (`drawn`); a build that takes rules from
+a saved index spans them again from it, so a line is never extended twice. Water is a pyramid tile with a finite depth and no `NO_COVERAGE`; a tile whose
 block is not loaded is not water, so it stops a span. `checkRules` stays a plain geometry test.
 Reason: the FTIA bridge is drawn as a 100 m stub across the navigation line under it, or a 50 m
 disk off any line (`ingest/ftia-clearances.ts`, the contract both repositories test against), and

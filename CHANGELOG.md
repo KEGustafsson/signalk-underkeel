@@ -63,7 +63,9 @@ All notable changes to signalk-underkeel are documented here.
   across it: at index build, a line end in water is extended to land or the chart's edge, at
   most 2 km, and a point or disk in open water grows to the water around it. Before, an FTIA
   bridge, drawn as a 100 m stub across the navigation line, let a leg 60 m beside the line pass
-  a mast taller than its clearance. Saved indexes are rebuilt (`rules.json` version 5).
+  a mast taller than its clearance. Saved indexes are rebuilt (`rules.json` version 5). A
+  polygon grown so lies wholly inside the grown area, a span is read and cut across ±180°, and a
+  rebuild that reuses saved cells spans from the charted geometry, never extending a line twice.
 - `navigation.datetime` is subscribed: while the system clock differs from GNSS time by more
   than 60 s, an FMI or Signal K tide level is the marked fallback with the reason, since it would
   be the level of another time. A `navigation.datetime` stamped more than 60 s before it is
