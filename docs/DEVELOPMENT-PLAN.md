@@ -397,7 +397,12 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    request; its pages are sorted by `IDENTIFIER` and read up to 4 at a time across the three
    layers, since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s
    instead of 82 s). A count over 50 000 is refused before any page, and pages holding more or
-   fewer features than the count, or one feature twice, fail the download. Each page is
+   fewer features than the count, or one feature twice, fail the download. Without a count
+   from hits, pages are read one at a time to an empty page or to the count a page reports; a
+   page with no count keeps the last one reported (2026-12-08: before, a first page reporting 3
+   and an empty second page with none passed 2 features). The survey's paging is the same
+   function (`eachPage` in `wfs-fetch.ts`), so it also refuses more features than the count,
+   which it used to accept. Each page is
    read as a stream: more than 64 MB, or 30 s without a byte, fails the download, which then
    waits 5 minutes as after any failure, and the previous index stays. The living chart is
    moved onto the new index in slices of 1 000 cells, each its own turn of the event loop, and

@@ -1,8 +1,11 @@
+import fc from "fast-check";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { haversine } from "../../src/foundation/geo";
 import { readCellDirectory } from "../../src/ingest/cell-reader";
+import { fetchLayer, forEachPage, limiter } from "../../src/ingest/wfs-fetch";
+import type { WfsFeature } from "../../src/ingest/wfs-fetch";
 import type { WfsFetch } from "../../src/ingest/wfs";
 import {
   bboxProblem,
@@ -507,7 +510,7 @@ describe("Traficom WFS ingest", () => {
     /** A server holding `soundings` that answers hits, and pages by startIndex and count. */
     const server = (
       soundings: unknown[],
-      o: { matched?: number; ignoreStart?: boolean; pageMatched?: number } = {}
+      o: { matched?: number; ignoreStart?: boolean; pageMatched?: number; countOnce?: boolean } = {}
     ) => {
       const log = { urls: [] as string[], inFlight: 0, maxInFlight: 0 };
       const fetch: WfsFetch = async (url) => {
@@ -524,7 +527,8 @@ describe("Traficom WFS ingest", () => {
         }
         const start = o.ignoreStart ? 0 : Number(q.get("startIndex"));
         const page = all.slice(start, start + Number(q.get("count")));
-        return reply(page, o.pageMatched === undefined ? {} : { numberMatched: o.pageMatched });
+        const counted = o.pageMatched !== undefined && (!o.countOnce || start === 0);
+        return reply(page, counted ? { numberMatched: o.pageMatched } : {});
       };
       return { fetch, log };
     };
@@ -593,6 +597,12 @@ describe("Traficom WFS ingest", () => {
       );
       const short = server(numbered(n + 3), { matched: NaN, pageMatched: n + 5 });
       await expect(download(short.fetch, "sequential-short")).rejects.toThrow(
+        `rajoitettu:Sounding_P: ${n + 3} features read, ${n + 5} matched`
+      );
+      // Only the first page reports the count: the pages after it, the empty one included, are
+      // held to it all the same.
+      const once = server(numbered(n + 3), { matched: NaN, pageMatched: n + 5, countOnce: true });
+      await expect(download(once.fetch, "sequential-once")).rejects.toThrow(
         `rajoitettu:Sounding_P: ${n + 3} features read, ${n + 5} matched`
       );
       const whole = server(numbered(n + 3), { matched: NaN, pageMatched: n + 3 });
@@ -722,5 +732,90 @@ describe("Traficom WFS ingest", () => {
       setTimeout(() => stop.abort(new Error("aborted")), 30);
       await expect(running).rejects.toThrow("aborted");
     });
+  });
+});
+
+describe("a layer read page by page, with no count from hits", () => {
+  /**
+   * A server of `n` features that answers at most `perPage` to a page, numberMatched `count`
+   * on the requests `reports` picks (cycled); `reported` records whether a page it served
+   * carried the count.
+   */
+  const pager = (n: number, perPage: number, count: number, reports: boolean[]) => {
+    let requests = 0;
+    const seen = { reported: false };
+    const fetch: WfsFetch = (url) => {
+      const q = new URL(url).searchParams;
+      if (q.get("resultType") === "hits") {
+        const text = "<wfs:FeatureCollection/>";
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+      }
+      const start = Number(q.get("startIndex"));
+      const size = Math.max(0, Math.min(perPage, Number(q.get("count")), n - start));
+      const page = Array.from({ length: size }, (_, i) => ({
+        type: "Feature",
+        id: `f${start + i}`,
+        geometry: null,
+        properties: null
+      }));
+      const counts = reports[requests++ % reports.length] === true;
+      seen.reported ||= counts;
+      return Promise.resolve(reply(page, counts ? { numberMatched: count } : {}));
+    };
+    return { fetch, seen };
+  };
+  const request = (fetch: WfsFetch) => ({
+    fetch,
+    base: "https://wfs.test/wfs",
+    typeName: "rajoitettu:Sounding_P",
+    bbox: [21.95, 59.95, 22.05, 60.05] as [number, number, number, number],
+    limit: limiter(1)
+  });
+  /** The ids read, or the error's message. */
+  const outcome = (p: Promise<WfsFeature[]>): Promise<string[] | string> =>
+    p.then(
+      (features) => features.map((f) => String(f.id)),
+      (err: unknown) => (err instanceof Error ? err.message : String(err))
+    );
+
+  test("both paging paths hold the read to the last count a page reported", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 40 }),
+        fc.integer({ min: 1, max: 8 }),
+        fc.integer({ min: 0, max: 45 }),
+        fc.array(fc.boolean(), { minLength: 1, maxLength: 4 }),
+        async (n, perPage, count, reports) => {
+          const one = pager(n, perPage, count, reports);
+          const layer = await outcome(fetchLayer(request(one.fetch)));
+          const two = pager(n, perPage, count, reports);
+          const paged: WfsFeature[] = [];
+          const each = await outcome(
+            forEachPage(request(two.fetch), 100, (features) => paged.push(...features)).then(
+              () => paged
+            )
+          );
+          const ids = (k: number): string[] => Array.from({ length: k }, (_, i) => `f${i}`);
+          const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+          let right: boolean;
+          if (!one.seen.reported || count === n) {
+            right = same(layer, ids(n));
+          } else if (count > n) {
+            // Short of the count: refused, whichever pages reported it.
+            right = layer === `rajoitettu:Sounding_P: ${n} features read, ${count} matched`;
+          } else {
+            // Over the count: the read ends at it, or refuses the page that takes it past.
+            right =
+              same(layer, ids(count)) ||
+              (typeof layer === "string" &&
+                new RegExp(`^rajoitettu:Sounding_P: \\d+ features read, ${count} matched$`).test(
+                  layer
+                ));
+          }
+          return right && same(each, layer) && one.seen.reported === two.seen.reported;
+        }
+      ),
+      { numRuns: 300 }
+    );
   });
 });

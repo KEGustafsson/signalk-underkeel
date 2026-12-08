@@ -107,6 +107,12 @@ All notable changes to signalk-underkeel are documented here.
   could not be copied, holds no such timer: it never gives up the thread, and the jobs in it,
   30 s later.
 
+- A Traficom WFS layer read page by page (no count from the hits request) is held to the last
+  count a page reported: a page that reports none, the empty last page included, no longer
+  drops it, so a layer short of its count fails the download instead of passing incomplete.
+  The depth survey pages the same way and now also refuses a layer whose pages hold more
+  features than the count.
+
 - A Traficom WFS download or box build no longer fails on one malformed FTIA register feature
   (a geometry missing, empty or of NaN positions): the feature is left out and counted in
   `GET /status`'s `wfs` section (`malformed`, with the first reason), and the rest of the
