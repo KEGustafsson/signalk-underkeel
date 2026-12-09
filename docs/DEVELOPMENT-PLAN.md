@@ -783,7 +783,7 @@ A cell with land objects is unchanged: its land holds every leaf it reaches.
 - Blocks are read when a query first reaches them (`spatial/block-cache.ts`): one compressed to
   256 kB or less is read and inflated on the spot, about 1 ms on x86, so the query answers from
   it; a larger one is read off the event loop. Loaded blocks are dropped, least recently used
-  first, once they exceed 32 MB inflated (about 27 dense blocks, a 25 km square), but never
+  first, once they exceed 32 MiB inflated (about 27 dense blocks, a 25 km square), but never
   within the turn of the event loop that read them, so a walk never loses a block midway, and
   never while kept: the blocks within the look-ahead's reach of the vessel (its distance or
   horizon at SOG, the widest position buffer and chart reach) and the same reach 300 s ahead
@@ -2051,7 +2051,7 @@ counted both blocks.
 
 **A kept block and the depth blocks loaded** (decision, 2026-12-06; touches invariants 1, 3 and
 4). The key held the block cache's revision, which every depth block loaded or dropped bumps.
-An index larger than the cache's 32 MB then dropped its own kept blocks during a plan: the
+An index larger than the cache's 32 MiB then dropped its own kept blocks during a plan: the
 planning index from GK Port to Stenskär inflates to 76 MB, a plan there loaded and dropped 86
 to 100 depth blocks, and the same plan asked again cost 5.69 M work units; with the revision
 out of the key it cost 4.66 M for the same route and loaded none. Now:
@@ -2142,7 +2142,7 @@ blocks were loaded no longer changes their answers or visits, and a session coun
 on either thread where both read the same depth blocks. A block whose read failed still reads
 as its stand-ins, and a walk descends it as before (`reachesUnloaded`, invariant 3). The cost is
 the server's thread waiting while such a block is read, whenever a session reaches it unloaded,
-as it is again once the 32 MB block cache has dropped it. On the ARM host of the trials blocks
+as it is again once the 32 MiB block cache has dropped it. On the ARM host of the trials blocks
 of 94 to 124 kB compressed read in 3.4 to 9.6 ms; none over 256 kB was measured. None of the
 four Open Data Charts indexes of the stored routes has a block over 256 kB (the largest 124 kB),
 so their plans read as before and do the same work. The route check of the route offered still
@@ -2850,7 +2850,7 @@ in a day, a dusk and a night scheme, and `public/theme.js` shows night while the
 | Interactive leg re-check        | < 80 ms p95        | only the edited legs; abort on new input                                                                                                              |
 | Repair, one leg                 | < 1.5 s            | bounded window; 600 000 work units per leg, 1 800 000 per request (§4.11); calibrate µs per unit on a Pi 4 with `npm run build`, then `npm run bench` |
 | Index build, full Finnish coast | < 15 min, one-time | worker thread; incremental on ENC updates                                                                                                             |
-| Index RAM                       | < 150 MB           | pyramid blocks read on demand, 32 MB cache                                                                                                            |
+| Index RAM                       | < 150 MB           | pyramid blocks read on demand, 32 MiB cache                                                                                                           |
 | Living-chart start              | < 200 ms sync      | ≤ ~20 000 `cells.ndjson` lines; no chart prior; cells settled in slices (§4.13)                                                                       |
 
 **A planning session's queries** (0.11.0). Measured on a Jetson Orin by replaying the chart
@@ -2883,7 +2883,7 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   tracks are as they stood when the request's turn came.
   - the chart index (`spatial/index-mount.ts`): the catalogue, the hazards' body and the rule
     features copied; a pyramid read block by block named by its file and the file's identity
-    (inode, size, mtime), which the thread opens with a 32 MB block cache of its own; a
+    (inode, size, mtime), which the thread opens with a 32 MiB block cache of its own; a
     pyramid held in memory copied as its columns. At most three indexes, the least recently
     used let go. The server's thread records an index as held, and another as let go, once
     the message saying so was posted: one that could not be posted changes nothing. An index
@@ -3119,9 +3119,9 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   runs it on a Pi, and this plan records it. The changelog names no figure. A test holds the
   README to `MAX_MOUNTS` and the block cache's budget (`contract/limits-doc.test.ts`).
 - **Cost.** A second V8 isolate, and for each of at most three mounted indexes its hazards and
-  rules a second time with either a block cache trimmed to 32 MB (a pyramid read from its
+  rules a second time with either a block cache trimmed to 32 MiB (a pyramid read from its
   file) or the whole pyramid a second time (one held in memory, as a planning box held
-  whole). The 32 MB is a budget, not a ceiling: the thread reads every block where a query
+  whole). The 32 MiB is a budget, not a ceiling: the thread reads every block where a query
   reaches it, and the cache is trimmed in the turn of the event loop a pause gives it, so it
   holds more by what was read since the last pause.
 - **Measured** on an x86 container, not a Pi 4, with both plugins' compiled code and a

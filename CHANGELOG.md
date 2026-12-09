@@ -9,7 +9,7 @@ All notable changes to signalk-underkeel are documented here.
 - Chart position walks (route checks, planning sessions, the look-ahead) are faster, for the
   same answers and the same work. A walk reads each tile's node with one lookup of its block,
   goes to a split tile's children by an index each block makes when it loads (about 3 bytes per
-  node, counted in the 32 MB block budget) instead of a search, and the survey shadow reuses the
+  node, counted in the 32 MiB block budget) instead of a search, and the survey shadow reuses the
   walk's footprint layout and makes no objects per tile. On 3 000 corridor footprints over a
   synthetic chart on a Jetson Orin a walk takes 40–44 µs where it took 58–60 µs.
 - An index whose rules hold a wide area (a restricted area of an overview cell) loads without
@@ -73,7 +73,7 @@ All notable changes to signalk-underkeel are documented here.
   loaded behind the query, which read its stand-ins until then, so the same query read the stand-ins
   on an index nothing had loaded and the block once it had been loaded, and its answer and work
   could differ. Now the server's thread waits while such a block is read, whenever a session reaches
-  it unloaded, as it is again once the 32 MB block cache has dropped it. Blocks of 94 to 124 kB
+  it unloaded, as it is again once the 32 MiB block cache has dropped it. Blocks of 94 to 124 kB
   compressed read in 3.4 to 9.6 ms on an ARM host; a block over 256 kB was not measured, and none of
   the Open Data Charts indexes tried has one. A block whose read failed still reads as its
   stand-ins.

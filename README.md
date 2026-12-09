@@ -570,7 +570,7 @@ first such request and stops with the plugin; `GET /status` reports it as `reque
 (`running`, `idle` or `off`). A request in it reads the water level and the living chart's
 soundings as they stood when its turn came. The thread holds a second copy of part of each
 chart index it works on, three at most: the hazards and rules, and for an index read from its
-file a cache of depth blocks trimmed to 32 MB. The cache passes that while one step of a
+file a cache of depth blocks trimmed to 32 MiB. The cache passes that while one step of a
 request reads more, and is trimmed when the step ends. A planning box held in memory is held
 whole a second time. An index the plugin lets go (a chart box replaced, a planning box
 released) is dropped from the thread at once. A planner's job that has not stopped 30 s after
