@@ -93,7 +93,7 @@ export function parsePolygon(rings: unknown[], errors: string[]): LonLat[] | und
   const open = r.slice(0, -1);
   // The footprint's edges are straight in Mercator, so the ring is tested there.
   if (ringSelfIntersects(open.map((p) => toMercator(p[0], p[1])))) {
-    errors.push("polygon outer ring must not cross or touch itself");
+    errors.push("polygon outer ring must not cross, touch or run back along itself");
     return undefined;
   }
   return open;

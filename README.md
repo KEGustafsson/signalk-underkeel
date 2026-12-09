@@ -28,14 +28,14 @@ shallowest charted depth under it. From that depth, the chart's survey quality (
 draft, a wave allowance and the water level it computes the probability that the
 under-keel clearance (UKC) falls below zero, written P(UKC < 0), and sets a state:
 
-| State     | When                                                                             | Notification                       |
-| --------- | -------------------------------------------------------------------------------- | ---------------------------------- |
-| `alarm`   | P ≥ 20 % within 60 s, or the mean UKC below zero within 30 s                     | `alarm`, visual and sound          |
-| `warn`    | P ≥ 5 % first reached within 120 s, or part of a footprint has no chart coverage | `warn`, visual and sound           |
-| `alert`   | P ≥ 1 % anywhere in the horizon                                                  | `alert`, visual                    |
-| `normal`  | none of the above, with fresh position, course and speed                         | `normal`                           |
-| `unknown` | no draft, no or stale position, stale course or speed, or non-finite input       | `alert`: "UKC monitoring degraded" |
-| `off`     | no chart index, or the plugin is stopped                                         | `alert`, or `normal` when stopped  |
+| State     | When                                                                                          | Notification                       |
+| --------- | --------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `alarm`   | P ≥ 20 % within 60 s, or the mean UKC below zero within 30 s                                  | `alarm`, visual and sound          |
+| `warn`    | P ≥ 5 % first reached within 120 s, or part of a footprint has no chart coverage              | `warn`, visual and sound           |
+| `alert`   | P ≥ 1 % anywhere in the horizon                                                               | `alert`, visual                    |
+| `normal`  | none of the above, with fresh position, course and speed                                      | `normal`                           |
+| `unknown` | no draft, no or stale position, stale course or speed, non-finite input, or an internal error | `alert`: "UKC monitoring degraded" |
+| `off`     | no chart index, or the plugin is stopped                                                      | `alert`, or `normal` when stopped  |
 
 The percentages and times in the table are the Balanced warning style; Early and Late use other
 values (Settings), and an expert value overrides its own. A state rises after 2 s at
@@ -119,7 +119,9 @@ read in place with GDAL compiled to WebAssembly
 Nothing is converted or written next to the cells. A cell without an `M_COVR` coverage layer
 is rejected. A cell's usage band comes from the third character of its name, else from its
 `DSID_INTU`, else from its compilation scale by the IHO ranges: Inland ENC cells, purpose 7 in
-both, at 1:2 000 are berthing (6).
+both, at 1:2 000 are berthing (6). Depths in feet or fathoms and heights in feet, as the cell's
+DSID states them, are read in metres; a cell in fathoms and feet, in units S-57 does not list,
+or with `M_UNIT` areas in other units than its DSID is refused with the reason.
 
 Land, shoreline and depth areas are placed by the cell's compilation scale (6 m at 1:12 000,
 or inside an `M_CSCL` area that area's smaller scale) rather than by the survey's CATZOC (500 m
@@ -210,9 +212,10 @@ The boat is its keel's lowest point, the draft, plus the safety margin. One corr
 only adds depth is applied on top; speed adds none: a small boat at its speeds sinks only a few
 centimetres, which the margin and the draft's σ cover, so there is no squat term. **Waves**:
 0.4 × the significant wave height: underway the look-ahead takes Signal K's
-`environment.water.waves.significantHeight`; a route check or planning session takes the
-request's `waveHeight`, else the **Planned significant wave height** (0 m by default), never the
-sensor of the moment, since the route is sailed later and elsewhere.
+`environment.water.waves.significantHeight`, and none once it is over 10 s old (a `normal`
+state then says "wave height stale: no wave allowance applied"); a route check or planning
+session takes the request's `waveHeight`, else the **Planned significant wave height** (0 m by
+default), never the sensor of the moment, since the route is sailed later and elsewhere.
 
 There is no **heel** term: upright the keel is at its lowest, and a boat leaning over is put back
 upright by a tack, a bear-away or dropping the sails within the look-ahead, so the keel counts at
@@ -512,22 +515,22 @@ check, repair, departure window or query runs at a time. REST callers wait in th
 their own, at most two of them per client address, beside the four of in-process callers (the
 planning API); a request past them is refused with 503 `busy` and `Retry-After: 2`.
 
-| Route                                         | Purpose                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /status`                                 | engine state, index and cell editions, look-ahead summary, water-level health, datum mapping                                                                                                                                                                                                         |
-| `GET /status?summary`                         | the same without the per-cell lists (`index.cells`, `waterLevel.datums`), for frequent polls                                                                                                                                                                                                         |
-| `GET /envelope?rev=`                          | the look-ahead as GeoJSON; 304 when the client already has that revision                                                                                                                                                                                                                             |
-| `POST /route-check`                           | each leg `ok`, `marginal`, `fail` or `unverified`, with P(UKC < 0), explanation and cell editions                                                                                                                                                                                                    |
-| `POST /route-repair`                          | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                    |
-| `POST /departure-window`                      | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                      |
-| `POST /query`                                 | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon                                                                                                                                                                                                                            |
-| `GET /acks`, `POST /acks`, `DELETE /acks/:id` | acknowledged passages; `POST` needs `Content-Type: application/json` or another `+json` type (415 otherwise) and a polygon of at most 64 vertices, and answers 409 while the water level is a fallback or 100 acknowledgements are live                                                              |
-| `GET /livechart/discrepancies`                | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                      |
-| `GET /livechart/csb.geojson`                  | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                  |
-| `GET /tiles/ukc/{z}/{x}/{y}.pbf`              | Mapbox vector tiles from zoom 11, one `ukc` layer, `Cache-Control: no-cache`, gzipped on request                                                                                                                                                                                                     |
-| `GET /settings`, `POST /settings`             | admin only: the configuration, what the plugin sees (`design.*`, depth paths, chart datums) and the setup check; `POST` takes a patch (`null` removes a field) with `Content-Type: application/json`, checks it against the schema (400 naming each bad field) and restarts the plugin with it (202) |
-| `GET /tiles/ukc/changes?epoch=&rev=`          | the tiles served since that cursor whose classes changed, or `all`; a new cursor                                                                                                                                                                                                                     |
-| `GET /ukc-style.json`                         | a MapLibre style for the tiles                                                                                                                                                                                                                                                                       |
+| Route                                         | Purpose                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /status`                                 | engine state, index and cell editions, look-ahead summary, water-level health, datum mapping                                                                                                                                                                                                                                                      |
+| `GET /status?summary`                         | the same without the per-cell lists (`index.cells`, `waterLevel.datums`), for frequent polls                                                                                                                                                                                                                                                      |
+| `GET /envelope?rev=`                          | the look-ahead as GeoJSON; 304 when the client already has that revision                                                                                                                                                                                                                                                                          |
+| `POST /route-check`                           | each leg `ok`, `marginal`, `fail` or `unverified`, with P(UKC < 0), explanation and cell editions                                                                                                                                                                                                                                                 |
+| `POST /route-repair`                          | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                                                                 |
+| `POST /departure-window`                      | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                                                                   |
+| `POST /query`                                 | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon; a ring that crosses, touches or runs back along itself is refused (400)                                                                                                                                                                                                |
+| `GET /acks`, `POST /acks`, `DELETE /acks/:id` | acknowledged passages; `POST` needs `Content-Type: application/json` or another `+json` type (415 otherwise) and a polygon of at most 64 vertices that does not cross, touch or run back along itself, and answers 409 while the water level is a fallback, the look-ahead has no scored tick or 100 acknowledgements are live                    |
+| `GET /livechart/discrepancies`                | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                                                                   |
+| `GET /livechart/csb.geojson`                  | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                                                               |
+| `GET /tiles/ukc/{z}/{x}/{y}.pbf`              | Mapbox vector tiles from zoom 11, one `ukc` layer, `Cache-Control: no-cache`, gzipped on request                                                                                                                                                                                                                                                  |
+| `GET /settings`, `POST /settings`             | admin only: the configuration, what the plugin sees (`design.*`, depth paths, chart datums) and the setup check; `POST` takes a patch (`null` removes a field) with `Content-Type: application/json`, checks it against the schema (400 naming each bad field) and restarts the plugin with it (202); both answer 503 while the plugin is stopped |
+| `GET /tiles/ukc/changes?epoch=&rev=`          | the tiles served since that cursor whose classes changed, or `all`; a new cursor                                                                                                                                                                                                                                                                  |
+| `GET /ukc-style.json`                         | a MapLibre style for the tiles                                                                                                                                                                                                                                                                                                                    |
 
 A route-check body carries `route` (a GeoJSON LineString) or `routeRef`
 (`/resources/routes/<id>`), and optionally `departure` (ISO 8601), `speed` (m/s: one value,
@@ -585,7 +588,10 @@ While it runs, the plugin also publishes an in-process planning API (version 1) 
 [signalk-route-planner](https://github.com/KEGustafsson/signalk-route-planner) in the same Signal
 K server. A planner session checks a box or a single leg against this index, water level and
 vessel with the route check's own scoring, inside the same request queue, and the API serves
-`/route-check` itself for the planner's final check. It is removed when the plugin stops.
+`/route-check` itself for the planner's final check. It is removed when the plugin stops. A
+session refused for a full queue says when to ask again (`retryAfter`, seconds), as the REST
+services' `Retry-After` does. A session's `box` and `segment` throw RangeError for a `window`
+that is not finite, ends before it starts or reaches outside the session's departure..until.
 
 With `offload(job, signal)` (feature `offload`) a planner runs a function of its own in the
 plugin's request thread: `job.module` is required there and its export called with a planning
@@ -655,10 +661,9 @@ failed: a session reads its stand-ins there, which answer conservatively. A read
 an error that can pass (`transientReadError`, `src/spatial/block-reader.ts`) is tried again by
 the next read that reaches the block after a short delay, and not before; after any other
 failure, bad bytes or a file gone or replaced among them, the block is refused for good while
-that index stays loaded. A planner that passes no scope (signalk-route-planner before its
-per-plan scope, KEGustafsson/signalk-route-planner#54) pays the painting on every read, so its
-plans can do more work and reach their work limit sooner. Run a signalk-route-planner release
-with the scope with this version.
+that index stays loaded. A planner that passes no scope (signalk-route-planner before 0.8.0)
+pays the painting on every read, so its plans can do more work and reach their work limit sooner.
+Run signalk-route-planner 0.8.0 or later with this version.
 
 A session also lists the chart objects in a box (`objects(sw, ne)`, feature `objects`): bridges
 and overhead cables and pipes with their clearance, restricted areas with their restrictions and
@@ -706,7 +711,7 @@ far the swept water reaches past the hull: kp times its σ (2σ by default) wide
 a failing integrity check, raises `notifications.navigation.underKeel.pilotage` at `warn`, to steer by the marks and
 slow down. A leg's room is measured when the boat first reaches the leg, a few corridor reads at
 each look-ahead tick, the tick going on to the next read until a set time has passed, so on a
-long swept leg the verdict can come a few seconds after the boat reaches it; meanwhile the
+long swept leg the verdict comes some ticks after the boat reaches it; meanwhile the
 notification stays as it was.
 
 A trip longer than a planning box holds is planned in a corridor. With the Traficom WFS depth

@@ -95,6 +95,18 @@ describe("a footprint ring wound more than once", () => {
       parseQueryRequest({ geometry: { type: "Polygon", coordinates: [closed(r)] } }).ok;
     const bowtie: LonLat[] = [ring[0], ring[2], ring[1], ring[3]] as LonLat[];
     expect([ask(ring), ask([...ring, ...ring]), ask(bowtie)]).toEqual([true, false, false]);
+    // Out to a point and back, with the closing position repeated: two vertices, no water.
+    const outAndBack: LonLat[] = [
+      [10, 55],
+      [10.1, 55],
+      [10, 55]
+    ];
+    const onePoint: LonLat[] = [
+      [10, 55],
+      [10, 55],
+      [10, 55]
+    ];
+    expect([ask(outAndBack), ask(onePoint)]).toEqual([false, false]);
     expect(
       ringSelfIntersects([
         [0, 0],
