@@ -15,7 +15,8 @@ import { BYTES_PER_NODE, columnsOn, inflate, inflateSync } from "./pyramid-block
  * ones exceed a memory budget. A block compressed small enough is read on the
  * spot, so the query that reaches it waits a few milliseconds and answers from
  * it; a larger one is read off the event loop, and until it arrives the
- * queries reaching it read the stand-ins of its nodes (safety invariant 3).
+ * queries reaching it read the stand-ins of its nodes (safety invariant 3); a
+ * query reading on the spot (`on-the-spot.ts`) reads it where it reaches it.
  * Blocks are dropped only after the current turn of the event loop, so a
  * query never sees a block go mid-walk.
  */
@@ -88,7 +89,8 @@ export class BlockCache implements BlockSource {
   revision = 0;
   /**
    * How many times a query reached a block of the file and did not get it: one over
-   * `syncBytes` and not loaded, or one whose read failed. The query read its stand-ins there.
+   * `syncBytes`, not loaded and not read on the spot, or one whose read failed. The query read
+   * its stand-ins there.
    */
   misses = 0;
   /**
@@ -99,8 +101,9 @@ export class BlockCache implements BlockSource {
    */
   failures = 0;
   /**
-   * Whether a block of the file is over `syncBytes`: a query reaching one not loaded reads its
-   * stand-ins while it loads, so its answer depends on the blocks loaded.
+   * Whether a block of the file is over `syncBytes`: a query reaching one not loaded, unless it
+   * reads on the spot, reads its stand-ins while it loads, so its answer depends on the blocks
+   * loaded.
    */
   readonly deferred: boolean;
   /** The revision at which each block was last loaded or dropped. */
@@ -334,7 +337,10 @@ export class BlockCache implements BlockSource {
     yield* out;
   }
 
-  /** A block a query reached: read now when small, else asked for off the event loop. */
+  /**
+   * A block a query reached: read now when small or when the query reads on the spot, else
+   * asked for off the event loop.
+   */
   private demand(key: number): Loaded | undefined {
     const e = this.table.get(key);
     if (e === undefined || this.waiting(key)) {

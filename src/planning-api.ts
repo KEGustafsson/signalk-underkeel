@@ -175,8 +175,8 @@ export interface PlanningApiV1 {
    * block (`Session.raster`) is charged its painting's work the first time a session of the
    * scope reads it, under the same scoring on the same index, and a query's fixed work each time
    * after; without a scope, its painting's work every time. The blocks painted are kept per
-   * index for any session after (`planning-raster-kept.ts`), which saves the time and never
-   * changes the work: a plan's work is the same whatever plans ran before it.
+   * index for any session after (`planning-raster-kept.ts`), which saves the time and changes
+   * no charge: a plan's work does not depend on which blocks earlier plans left kept.
    */
   session<T>(
     params: SessionParams,

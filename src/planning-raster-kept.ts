@@ -131,9 +131,9 @@ function keptFor(index: ChartIndex): Kept {
 /**
  * The raster kept under `key` for `index` while the living chart's cells that meet `bounds` are
  * those it was painted with; undefined when there is none such. It states the work its painting
- * did, as the same block painted afresh would: what the session is charged for it does not depend
- * on what earlier sessions left here (`sessionRaster`). Read again, it goes last, so the blocks
- * least lately read go first; one whose soundings changed goes.
+ * did, so what a session is charged for it does not depend on what earlier sessions left here
+ * (`chargedFor`, planning-raster.ts). Read again, it goes last, so the blocks least lately read
+ * go first; one whose soundings changed goes.
  */
 export function keptRaster(index: ChartIndex, key: string, bounds: Rect): Raster | undefined {
   const held = keptFor(index);

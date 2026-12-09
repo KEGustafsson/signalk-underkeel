@@ -182,9 +182,10 @@ export class NodeStore {
 
   /**
    * Whether a query's answer depends on the blocks loaded when it is asked: a block too large
-   * to read on the spot reads as its stand-ins until it has loaded. False for a store held
-   * whole and for one whose every block is read where a query reaches it; there only a failed
-   * read (`readFailures`) puts a stand-in in an answer.
+   * to read on the spot reads as its stand-ins until it has loaded, except in a query that reads
+   * on the spot (`readingOnTheSpot`). False for a store held whole and for one whose every block
+   * is read where a query reaches it; there only a failed read (`readFailures`) puts a stand-in
+   * in an answer.
    */
   get loadsBehind(): boolean {
     return this.source?.deferred ?? false;

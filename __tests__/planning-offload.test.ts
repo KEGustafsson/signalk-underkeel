@@ -52,10 +52,7 @@ const JOBS = {
       return { halfWidth: s.halfWidth, boxes, legs, raster, objects, work: s.work() };
     });
   },
-  /**
-   * Two sessions of one scope, made in the thread, reading the same raster block: the work each
-   * is charged for it.
-   */
+  /** Two sessions of one scope reading the same raster block: the work each is charged for it. */
   async scoped(host: Host, a: Asked) {
     const scope = {};
     const once = async (): Promise<unknown> => {

@@ -73,7 +73,10 @@ export interface Raster {
    * position reach of the index's widest σ (`spatial/chart-position.ts`).
    */
   reach: number;
-  /** Work the walk did (`engine/work.ts`). */
+  /**
+   * The work a session is charged for the block (`chargedFor`, `engine/work.ts`): its walk's
+   * visits and a query's fixed work, or the fixed work alone where its scope read it before.
+   */
   work: number;
 }
 
@@ -346,8 +349,8 @@ const charged = new WeakMap<object, WeakMap<ChartIndex, Set<string>>>();
  * painting's the first time the scope reads that charge on `index`, a query's fixed work each
  * time after, and its painting's every time without a scope. Whether the block was kept, or
  * painted again after it was dropped or after a depth block loaded, does not count: a plan's
- * work, which decides where its work limit falls, is the same whatever plans ran before it
- * (decision, 2026-12-09).
+ * work, which decides where its work limit falls, does not depend on which blocks earlier plans
+ * left kept (decision, 2026-12-09).
  */
 function chargedFor(
   r: Raster,
@@ -426,8 +429,8 @@ export function sessionRaster(
   // block (`adjustmentsMeeting`), and a kept one serves while those are the same.
   //
   // The charge is the request alone: the block and its scoring. The failed reads and the load
-  // revision say which kept raster is still good, and earlier plans change both (a painting loads
-  // small depth blocks on the spot while a large one loads behind), so they stay out of it.
+  // revision say which kept raster is still good, and earlier plans change both (a painting
+  // loads the depth blocks it reaches, which moves the load revision), so they stay out of it.
   const charge = [
     x0,
     y0,

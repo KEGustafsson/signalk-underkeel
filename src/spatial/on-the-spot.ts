@@ -4,7 +4,7 @@
  */
 const reading = new WeakMap<object, number>();
 
-/** `read()`, with `source` reading every block where a query reaches it. */
+/** `read()`, with `source` reading every block where a query reaches it, whatever its size. */
 export function readingOnTheSpot<T>(source: object, read: () => T): T {
   reading.set(source, (reading.get(source) ?? 0) + 1);
   try {

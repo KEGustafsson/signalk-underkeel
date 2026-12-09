@@ -59,8 +59,8 @@ export function windowIn(asked: Window | undefined, whole: Window): Window {
 /**
  * A session over `index`; its verdicts hold for every instant in the window of `p`. `pause`
  * yields to the event loop and rejects once the request is aborted. `scope` is the caller's
- * (`PlanningApiV1.session`): the raster blocks it was charged for are charged a query's fixed
- * work (`sessionRaster`).
+ * (`PlanningApiV1.session`): a raster block a session of it read before under the same charge
+ * is charged a query's fixed work (`chargedFor`, planning-raster.ts).
  */
 export function sessionFor(
   src: SessionSources,
@@ -74,8 +74,8 @@ export function sessionFor(
   const whole: Window = { start: p.departure, end: p.until };
   let work = 0;
   // Every depth block a query reaches is read there, however large, as the request thread reads
-  // them: a query's answer and work are the chart's, never which blocks earlier plans, the
-  // vessel's look-ahead or another query had loaded (decision, 2026-12-09).
+  // them: which blocks were loaded before does not change a query's answer or work. A block
+  // whose read failed still reads as its stand-ins (decision, 2026-12-09).
   const now = <T>(read: () => T): T => index.pyramid.readingOnTheSpot(read);
   return {
     halfWidth,

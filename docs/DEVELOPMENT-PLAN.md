@@ -2028,8 +2028,9 @@ one block alone can hold more, at most `KEPT_WORST_CASE_BYTES` (`planning-raster
 included. At a zoom 18 leaf a block 2^18 cells wide and 4 high meets 2^18 × 6 of them, 98 MiB
 in all; a 1024 × 1024 block meets at most 1026², about 66 MiB (corrected 2026-12-08: the
 66 MiB was stated as the most). A test checks the bound against every block shape at every leaf
-zoom. A block costs its walk's visits in work units, kept or painted, and a query's fixed work
-when a session of the same scope read it before ("A kept block and a plan's work", below).
+zoom. A block costs its walk's visits and a query's fixed work, kept or painted, and the fixed
+work alone when a session of the same scope read it before under the same scoring ("A kept block
+and a plan's work", below).
 Invariants: a raster changes no verdict (2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
 
 **A kept block and the living chart** (decision, 2026-12-07; touches invariant 5). The key held
@@ -2069,84 +2070,88 @@ out of the key it cost 4.66 M for the same route and loaded none. Now:
   what the file said when it was painted, where the revision in the key had it painted again
   as soon as the depth block was dropped. A leg passed on it is still held to the route check
   of the route offered, which reads the depth blocks themselves;
-- where a depth block loads behind the query (one over 256 kB on the server's thread, asked
-  outside a planning session, which reads it on the spot: "A session's queries read their depth
-  blocks on the spot", below), a verdict reads its stand-ins until it has loaded, and the revision stays in the key as before, so a
-  raster there never passes a cell a verdict asked at that moment would not.
+- where a depth block loads behind the query (one over 256 kB reached on the server's thread
+  outside a planning session, whose queries read it on the spot: "A session's queries read
+  their depth blocks on the spot", below), a verdict reads its stand-ins until it has loaded,
+  and the revision stays in the key as before, so a raster there never passes a cell a verdict
+  asked at that moment would not.
 
 Tests (`planning-raster.test.ts`): a property over rasters asked with depth blocks loaded and
 dropped between, in both ways of reading, holds every raster to the loaded one or a stand-in's
 fill and every kept one to the loaded one.
 
 **A kept block and a plan's work** (decision, 2026-12-09). A kept block cost a query's fixed
-work (32 units) and a block painted its walk's visits, so a plan's work depended on which blocks
-earlier plans on the index had left kept, and on which of its own the 32 MiB had dropped since
-it read them. The planner's work limit is its work: the same request near the limit could be
-planned or refused at it by what ran before it in the process, on a long-running server too. The
-planner's field trials showed it: `miami-beach-marina` did 5 374 877 units in a process of its
-own and 5 332 911 after `miami-fisher-island-basin`, which itself did 611 742 after
-`miami-fisher-island-alternatives` and 653 708 alone. Now a block's work does not depend on the
-kept blocks:
+work (`QUERY_WORK`) and a block painted its walk's visits and that fixed work, so a plan's work
+depended on which blocks earlier plans on the index had left kept, and on which of its own had
+been dropped since it read them. The planner's work limit is its work: the same request near
+the limit could be planned or refused at it by what ran before it in the process, on a
+long-running server too. The planner's field trials showed it: `miami-fisher-island-basin` did
+653 708 units in a process of its own and 611 742 after `miami-fisher-island-alternatives`, and
+`miami-beach-marina` 5 374 877 alone and 5 332 911 after the Miami cases before it in the
+trial. Now a block's work does not depend on the kept blocks:
 
-- a kept block states the work its painting did, as the same block painted afresh would
-  (`keptRaster`);
+- a kept block states the work its painting did (`keptRaster`);
 - `session(params, signal, job, scope)` takes an object the caller keeps for one plan. A block a
-  session of the scope read before, under the same key (the block and the scoring) on the same
-  index, is charged a query's fixed work, painted again or not; one no session of the scope read,
-  its painting's work, kept or not (`chargedFor` in `planning-raster.ts`). The key charged is the
-  request's alone: the failed reads and the load revision, which say whether a kept block is
-  still good, are left out. Where a depth block loads behind, a painting reads the small ones on
-  the spot and moves the load revision, so with them in it a block read twice by one plan was
-  charged twice on an index nothing was read from and once after a plan that loaded them. A
-  session without a scope is charged the painting every time. The request thread's sessions charge the same, the
-  scope staying in the thread with the hosted job.
+  session of the scope read before on the same index, under the same `charge` key (the block
+  and its scoring), is charged a query's fixed work, painted again or not; one no session of
+  the scope read under that key, its painting's work, kept or not (`chargedFor` in
+  `planning-raster.ts`). The charge key is the request's alone: the failed reads and the load
+  revision, which say whether a kept block is still good, are left out. A painting loads the
+  depth blocks it reaches, which moves the load revision, and the kept key holds that revision
+  where a depth block loads behind (`loadsBehind`): with it in the charge, a block read twice by
+  one plan was charged twice on an index nothing was read from and once after a plan that had
+  loaded those depth blocks. A session without a scope is charged the painting every time. The
+  request thread's sessions charge the same, the scope staying in the thread with the hosted
+  job.
 
 The kept blocks still save the time: a plan after another on the same index reads them instead
-of painting. Per plan the work is what a plan on an index nothing was read from did before. The
-planner gives each plan one scope (its decision of 2026-12-09). A planner that gives none is
-charged each session's first read of a block at its painting: on five stored routes over Open
-Data Charts indexes, each planned shortest and along the lines, the last plan of each did 0 to
-30 % more work than with a scope, for the same routes. Tests: a property over
-plans of sessions reading blocks at random, some off the chart at 2 MiB each so the 32 MiB drops
-some, asks a plan after up to three others on one index and on a copy nothing was read from, and
-requires the same work for every read and every session, and a second one does the same over the
-fixture read block by block with its largest block loading behind (below,
-`planning-raster.test.ts`); a hosted
-job's sessions of one scope are charged as the server's thread charges them
+of painting. Under this decision alone, a plan on an index nothing was read from does the work
+it did before, except where it painted a block twice under one charge key (the block dropped
+from the kept ones, or kept under a load revision that has moved since): charged its painting
+twice before, once now. The planner gives each plan one scope (its decision of 2026-12-09). A
+planner that gives none is charged every read of a block at its painting: on five stored routes
+over Open Data Charts indexes, each planned shortest and along the lines, the last plan of each
+did 0 to 30 % more work than with a scope, for the same routes. Tests
+(`planning-raster.test.ts`): a property over plans of sessions reading raster blocks at random,
+some off the chart at 2 MiB each so the 32 MiB kept per index drops some, asks a plan after up
+to three others on one index and on a copy nothing was read from, and requires the same work for
+every read and every session; a second property, below, does the same where a depth block loads
+behind. A hosted job's sessions of one scope are charged as the server's thread charges them
 (`planning-offload.test.ts`).
 
 **A session's queries read their depth blocks on the spot** (decision, 2026-12-09). With the
 charge kept apart from the kept rasters, one dependence was left. On the server's thread a depth
 block compressed to over 256 kB loads behind the query, which reads its stand-ins until it has
-loaded. A raster, box or leg there visits the stand-in alone on an index nothing had loaded, and
-the subtree once an earlier plan, the vessel's look-ahead (`block-keeper.ts`) or any query had
-loaded the block: on the test fixture 40 against 82 units for a raster, 80 against 216 for a box
-and 93 against 154 for a leg. Its verdict differed too, `unverified` on the stand-in against the
-chart's.
+loaded. A raster, box or leg there visited the stand-in alone on an index nothing had loaded,
+and the subtree once anything had loaded the block (an earlier plan, the vessel's look-ahead in
+`block-keeper.ts`, another query): on the test fixture 40 against 82 units for a raster, 80
+against 216 for a box and 93 against 154 for a leg. On the fixture its verdict differed too:
+`unverified` on the stand-in, the chart's on the block.
 
-A cost that does not read the block was looked at and not taken. A query's work is the nodes its
-walk visits, and which nodes a raster, a footprint or a leg reaches under a zoom-15 tile is in
-the block alone. The block table holds each block's node count, so a cost from it, or from the
-cells a raster paints, would be right on average and wrong for each query, and would change
-every work figure and the work limit's calibration. Subtree counts per zoom-15 tile stored in the
-file would still be an estimate where a query covers part of a tile, and would need every index
-rebuilt.
+A cost that does not read the block was looked at and not taken. A query's work counts the
+nodes its walk visits, and which nodes a raster, a footprint or a leg reaches under a resident
+tile (`DEFAULT_LAYOUT`, `pyramid-blocks.ts`) is in the block alone. The block table holds each
+block's node count, so a cost from it, or from the cells a raster paints, would estimate a
+query's visits rather than count them, and would change every work figure and the work limit's
+calibration. Subtree counts per resident tile stored in the file would still be an estimate
+where a query covers part of a tile, and would need every index rebuilt.
 
-Instead a session's queries (`box`, `segment`, `raster`, `objects`) read every depth block where
-they reach it, whatever its size (`NodeStore.readingOnTheSpot`), as the request thread does
-(`THREAD_CACHE`). Their answers and their visits are the chart's, and a session counts the same
-work on either thread. Only a block whose read failed reads as its stand-ins there, and a walk
-descends it as before (`reachesUnloaded`, invariant 3). The cost is the server's thread waiting
-while such a block is read: 3.4 to 9.6 ms for blocks of 94 to 124 kB compressed on the ARM host
-of the trials, once per block while it stays within the 32 MiB. None of the four Open Data Charts
-indexes of the stored routes has a block over 256 kB (the largest 124 kB), so their plans read
-as before and do the same work. The route check of the route offered still reads stand-ins where
-a block loads behind: never safer than the loaded answer (invariant 2), and not in the
-planner's work. Tests: the second property above asks rasters, boxes and legs over each depth
-block of the fixture, its largest loading behind, with blocks loaded behind between the plans
-before and the plan
-(`planning-raster.test.ts`); a walk reading on the spot answers as the store held whole, and one
-over a block set aside reads its stand-ins (`block-cache.test.ts`).
+Instead a session's queries (`sessionFor`) read every depth block where they reach it, whatever
+its size (`NodeStore.readingOnTheSpot`), as the request thread does (`THREAD_CACHE`). Which depth
+blocks were loaded no longer changes their answers or visits, and a session counts the same work
+on either thread where both read the same depth blocks. A block whose read failed still reads
+as its stand-ins, and a walk descends it as before (`reachesUnloaded`, invariant 3). The cost is
+the server's thread waiting while such a block is read, whenever a session reaches it unloaded,
+as it is again once the 32 MB block cache has dropped it. On the ARM host of the trials blocks
+of 94 to 124 kB compressed read in 3.4 to 9.6 ms; none over 256 kB was measured. None of the
+four Open Data Charts indexes of the stored routes has a block over 256 kB (the largest 124 kB),
+so their plans read as before and do the same work. The route check of the route offered still
+reads stand-ins where a block loads behind: never safer than the loaded answer (invariant 4),
+and not in the planner's work. Tests: the second property above asks rasters, boxes and legs at
+the centre of the fixture's depth blocks, its largest loading behind, with depth blocks loaded
+behind between the plans before and the plan (`planning-raster.test.ts`); a walk reading on the
+spot answers as the store held whole, and one over a block set aside reads its stand-ins
+(`block-cache.test.ts`).
 
 **Corridors and the depth survey** (features `corridor` and `survey`). A trip longer than a
 planning box holds, 50 nm across the archipelago for one, is planned in a corridor. The planner
@@ -2901,11 +2906,11 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   `sessionFor`, the functions the server's thread runs. Tests compare every reply, verdict and
   work count of the two (`request-thread.test.ts`, `planning-offload.test.ts`, and with a real
   worker from `lib/`, `request-thread-worker.test.ts`). A planning raster kept for an index
-  costs the work its painting did, so the thread's index, which keeps its own, counts the same
-  (2026-12-09; before, a kept one cost less the second time and the counts differed by what
-  each side had kept). The thread reads every depth block on the spot, so the rasters
-  it keeps outlast the depth blocks dropped from its cache ("A kept block and the depth blocks
-  loaded", above).
+  states the work its painting did, so the thread's index, which keeps its own, counts the same
+  where both read the same depth blocks (2026-12-09; before, a kept one cost less the second
+  time and the counts differed by what each side had kept). The thread reads every depth block
+  on the spot, so the rasters it keeps outlast the depth blocks dropped from its cache ("A kept
+  block and the depth blocks loaded", above).
 - **Frozen at admission** (touches invariants 3 and 5). A request in the thread reads the level
   and the soundings of the instant its turn came; on the server's thread a forecast fetched or
   a sounding taken mid-request could reach what was checked after it (not a status a departure
@@ -2915,11 +2920,11 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
   after that time (a manual level never), and then degrades with its reason, never silently.
   Soundings were already taken once a job for a planning box (`carryAdjustments`); the index
   in use is now the same.
-- **Blocks read on the spot.** On the server's thread a block compressed to over 256 kB loads
-  off the event loop and reads as its stand-ins meanwhile, which a leg cannot pass as `ok`. The
-  thread may wait for the disk, so it reads every block where a query reaches it. Its answer is
-  then the loaded one where the server's thread would once have said `unverified`; a stand-in
-  never reads safer than the block (invariant 4).
+- **Blocks read on the spot.** On the server's thread a block compressed to over 256 kB, reached
+  outside a planning session, loads off the event loop and reads as its stand-ins meanwhile, which a
+  leg cannot pass as `ok`. The thread may wait for the disk, so it reads every block where a query
+  reaches it. Its answer is then the loaded one where the server's thread would once have said
+  `unverified`; a stand-in never reads safer than the block (invariant 4).
 - **A replaced index file.** The thread reads a file only while it is the one the index was
   loaded from. A mount of a replaced file is refused and the request runs on the server's
   thread; a block of an index already mounted reads as its stand-ins (`index-mount.test.ts`).

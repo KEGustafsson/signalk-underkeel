@@ -587,22 +587,6 @@ K server. A planner session checks a box or a single leg against this index, wat
 vessel with the route check's own scoring, inside the same request queue, and the API serves
 `/route-check` itself for the planner's final check. It is removed when the plugin stops.
 
-A session's raster block counts toward the planner's work limit. `session(params, signal, job,
-scope)` takes an object the planner keeps for one plan: a block that a session of that scope read
-before, on the same index and with the same scoring inputs (the `charge` key in
-`src/planning-raster.ts`; the living chart's soundings are not in it), costs a query's fixed work,
-and any other read costs its painting's work. A session's queries read every depth block where they
-reach it, however large, so their answers and work are the chart's whichever blocks were loaded
-before. The exception is a block whose read failed: a session reads its stand-ins, which answer
-conservatively. Its answers are then the stand-ins', and its work is charged by the scope rule
-above. A read the system could not do just then (a transient error) is tried again by the next read
-that reaches the block after a short delay, and not before; a block whose bytes are bad, or whose
-file was replaced, is refused for good while that index stays loaded, and reads as its stand-ins. A
-planner that passes no scope (signalk-route-planner before its per-plan scope,
-KEGustafsson/signalk-route-planner#54) pays the painting on every read, so its plans do more work
-and can reach their work limit sooner. Run a signalk-route-planner release with the scope with this
-version.
-
 With `offload(job, signal)` (feature `offload`) a planner runs a function of its own in the
 plugin's request thread: `job.module` is required there and its export called with a planning
 API whose sessions run in the thread. The planner's search then leaves the server's thread. Each
@@ -659,6 +643,22 @@ the index's finest tiles has for the session's vessel and window, a block at a t
 planner settles most legs on the tiles near them and asks for a leg's own check only where
 they do not say. With `prepare(region, signal, undefined, { held: true })` (feature `held`) a
 planner gets an index that already serves the region, or 404, and no build is started.
+
+A raster block's work counts in its session's `work()`. `session(params, signal, job, scope)`
+takes an object the planner keeps for one plan: a raster block that a session of that scope read
+before on the same index, under the same `charge` key (`src/planning-raster.ts`: the block and
+its scoring; the living chart's soundings are not in it), costs a query's fixed work, and any
+other read costs its painting's work, whether the block was kept from an earlier plan or not. A
+session's queries read every depth block where they reach it, however large, so which blocks
+were loaded before does not change their answers or work. The exception is a block whose read
+failed: a session reads its stand-ins there, which answer conservatively. A read that failed with
+an error that can pass (`transientReadError`, `src/spatial/block-reader.ts`) is tried again by
+the next read that reaches the block after a short delay, and not before; after any other
+failure, bad bytes or a file gone or replaced among them, the block is refused for good while
+that index stays loaded. A planner that passes no scope (signalk-route-planner before its
+per-plan scope, KEGustafsson/signalk-route-planner#54) pays the painting on every read, so its
+plans can do more work and reach their work limit sooner. Run a signalk-route-planner release
+with the scope with this version.
 
 A session also lists the chart objects in a box (`objects(sw, ne)`, feature `objects`): bridges
 and overhead cables and pipes with their clearance, restricted areas with their restrictions and

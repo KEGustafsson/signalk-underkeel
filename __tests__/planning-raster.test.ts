@@ -840,7 +840,7 @@ describe("a plan's raster work and the plans before it (property)", () => {
   const base = fixtureIndex();
   const NEVER = new AbortController().signal;
   const SPOTS: LonLat[] = [ROCK, BANK, [22.03, 60.012], [22.005, 60.0]];
-  /** A session's planning API over its own copy of the fixture: nothing kept for it yet. */
+  /** A planning API over `index`; a copy of the fixture (`{ ...base }`) has nothing kept yet. */
   const apiOver = (index: ChartIndex): PlanningApiV1 =>
     planningApi(
       () => ({
@@ -938,7 +938,7 @@ describe("a plan's raster work and the plans before it (property)", () => {
         for (const p of before) {
           await run(api, p, {});
         }
-        // One read without a scope too, as a caller that gives none.
+        // One session without a scope too, as a caller that gives none.
         await run(api, plan.slice(0, 1));
         const spy = jest.spyOn(rasterKept, "keptRaster");
         let after: number[][];
