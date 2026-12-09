@@ -117,7 +117,8 @@ export interface Prepared {
   session<T>(
     params: SessionParams,
     signal: AbortSignal,
-    job: (s: Session) => Promise<T>
+    job: (s: Session) => Promise<T>,
+    scope?: object
   ): Promise<SessionResult<T>>;
   /** `routeCheck` over this index. */
   routeCheck(body: unknown, signal: AbortSignal): Promise<ApiReply>;
@@ -169,11 +170,19 @@ export interface PlanningApiV1 {
    * Runs `job` with the index, in the request queue route checks run in. `job` holds the
    * queue's turn until it settles: a session or route check it awaits waits for that turn.
    * In a hosted job (`offload`) the turn is given back when the hosted function settles, too.
+   *
+   * `scope` is an object the caller keeps for one plan and gives each of its sessions. A raster
+   * block (`Session.raster`) is charged its painting's work the first time a session of the
+   * scope reads it, under the same scoring on the same index, and a query's fixed work each time
+   * after; without a scope, its painting's work every time. The blocks painted are kept per
+   * index for any session after (`planning-raster-kept.ts`), which saves the time and changes
+   * no charge: a plan's work does not depend on which blocks earlier plans left kept.
    */
   session<T>(
     params: SessionParams,
     signal: AbortSignal,
-    job: (s: Session) => Promise<T>
+    job: (s: Session) => Promise<T>,
+    scope?: object
   ): Promise<SessionResult<T>>;
   /** The `/route-check` service: same body, same reply. */
   routeCheck(body: unknown, signal: AbortSignal): Promise<ApiReply>;
@@ -348,9 +357,9 @@ export async function admitted<T>(
 
 /** `session` over the index `deps` gives at admission. */
 function sessionOver(deps: () => RouteServiceDeps): PlanningApiV1["session"] {
-  return (params, signal, job) =>
+  return (params, signal, job, scope) =>
     admitted(deps, params, signal, (a) =>
-      job(sessionFor(a.deps, a.index, a.input, a.params, pauseFor(a.signal)))
+      job(sessionFor(a.deps, a.index, a.input, a.params, pauseFor(a.signal), scope))
     );
 }
 

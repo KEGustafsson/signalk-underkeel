@@ -570,7 +570,7 @@ first such request and stops with the plugin; `GET /status` reports it as `reque
 (`running`, `idle` or `off`). A request in it reads the water level and the living chart's
 soundings as they stood when its turn came. The thread holds a second copy of part of each
 chart index it works on, three at most: the hazards and rules, and for an index read from its
-file a cache of depth blocks trimmed to 32 MB. The cache passes that while one step of a
+file a cache of depth blocks trimmed to 32 MiB. The cache passes that while one step of a
 request reads more, and is trimmed when the step ends. A planning box held in memory is held
 whole a second time. An index the plugin lets go (a chart box replaced, a planning box
 released) is dropped from the thread at once. A planner's job that has not stopped 30 s after
@@ -643,6 +643,22 @@ the index's finest tiles has for the session's vessel and window, a block at a t
 planner settles most legs on the tiles near them and asks for a leg's own check only where
 they do not say. With `prepare(region, signal, undefined, { held: true })` (feature `held`) a
 planner gets an index that already serves the region, or 404, and no build is started.
+
+A raster block's work counts in its session's `work()`. `session(params, signal, job, scope)`
+takes an object the planner keeps for one plan: a raster block that a session of that scope read
+before on the same index, under the same `charge` key (`src/planning-raster.ts`: the block and
+its scoring; the living chart's soundings are not in it), costs a query's fixed work, and any
+other read costs its painting's work, whether the block was kept from an earlier plan or not. A
+session's queries read every depth block where they reach it, however large, so which blocks
+were loaded before does not change their answers or work. The exception is a block whose read
+failed: a session reads its stand-ins there, which answer conservatively. A read that failed with
+an error that can pass (`transientReadError`, `src/spatial/block-reader.ts`) is tried again by
+the next read that reaches the block after a short delay, and not before; after any other
+failure, bad bytes or a file gone or replaced among them, the block is refused for good while
+that index stays loaded. A planner that passes no scope (signalk-route-planner before its
+per-plan scope, KEGustafsson/signalk-route-planner#54) pays the painting on every read, so its
+plans can do more work and reach their work limit sooner. Run a signalk-route-planner release
+with the scope with this version.
 
 A session also lists the chart objects in a box (`objects(sw, ne)`, feature `objects`): bridges
 and overhead cables and pipes with their clearance, restricted areas with their restrictions and

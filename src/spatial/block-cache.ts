@@ -5,6 +5,7 @@ import type { BlockReader } from "./block-reader";
 import { fileLost, transientReadError } from "./block-reader";
 import type { BlockSource, NodeColumns, NodeFacts, NodeValues, StandIn } from "./node-store";
 import { NO_DATA, NodeStore, noFacts } from "./node-store";
+import { onTheSpot } from "./on-the-spot";
 import type { BlockEntry, Summary } from "./pyramid-blocks";
 import { BYTES_PER_NODE, columnsOn, inflate, inflateSync } from "./pyramid-blocks";
 
@@ -14,7 +15,8 @@ import { BYTES_PER_NODE, columnsOn, inflate, inflateSync } from "./pyramid-block
  * ones exceed a memory budget. A block compressed small enough is read on the
  * spot, so the query that reaches it waits a few milliseconds and answers from
  * it; a larger one is read off the event loop, and until it arrives the
- * queries reaching it read the stand-ins of its nodes (safety invariant 3).
+ * queries reaching it read the stand-ins of its nodes (safety invariant 3); a
+ * query reading on the spot (`on-the-spot.ts`) reads it where it reaches it.
  * Blocks are dropped only after the current turn of the event loop, so a
  * query never sees a block go mid-walk.
  */
@@ -27,7 +29,7 @@ export interface CacheOptions {
 }
 
 /**
- * 32 MB holds about 27 of the densest z12 blocks of the Nauvo replicas (1.2 MB
+ * 32 MiB holds about 27 of the densest z12 blocks of the Nauvo replicas (1.2 MB
  * each inflated), a 25 km square. One such block reads in about 1 ms on x86
  * (4 ms on a Raspberry Pi 4); 256 kB compressed is about 3 MB inflated. A block
  * is now a z13 tile's (`pyramid-blocks.ts`), a quarter of the ground.
@@ -87,7 +89,8 @@ export class BlockCache implements BlockSource {
   revision = 0;
   /**
    * How many times a query reached a block of the file and did not get it: one over
-   * `syncBytes` and not loaded, or one whose read failed. The query read its stand-ins there.
+   * `syncBytes`, not loaded and not read on the spot, or one whose read failed. The query read
+   * its stand-ins there.
    */
   misses = 0;
   /**
@@ -98,8 +101,9 @@ export class BlockCache implements BlockSource {
    */
   failures = 0;
   /**
-   * Whether a block of the file is over `syncBytes`: a query reaching one not loaded reads its
-   * stand-ins while it loads, so its answer depends on the blocks loaded.
+   * Whether a block of the file is over `syncBytes`: a query reaching one not loaded, unless it
+   * reads on the spot, reads its stand-ins while it loads, so its answer depends on the blocks
+   * loaded.
    */
   readonly deferred: boolean;
   /** The revision at which each block was last loaded or dropped. */
@@ -151,13 +155,7 @@ export class BlockCache implements BlockSource {
   }
 
   changedSince(revision: number): number[] {
-    const out: number[] = [];
-    for (const [key, at] of this.changed) {
-      if (at > revision) {
-        out.push(key);
-      }
-    }
-    return out;
+    return [...this.changed].filter(([, at]) => at > revision).map(([key]) => key);
   }
 
   /** Blocks in the file. */
@@ -178,18 +176,23 @@ export class BlockCache implements BlockSource {
     return this.table.has(key) && !this.loaded.has(key);
   }
 
+  /** Whether a walk reaching block `key` reads its stand-ins: see `BlockSource.unloadedUnder`. */
+  private readsStandIn(key: number): boolean {
+    return this.unloaded(key) && (!onTheSpot(this) || this.waiting(key));
+  }
+
   unloadedUnder(z: number, x: number, y: number): boolean {
     if (this.loaded.size === this.table.size) {
       return false;
     }
     if (z >= this.blockZoom) {
-      return this.unloaded(this.keyOf(z, x, y));
+      return this.readsStandIn(this.keyOf(z, x, y));
     }
     const n = 2 ** (this.blockZoom - z);
     for (const key of this.table.keys()) {
       const bx = Math.floor(key / this.side) - x * n;
       const by = (key % this.side) - y * n;
-      if (bx >= 0 && bx < n && by >= 0 && by < n && !this.loaded.has(key)) {
+      if (bx >= 0 && bx < n && by >= 0 && by < n && this.readsStandIn(key)) {
         return true;
       }
     }
@@ -334,13 +337,16 @@ export class BlockCache implements BlockSource {
     yield* out;
   }
 
-  /** A block a query reached: read now when small, else asked for off the event loop. */
+  /**
+   * A block a query reached: read now when small or when the query reads on the spot, else
+   * asked for off the event loop.
+   */
   private demand(key: number): Loaded | undefined {
     const e = this.table.get(key);
     if (e === undefined || this.waiting(key)) {
       return undefined;
     }
-    if (e.bytes > this.opts.syncBytes) {
+    if (e.bytes > this.opts.syncBytes && !onTheSpot(this)) {
       void this.load(key);
       return undefined;
     }

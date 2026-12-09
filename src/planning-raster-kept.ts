@@ -1,4 +1,3 @@
-import { QUERY_WORK } from "./engine/work";
 import type { Rect } from "./foundation/geo";
 import { tileRect } from "./foundation/geo";
 import type { Raster } from "./planning-raster";
@@ -130,9 +129,11 @@ function keptFor(index: ChartIndex): Kept {
 }
 
 /**
- * The raster kept under `key` for `index`, at one query's work, while the living chart's cells
- * that meet `bounds` are those it was painted with; undefined when there is none such. Read
- * again, it goes last, so the blocks least lately read go first; one whose soundings changed goes.
+ * The raster kept under `key` for `index` while the living chart's cells that meet `bounds` are
+ * those it was painted with; undefined when there is none such. It states the work its painting
+ * did, so what a session is charged for it does not depend on what earlier sessions left here
+ * (`chargedFor`, planning-raster.ts). Read again, it goes last, so the blocks least lately read
+ * go first; one whose soundings changed goes.
  */
 export function keptRaster(index: ChartIndex, key: string, bounds: Rect): Raster | undefined {
   const held = keptFor(index);
@@ -142,5 +143,5 @@ export function keptRaster(index: ChartIndex, key: string, bounds: Rect): Raster
   }
   hit.revision = index.pyramid.adjustments.revision;
   hold(held, key, hit);
-  return { ...hit.raster, work: QUERY_WORK };
+  return { ...hit.raster };
 }

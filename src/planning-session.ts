@@ -58,18 +58,25 @@ export function windowIn(asked: Window | undefined, whole: Window): Window {
 
 /**
  * A session over `index`; its verdicts hold for every instant in the window of `p`. `pause`
- * yields to the event loop and rejects once the request is aborted.
+ * yields to the event loop and rejects once the request is aborted. `scope` is the caller's
+ * (`PlanningApiV1.session`): a raster block a session of it read before under the same charge
+ * is charged a query's fixed work (`chargedFor`, planning-raster.ts).
  */
 export function sessionFor(
   src: SessionSources,
   index: ChartIndex,
   input: RouteCheckInput,
   p: SessionParams,
-  pause: () => Promise<void>
+  pause: () => Promise<void>,
+  scope?: object
 ): Session {
   const halfWidth = input.xteLimit + input.hullBuffer;
   const whole: Window = { start: p.departure, end: p.until };
   let work = 0;
+  // Every depth block a query reaches is read there, however large, as the request thread reads
+  // them: which blocks were loaded before does not change a query's answer or work. A block
+  // whose read failed still reads as its stand-ins (decision, 2026-12-09).
+  const now = <T>(read: () => T): T => index.pyramid.readingOnTheSpot(read);
   return {
     halfWidth,
     box(sw, ne, asked) {
@@ -78,7 +85,7 @@ export function sessionFor(
       if (areaKm2(ring) > MAX_BOX_KM2) {
         throw new RangeError(`box over ${MAX_BOX_KM2} km² with its buffer`);
       }
-      const v = heldBox(index, input, ring, p.speed, window);
+      const v = now(() => heldBox(index, input, ring, p.speed, window));
       work += v.work;
       return { status: v.status, risk: v.risk, flags: v.flags, worst: v.worst };
     },
@@ -97,7 +104,7 @@ export function sessionFor(
         // The leg's clearances at the window's highest water, whatever its arrival time.
         ...(high && { highWater: () => high(window.start, window.end, [a, b]) })
       };
-      const c = checkLeg(index, leg, 0, window.start);
+      const c = now(() => checkLeg(index, leg, 0, window.start));
       work += c.work;
       return {
         status: c.leg.status,
@@ -107,10 +114,10 @@ export function sessionFor(
       };
     },
     objects: (sw, ne) =>
-      sessionObjects(index, src.ownTracks?.() ?? [], sw, ne, (at) => level(whole, at)),
+      now(() => sessionObjects(index, src.ownTracks?.() ?? [], sw, ne, (at) => level(whole, at))),
     rasterZoom: index.pyramid.leafZoom,
     raster(x0, y0, cols, rows) {
-      const r = sessionRaster(index, input, whole, { x0, y0, cols, rows });
+      const r = now(() => sessionRaster(index, input, whole, { x0, y0, cols, rows }, scope));
       work += r.work;
       return r;
     },

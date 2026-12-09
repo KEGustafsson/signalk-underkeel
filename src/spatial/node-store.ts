@@ -14,6 +14,7 @@ import type { BlockSource, StandIn } from "./block-source";
 import { AdjustmentMap } from "./adjustment-map";
 import type { ChartPosition, NodeFacts, NodeValues } from "./node-values";
 import { clearFacts, FLAGS, NO_DATA, surveyOnly } from "./node-values";
+import { readingOnTheSpot } from "./on-the-spot";
 
 export type { BlockSource, StandIn } from "./block-source";
 export { AdjustmentMap } from "./adjustment-map";
@@ -181,9 +182,10 @@ export class NodeStore {
 
   /**
    * Whether a query's answer depends on the blocks loaded when it is asked: a block too large
-   * to read on the spot reads as its stand-ins until it has loaded. False for a store held
-   * whole and for one whose every block is read where a query reaches it; there only a failed
-   * read (`readFailures`) puts a stand-in in an answer.
+   * to read on the spot reads as its stand-ins until it has loaded, except in a query that reads
+   * on the spot (`readingOnTheSpot`). False for a store held whole and for one whose every block
+   * is read where a query reaches it; there only a failed read (`readFailures`) puts a stand-in
+   * in an answer.
    */
   get loadsBehind(): boolean {
     return this.source?.deferred ?? false;
@@ -492,6 +494,15 @@ export class NodeStore {
   reachesUnloaded(z: number, x: number, y: number): boolean {
     const s = this.source;
     return s !== undefined && z < s.cutZoom && s.unloadedUnder(z, x, y);
+  }
+
+  /**
+   * `read()`, with every block it reaches read where it is reached, however large: its answer
+   * and its visits are the store held whole's, whichever blocks were loaded before. Only a
+   * block whose read failed reads as its stand-ins. For a store held whole, `read()`.
+   */
+  readingOnTheSpot<T>(read: () => T): T {
+    return this.source ? readingOnTheSpot(this.source, read) : read();
   }
 
   /** The stored tiles at zoom z with keys in [lo, hi) as [key, nodeIndex], in key order. */
