@@ -285,9 +285,9 @@ P(UKC < 0) = Φ(−UKC / σ)          Φ = standard normal distribution
 | wave allowance | 0.4 · significant wave height                      | 50 % of the allowance |
 | margin         | **Extra safety margin under keel**, 0 m by default | 0                     |
 
-The look-ahead applies no wave allowance once the measured wave height is over 10 s old, as
-when none has arrived, and a `normal` state says "wave height stale: no wave allowance
-applied".
+The look-ahead applies no wave allowance while no wave height has arrived, and none once the
+last one is over 10 s old; in that second case a `normal` state says "wave height stale: no
+wave allowance applied".
 
 P is the probability that the keel touches. The plugin compares P with three levels:
 **alert 1 %**, **warn 5 %**, **alarm 20 %** (configurable under **Look-ahead**).
