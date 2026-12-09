@@ -61,8 +61,8 @@ All notable changes to signalk-underkeel are documented here.
   5 332 911 after another plan in Miami). A kept block now states the work its painting did, and
   `session(params, signal, job, scope)` takes an object the caller keeps for one plan. A block
   costs a query's fixed work when a session of the same scope read it before on the same index
-  with the same raster key: the same cells and the same scoring (draft, water level, accepted
-  probability). Any other read costs its painting's work, kept or not, so a session with another
+  with the same raster key: the same cells, the same scoring (draft, water level, accepted
+  probability) and the same degraded-water-level flag. Any other read costs its painting's work, kept or not, so a session with another
   scoring pays the painting again. Which depth blocks earlier plans loaded or dropped does not
   count. The kept blocks still save the time. The request thread charges the same, so its
   sessions' work equals the server's thread's.
@@ -71,9 +71,10 @@ All notable changes to signalk-underkeel are documented here.
   256 kB loaded behind the query, which read its stand-ins until then, so the same query did
   less work and read `unverified` on an index nothing had loaded, and the chart's answer once an
   earlier plan or the vessel's look-ahead had loaded the block. A block whose read failed still
-  reads as its stand-ins. Such a block keeps the server's thread waiting while it is read, the
-  first time a session reaches it: the reads measured took 3.4 to 9.6 ms a block on an ARM host,
-  but a larger block takes longer. None of the Open Data Charts indexes tried has one.
+  reads as its stand-ins. Such a block keeps the server's thread waiting while it is read,
+  whenever a session reaches it unloaded: the first time, and again if the 32 MB block cache
+  dropped it since. The reads measured took 3.4 to 9.6 ms a block on an ARM host, but a larger
+  block takes longer. None of the Open Data Charts indexes tried has one.
 - A planner that passes no scope (signalk-route-planner before its per-plan scope,
   KEGustafsson/signalk-route-planner#54) is charged each block's painting on every read, kept or
   not, where a kept block cost it 32 units before. Its plans do more work and can reach their
