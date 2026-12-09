@@ -440,7 +440,8 @@ function foldsBack(a: XY, b: XY, c: XY): boolean {
 /**
  * The implicitly closed `ring` crosses, touches or runs back along itself: two edges that are not
  * neighbours share a point, or one edge folds back along the one before. A repeated vertex is
- * skipped. O(n²) in the vertices.
+ * skipped; a ring left with fewer than three vertices (one point, or out to a point and back)
+ * encloses nothing and runs back along itself. O(n²) in the vertices.
  */
 export function ringSelfIntersects(ring: Ring): boolean {
   const pts = ring.filter((p, i) => {
@@ -449,7 +450,7 @@ export function ringSelfIntersects(ring: Ring): boolean {
   });
   const n = pts.length;
   if (n < 3) {
-    return false;
+    return true;
   }
   const at = (i: number): XY => pts[i % n] as XY;
   for (let i = 0; i < n; i++) {

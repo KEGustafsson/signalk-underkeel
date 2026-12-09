@@ -33,6 +33,18 @@ describe("POST /acks polygon", () => {
     expect(errors(polygon(ring(65)))).toEqual(["polygon must have at most 64 vertices"]);
   });
 
+  test("a ring out to a point and back is refused", () => {
+    const outAndBack = [
+      [22.0, 60.0],
+      [22.01, 60.0],
+      [22.0, 60.0],
+      [22.0, 60.0]
+    ];
+    expect(errors(polygon(outAndBack))).toEqual([
+      "polygon outer ring must not cross, touch or run back along itself"
+    ]);
+  });
+
   test("an unclosed ring, a hole, a ±180° crossing and a whole-world box are refused", () => {
     expect(errors(polygon(SQUARE.slice(0, -1).concat([[22.0, 60.005]])))).toEqual([
       "polygon outer ring must be closed"
