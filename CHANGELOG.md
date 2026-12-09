@@ -54,20 +54,21 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Fixed
 
-- A planner's work no longer depends on what plans ran before it in the process. A planning
-  raster kept for the index cost a query's fixed work where one painted cost its walk, so the
-  same plan could be planned or refused at its work limit by the blocks earlier plans had left
-  kept (signalk-route-planner's field trial `miami-beach-marina`: 5 374 877 units alone,
-  5 332 911 after another plan in Miami). A kept block now states the work its painting did, and
-  `session(params, signal, job, scope)` takes an object the caller keeps for one plan. A block
-  costs a query's fixed work when a session of the same scope read it before on the same index
-  with the same raster key: the same block and the same scoring inputs, as the `charge` key in
-  `src/planning-raster.ts` defines them. Any other read costs its painting's work, kept or not,
-  so a session that scores the cells differently pays the painting again. The living chart's
-  soundings are not in the key: a block read again in the same plan costs a query's fixed work
-  even if a sounding in it changed meanwhile. Which depth blocks earlier plans loaded or dropped
-  does not count. The kept blocks still save the time. The request thread charges the same, so
-  its sessions' work equals the server's thread's.
+- A planner's work no longer depends on what plans ran before it in the process. A planning raster
+  kept for the index cost a query's fixed work where one painted cost its walk, so the same plan
+  could be planned or refused at its work limit by the blocks earlier plans had left kept
+  (signalk-route-planner's field trial `miami-beach-marina`: 5 374 877 units alone, 5 332 911 after
+  another plan in Miami). A kept block now states the work its painting did, and
+  `session(params, signal, job, scope)` takes an object the caller keeps for one plan. A block costs
+  a query's fixed work when a session of the same scope read it before on the same index with the
+  same raster key: the same block and the same scoring inputs, as the `charge` key in
+  `src/planning-raster.ts` defines them. Any other read costs its painting's work, kept or not, so a
+  session that scores the cells differently pays the painting again. The living chart's soundings
+  are not in the key: a block read again in the same plan costs a query's fixed work even if a
+  sounding in it changed meanwhile. Which depth blocks earlier plans loaded or dropped does not
+  count. The kept blocks still save the time. The request thread charges the same, so its sessions'
+  work equals the server's thread's where both read the same depth blocks; a block whose read failed
+  in one thread reads as its stand-ins there.
 - A planning session's box, leg, raster and object queries read every depth block where they
   reach it, as the request thread does. On the server's thread a block compressed to over
   256 kB loaded behind the query, which read its stand-ins until then, so the same query did
