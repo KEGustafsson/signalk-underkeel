@@ -44,9 +44,11 @@ signalk-underkeel's limits of that kind:
 | `POST /departure-window`                    | `horizon` ≤ 7 days, at most 1000 departures                       |
 | `POST /departure-window`                    | departures × corridor area ≤ 1600 km², departures × legs ≤ 20 000 |
 | `geometry` of `POST /query`                 | Polygon: 4..500 positions, no holes, bounding box ≤ 50 km across  |
+| `geometry` of `POST /query`                 | a ring that does not cross, touch or run back along itself        |
 | `geometry` of `POST /query`                 | bounding box widened by the buffer ≤ 25 km²                       |
 | `geometry` of `POST /query`                 | vertices × that widened box ≤ 150 km² (a Point counts as 1)       |
 | `polygon` of `POST /acks`                   | 4..65 positions (64 vertices), closed, no holes, ≤ 50 km across   |
+| `polygon` of `POST /acks`                   | a ring that does not cross, touch or run back along itself        |
 | every position                              | longitude within ±180°, latitude within ±85°                      |
 
 The package is private until the contract is accepted upstream (plan §8, M6).
