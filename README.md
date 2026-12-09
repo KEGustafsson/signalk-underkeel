@@ -588,18 +588,18 @@ vessel with the route check's own scoring, inside the same request queue, and th
 `/route-check` itself for the planner's final check. It is removed when the plugin stops.
 
 A session's raster block counts toward the planner's work limit. `session(params, signal, job,
-scope)` takes an object the planner keeps for one plan: a block a session of that scope read
-before on the same index, with the same cells scored from the same inputs (the `charge` key in
-`src/planning-raster.ts`), costs a query's fixed work, and any other read costs its painting's
-work. A session's queries read every depth block where they
-reach it, however large, so their answers and work are the chart's whichever blocks were
-loaded before. The exception is a block whose read failed: a session reads its stand-ins,
-which answer conservatively, and its answers and work are those of the stand-ins. A read the
-system could not do just then (a transient error) is tried again by the next read that reaches
-the block after a short delay, and not before; a block whose bytes are bad, or whose file was
-replaced, is refused for good while that index stays loaded, and reads as its stand-ins. A planner that passes no scope (signalk-route-planner
-before its per-plan scope, KEGustafsson/signalk-route-planner#54) pays the painting on every
-read, so its plans do more work and can reach their work limit sooner. Run a
+scope)` takes an object the planner keeps for one plan: a block that a session of that scope read
+before, on the same index and with the same scoring inputs (the `charge` key in
+`src/planning-raster.ts`; the living chart's soundings are not in it), costs a query's fixed work,
+and any other read costs its painting's work. A session's queries read every depth block where they
+reach it, however large, so their answers and work are the chart's whichever blocks were loaded
+before. The exception is a block whose read failed: a session reads its stand-ins, which answer
+conservatively, and its answers and work are those of the stand-ins. A read the system could not do
+just then (a transient error) is tried again by the next read that reaches the block after a short
+delay, and not before; a block whose bytes are bad, or whose file was replaced, is refused for good
+while that index stays loaded, and reads as its stand-ins. A planner that passes no scope
+(signalk-route-planner before its per-plan scope, KEGustafsson/signalk-route-planner#54) pays the
+painting on every read, so its plans do more work and can reach their work limit sooner. Run a
 signalk-route-planner release with the scope with this version.
 
 With `offload(job, signal)` (feature `offload`) a planner runs a function of its own in the
