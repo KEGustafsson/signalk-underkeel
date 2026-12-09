@@ -661,10 +661,9 @@ failed: a session reads its stand-ins there, which answer conservatively. A read
 an error that can pass (`transientReadError`, `src/spatial/block-reader.ts`) is tried again by
 the next read that reaches the block after a short delay, and not before; after any other
 failure, bad bytes or a file gone or replaced among them, the block is refused for good while
-that index stays loaded. A planner that passes no scope (signalk-route-planner before its
-per-plan scope, KEGustafsson/signalk-route-planner#54) pays the painting on every read, so its
-plans can do more work and reach their work limit sooner. Run a signalk-route-planner release
-with the scope with this version.
+that index stays loaded. A planner that passes no scope (signalk-route-planner before 0.8.0)
+pays the painting on every read, so its plans can do more work and reach their work limit sooner.
+Run signalk-route-planner 0.8.0 or later with this version.
 
 A session also lists the chart objects in a box (`objects(sw, ne)`, feature `objects`): bridges
 and overhead cables and pipes with their clearance, restricted areas with their restrictions and

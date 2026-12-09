@@ -41,28 +41,21 @@ All notable changes to signalk-underkeel are documented here.
 ### Fixed
 
 - A planner's work no longer depends on which planning raster blocks earlier plans in the process
-  left kept. A kept block cost a query's fixed work where one painted cost its walk's work, so
-  the same plan could be planned or refused at its work limit by what ran before it
+  left kept: the same plan could be planned or refused at its work limit by what ran before it
   (signalk-route-planner's field trial `miami-beach-marina`: 5 374 877 units alone, 5 332 911
-  after the Miami cases before it in the trial). A kept block now states the work its painting
-  did, and `session(params, signal, job, scope)` takes an object the caller keeps for one plan.
-  A raster block costs a query's fixed work when a session of the same scope read it before on
-  the same index under the same `charge` key (`src/planning-raster.ts`): the same block, scored
-  the same way. Any other read costs its painting's work, kept or not, so a session that scores
-  the cells differently pays the painting again. The living chart's soundings are not in the
-  key: a block read again in the same plan costs a query's fixed work even if a sounding in it
-  changed meanwhile. The kept blocks still save the time. The request thread charges the same,
-  so its sessions' work equals the server's thread's where both read the same depth blocks; a
-  block whose read failed in one thread reads as its stand-ins there.
-- A planning session's queries (`sessionFor`) read every depth block where they reach it, whatever
-  its size, as the request thread does. On the server's thread a block compressed to over 256 kB
-  loaded behind the query, which read its stand-ins until then, so the same query read the stand-ins
-  on an index nothing had loaded and the block once it had been loaded, and its answer and work
-  could differ. Now the server's thread waits while such a block is read, whenever a session reaches
-  it unloaded, as it is again once the 32 MiB block cache has dropped it. Blocks of 94 to 124 kB
-  compressed read in 3.4 to 9.6 ms on an ARM host; a block over 256 kB was not measured, and none of
-  the Open Data Charts indexes tried has one. A block whose read failed still reads as its
-  stand-ins.
+  after the Miami cases before it in the trial). A planning session now takes a scope the planner
+  keeps for one plan (`session(params, signal, job, scope)`). Within a scope, a raster block read
+  again on the same index and scored the same way costs a query's fixed work; any other read costs
+  the work of painting the block, whether it was kept or not. A block read again in the same plan
+  costs the fixed work even if a living-chart sounding in it changed meanwhile. Kept blocks still
+  save time. Sessions in the request thread are charged the same way, so their work equals the
+  server's thread's where both read the same depth blocks.
+- A planning session's queries read every depth block where they reach it, whatever its size, as
+  the request thread does. On the server's thread a large block loaded in the background while the
+  query read its stand-ins, so the same query could answer and cost differently on an index
+  nothing had loaded and once the block had loaded. The server's thread now waits while such a
+  block is read. A block whose read failed still reads as its stand-ins, which answer
+  conservatively.
 - A planner that passes no scope (signalk-route-planner before 0.8.0) is charged each raster
   block's painting on every read, kept or not, where a kept block cost it a query's fixed work
   before. Its plans can do more work and reach their work limit sooner: upgrade
@@ -130,8 +123,8 @@ All notable changes to signalk-underkeel are documented here.
   failed with "Maximum call stack size exceeded".
 - A depth block whose read in the background fails at its last step is set aside, as a block
   read at once is, instead of an unhandled rejection. A read or inflate short of memory
-  (`ENOMEM`, `Z_MEM_ERROR`) sets the block aside for 5 s; it is read again when next asked for
-  after that. Before, the block was refused, read as its stand-ins, until the index was loaded
+  (`ENOMEM`, `Z_MEM_ERROR`) sets the block aside for a short time; it is read again when next
+  asked for after that. Before, the block was refused, read as its stand-ins, until the index was loaded
   again.
 - A planning box build aborted, or given way to the chart box, while a plan still read the box it
   replaces no longer loses the saved index: its record stays until the build goes on to replace
@@ -238,12 +231,11 @@ All notable changes to signalk-underkeel are documented here.
 - A planner's `prepare` reads the chart cells' headers once each time it looks at the saved
   planning indexes, instead of once for each index, and a corridor waiting for the chart box
   lists the cells directory once for its wait instead of every second.
-- Repeated Open Data Charts records are found in 0.46 s for 125 000 soundings of one depth on a
-  Jetson Orin, where 50 000 took 14.5 s: a record is compared only with those that start at its
-  first position.
-- Staging Open Data Charts tiles yields to the event loop after each tile read once 8 ms have
-  passed since it last yielded, not every so many tiles, so a run of large tiles no longer holds
-  Signal K's deltas back; one tile that is slow to read still holds them while it is read.
+- Repeated Open Data Charts records are found faster: 125 000 soundings of one depth took 0.46 s
+  on a Jetson Orin, where 50 000 took 14.5 s.
+- Staging Open Data Charts tiles yields to the event loop by the time it has held it, not every so
+  many tiles, so a run of large tiles no longer holds Signal K's deltas back; one tile that is
+  slow to read still holds them while it is read.
 - A cell's positional quality layer (QUAPOS) is parsed once per read, not twice.
 
 ## [0.14.0] - 2026-12-07
