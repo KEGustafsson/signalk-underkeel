@@ -4,7 +4,7 @@ import { QUERY_WORK } from "./engine/work";
 import type { LonLat, Rect } from "./foundation/geo";
 import { fromMercator, tileRect, tileSize } from "./foundation/geo";
 import { geomBounds } from "./foundation/geometry";
-import { probabilityBelowZero } from "./foundation/stats";
+import { probabilityBelowZero, reaches } from "./foundation/stats";
 import { PREFERENCE_CLASSES } from "./ingest/rule-features";
 import type { WaterLevel } from "./model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "./model/uncertainty";
@@ -162,12 +162,12 @@ function score(dMin: number, sigmaD: number, flags: number, s: Scoring, mixed: b
   // Neither `ok` (P under the probability) nor an unverified verdict a planner accepts (its
   // stated P under it) is to be had at any water level in the window.
   const least = land || noDepth ? 1 : leastRisk(dMin, sigmaD, s);
-  const stuck = land || noDepth || Math.min(least, stated(least)) >= s.probability;
+  const stuck = land || noDepth || reaches(Math.min(least, stated(least)), s.probability);
   return {
     byte:
       RASTER_STATUS.indexOf(status) |
       // As a verdict states its risk: a planner holds it to its probability.
-      (stated(risk) >= s.probability ? RASTER.RISKY : 0) |
+      (reaches(stated(risk), s.probability) ? RASTER.RISKY : 0) |
       (stuck ? RASTER.STUCK : 0) |
       (mixed ? RASTER.MIXED : 0) |
       // Parts with no depth say nothing of the depth of the others.
