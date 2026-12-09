@@ -61,10 +61,11 @@ All notable changes to signalk-underkeel are documented here.
   5 332 911 after another plan in Miami). A kept block now states the work its painting did, and
   `session(params, signal, job, scope)` takes an object the caller keeps for one plan. A block
   costs a query's fixed work when a session of the same scope read it before on the same index
-  with the same raster key: the same cells, the same scoring (draft, water level, accepted
-  probability) and the same degraded-water-level flag. Any other read costs its painting's work, kept or not, so a session with another
-  scoring pays the painting again. Which depth blocks earlier plans loaded or dropped does not
-  count. The kept blocks still save the time. The request thread charges the same, so its
+  with the same raster key: the same cells scored from the same inputs, every one the painting
+  reads (the `charge` key in `src/planning-raster.ts`). Any other read costs its painting's
+  work, kept or not, so a session that scores the cells differently pays the painting again.
+  Which depth blocks earlier plans loaded or dropped does not count. The kept blocks still save
+  the time. The request thread charges the same, so its
   sessions' work equals the server's thread's.
 - A planning session's box, leg, raster and object queries read every depth block where they
   reach it, as the request thread does. On the server's thread a block compressed to over
