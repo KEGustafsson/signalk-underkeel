@@ -4,7 +4,7 @@ import { QUERY_WORK } from "./engine/work";
 import type { LonLat, Rect } from "./foundation/geo";
 import { fromMercator, tileRect, tileSize } from "./foundation/geo";
 import { geomBounds } from "./foundation/geometry";
-import { probabilityBelowZero } from "./foundation/stats";
+import { probabilityBelowZero, reaches } from "./foundation/stats";
 import { PREFERENCE_CLASSES } from "./ingest/rule-features";
 import type { WaterLevel } from "./model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "./model/uncertainty";
@@ -73,7 +73,10 @@ export interface Raster {
    * position reach of the index's widest σ (`spatial/chart-position.ts`).
    */
   reach: number;
-  /** Work the walk did (`engine/work.ts`). */
+  /**
+   * The work a session is charged for the block (`chargedFor`, `engine/work.ts`): its walk's
+   * visits and a query's fixed work, or the fixed work alone where its scope read it before.
+   */
   work: number;
 }
 
@@ -159,12 +162,12 @@ function score(dMin: number, sigmaD: number, flags: number, s: Scoring, mixed: b
   // Neither `ok` (P under the probability) nor an unverified verdict a planner accepts (its
   // stated P under it) is to be had at any water level in the window.
   const least = land || noDepth ? 1 : leastRisk(dMin, sigmaD, s);
-  const stuck = land || noDepth || Math.min(least, stated(least)) >= s.probability;
+  const stuck = land || noDepth || reaches(Math.min(least, stated(least)), s.probability);
   return {
     byte:
       RASTER_STATUS.indexOf(status) |
       // As a verdict states its risk: a planner holds it to its probability.
-      (stated(risk) >= s.probability ? RASTER.RISKY : 0) |
+      (reaches(stated(risk), s.probability) ? RASTER.RISKY : 0) |
       (stuck ? RASTER.STUCK : 0) |
       (mixed ? RASTER.MIXED : 0) |
       // Parts with no depth say nothing of the depth of the others.
@@ -336,15 +339,57 @@ function verdictBound(wl: WaterLevel, high: WaterLevel | undefined): WaterLevel 
 }
 
 /**
+ * The blocks each scope (`PlanningApiV1.session`) was charged a painting for, per index, by
+ * their charge (`sessionRaster`). Held while the caller holds its scope.
+ */
+const charged = new WeakMap<object, WeakMap<ChartIndex, Set<string>>>();
+
+/**
+ * `r`, the raster asked as `charge`, with the work a session of `scope` is charged for it: its
+ * painting's the first time the scope reads that charge on `index`, a query's fixed work each
+ * time after, and its painting's every time without a scope. Whether the block was kept, or
+ * painted again after it was dropped or after a depth block loaded, does not count: a plan's
+ * work, which decides where its work limit falls, does not depend on which blocks earlier plans
+ * left kept (decision, 2026-12-09).
+ */
+function chargedFor(
+  r: Raster,
+  index: ChartIndex,
+  charge: string,
+  scope: object | undefined
+): Raster {
+  if (scope === undefined) {
+    return r;
+  }
+  let byIndex = charged.get(scope);
+  if (!byIndex) {
+    byIndex = new WeakMap();
+    charged.set(scope, byIndex);
+  }
+  let keys = byIndex.get(index);
+  if (!keys) {
+    keys = new Set();
+    byIndex.set(index, keys);
+  }
+  if (keys.has(charge)) {
+    return { ...r, work: QUERY_WORK };
+  }
+  keys.add(charge);
+  return r;
+}
+
+/**
  * The raster of the block of `cols` × `rows` cells whose north-west cell is tile
- * (x0, y0), for a session's `input` over `window`. Throws RangeError for a block that is empty,
- * over MAX_RASTER_CELLS or off the tile grid.
+ * (x0, y0), for a session's `input` over `window`, charged as `chargedFor` charges it to
+ * `scope`. Throws RangeError for a block that is empty, over MAX_RASTER_CELLS or off the tile
+ * grid.
  */
 export function sessionRaster(
   index: ChartIndex,
   input: RouteCheckInput,
   window: { start: number; end: number },
-  block: { x0: number; y0: number; cols: number; rows: number }
+  block: { x0: number; y0: number; cols: number; rows: number },
+  scope?: object
 ): Raster {
   const store = index.pyramid;
   const { x0, y0, cols, rows } = block;
@@ -378,9 +423,15 @@ export function sessionRaster(
   // failed read is in it: from then on a query reads that depth block's stand-ins, so every
   // block kept before is painted again. Where a depth block loads behind the query, a verdict
   // reads its stand-ins meanwhile, and the raster says what a verdict would: the revision stays.
+  // A planning session reads every depth block on the spot (`sessionFor`), so a raster it asks
+  // reads a stand-in only where a read failed.
   // The living chart's soundings are not in it either: a raster reads which of them meet the
   // block (`adjustmentsMeeting`), and a kept one serves while those are the same.
-  const key = [
+  //
+  // The charge is the request alone: the block and its scoring. The failed reads and the load
+  // revision say which kept raster is still good, and earlier plans change both (a painting
+  // loads the depth blocks it reaches, which moves the load revision), so they stay out of it.
+  const charge = [
     x0,
     y0,
     cols,
@@ -390,13 +441,12 @@ export function sessionRaster(
     s.thresholdHigh,
     s.sigmaLeast,
     s.probability,
-    wl.degraded === undefined ? 0 : 1,
-    store.readFailures,
-    store.loadsBehind ? store.loadRevision : 0
+    wl.degraded === undefined ? 0 : 1
   ].join("|");
+  const key = [charge, store.readFailures, store.loadsBehind ? store.loadRevision : 0].join("|");
   const hit = keptRaster(index, key, bounds);
   if (hit) {
-    return hit;
+    return chargedFor(hit, index, charge, scope);
   }
   const standIns = store.standInReads;
   const revision = store.adjustments.revision;
@@ -407,7 +457,7 @@ export function sessionRaster(
   if (store.standInReads === standIns) {
     keepRaster(index, key, { raster: out, revision, meets: new Set(meets) });
   }
-  return out;
+  return chargedFor({ ...out }, index, charge, scope);
 }
 
 /** The flag of a verdict taken at a fallback water level (`verdictStatus`, route-check.ts). */

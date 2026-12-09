@@ -46,7 +46,11 @@ export interface BlockSource {
   topoDMin(i: number): number;
   /** For split node i at (cutZoom, x, y): undefined once its block is loaded, else its stand-in. */
   standIn(i: number, x: number, y: number): StandIn | undefined;
-  /** Whether a block in the file holding part of tile (z, x, y)'s subtree is not loaded. */
+  /**
+   * Whether a walk descending tile (z, x, y) may read a stand-in: a block in the file holding
+   * part of its subtree is not loaded, and either it is set aside after a failed read or the walk
+   * does not read on the spot (`on-the-spot.ts`).
+   */
   unloadedUnder(z: number, x: number, y: number): boolean;
   entries(z: number): Generator<[number, number, number]>;
 }

@@ -126,11 +126,16 @@ function inputOf(d: Described): { input: RouteCheckInput; src: SessionSources; n
   };
 }
 
-/** The session of a description over `index`, as `sessionFor` makes it on the server's thread. */
-function sessionOver(index: ChartIndex, desc: SessionDescribed, pause: () => Promise<void>) {
+type Pause = () => Promise<void>;
+
+/**
+ * The session of a description over `index`, as `sessionFor` makes it on the server's thread,
+ * charged to the hosted job's `scope`, which stays in this thread as the job's sessions do.
+ */
+function sessionOver(index: ChartIndex, desc: SessionDescribed, pause: Pause, scope?: object) {
   const { input, src } = inputOf(desc);
   const ownTracks = (): readonly OwnTrack[] => desc.tracks ?? [];
-  return sessionFor({ ...src, ownTracks }, index, input, desc.params, pause);
+  return sessionFor({ ...src, ownTracks }, index, input, desc.params, pause, scope);
 }
 
 class Runtime {
@@ -446,7 +451,7 @@ class Runtime {
     id: number,
     stop: Stop,
     taken: (api: ApiSnapshot) => void,
-    [params, signal, job]: SessionArgs
+    [params, signal, job, scope]: SessionArgs
   ): Promise<SessionResult<T>> {
     const no = this.unasked(id, signal);
     if (no) {
@@ -476,7 +481,7 @@ class Runtime {
       // Aborted, or its job ended, while the admission was on its way: the job is not started.
       stop.signal.throwIfAborted();
       signal.throwIfAborted();
-      const s = sessionOver(index, desc, pause);
+      const s = sessionOver(index, desc, pause, scope);
       return { ok: true, value: (await this.turn.run(held, () => job(s))) as T };
     } catch (err) {
       const gone = signal.aborted ? signal : stop.signal.aborted ? stop.signal : undefined;

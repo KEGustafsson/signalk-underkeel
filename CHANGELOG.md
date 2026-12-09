@@ -38,12 +38,38 @@ All notable changes to signalk-underkeel are documented here.
   within one: a tick reads no further corridor piece once 20 ms have passed and goes on at the
   next, and the pilotage notification stays as it was while the leg the boat is on is measured.
   The room is the same; on a long swept leg its verdict comes some ticks after the boat reaches
-  the leg.
-  Back on a leg already measured, a measure of another leg left part done no longer keeps an
-  earlier warning up.
+  the leg. Back on a leg already measured, a measure of another leg left part done no longer
+  keeps an earlier warning up.
 
 ### Fixed
 
+- A planner's work no longer depends on which planning raster blocks earlier plans in the process
+  left kept. A kept block cost a query's fixed work where one painted cost its walk's work, so
+  the same plan could be planned or refused at its work limit by what ran before it
+  (signalk-route-planner's field trial `miami-beach-marina`: 5 374 877 units alone, 5 332 911
+  after the Miami cases before it in the trial). A kept block now states the work its painting
+  did, and `session(params, signal, job, scope)` takes an object the caller keeps for one plan.
+  A raster block costs a query's fixed work when a session of the same scope read it before on
+  the same index under the same `charge` key (`src/planning-raster.ts`): the same block, scored
+  the same way. Any other read costs its painting's work, kept or not, so a session that scores
+  the cells differently pays the painting again. The living chart's soundings are not in the
+  key: a block read again in the same plan costs a query's fixed work even if a sounding in it
+  changed meanwhile. The kept blocks still save the time. The request thread charges the same,
+  so its sessions' work equals the server's thread's where both read the same depth blocks; a
+  block whose read failed in one thread reads as its stand-ins there.
+- A planning session's queries (`sessionFor`) read every depth block where they reach it, whatever
+  its size, as the request thread does. On the server's thread a block compressed to over 256 kB
+  loaded behind the query, which read its stand-ins until then, so the same query read the stand-ins
+  on an index nothing had loaded and the block once it had been loaded, and its answer and work
+  could differ. Now the server's thread waits while such a block is read, whenever a session reaches
+  it unloaded, as it is again once the 32 MiB block cache has dropped it. Blocks of 94 to 124 kB
+  compressed read in 3.4 to 9.6 ms on an ARM host; a block over 256 kB was not measured, and none of
+  the Open Data Charts indexes tried has one. A block whose read failed still reads as its
+  stand-ins.
+- A planner that passes no scope (signalk-route-planner before 0.8.0) is charged each raster
+  block's painting on every read, kept or not, where a kept block cost it a query's fixed work
+  before. Its plans can do more work and reach their work limit sooner: upgrade
+  signalk-route-planner to 0.8.0 together with this one.
 - `POST /query` with a footprint ring that overlaps itself (a ring traced twice, a lasso) no
   longer reads the part wound twice as outside, where it answered `clear` over a shoal: a
   footprint holds a point by the non-zero winding rule, and `POST /query` and acknowledged
@@ -192,7 +218,7 @@ All notable changes to signalk-underkeel are documented here.
 - Chart position walks (route checks, planning sessions, the look-ahead) are faster, for the same
   answers and the same work: on 3 000 corridor footprints over a synthetic chart on a Jetson Orin a
   walk takes 40–44 µs where it took 58–60 µs. Each depth block indexes its tiles' children when it
-  loads, about 3 bytes per node, counted in the 32 MB block budget.
+  loads, about 3 bytes per node, counted in the 32 MiB block budget.
 - An index whose rules hold a wide area (a restricted area of an overview cell) no longer files
   it under every 2 km rule-grid cell it meets, 349 160 cells for a 600 km square area: an area
   meeting more than `WIDE_CELLS` cells is tested by its bounds on each lookup instead.

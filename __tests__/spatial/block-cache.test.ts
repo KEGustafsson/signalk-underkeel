@@ -372,6 +372,44 @@ describe("the block cache", () => {
     expect(cold.dMin).toBeLessThanOrEqual(minDepthOver(built, geom).dMin);
   });
 
+  test("read on the spot, a block above syncBytes answers as loaded, and one set aside as its stand-ins", async () => {
+    const store = pyramidFromBuffer(file(), { budgetBytes: Infinity, syncBytes: -1 });
+    const cache = cacheOf(store);
+    const [a, b] = cache?.keys() ?? [];
+    const at = (k: number) => footprintGeom(ringOf(k, FINE.blockZoom));
+    const [x, y] = xyOf(a as number, FINE.blockZoom);
+    // A walk reading on the spot reads the block where it reaches it: none stands in.
+    expect(store.reachesUnloaded(FINE.blockZoom, x, y)).toBe(true);
+    expect(store.readingOnTheSpot(() => store.reachesUnloaded(FINE.blockZoom, x, y))).toBe(false);
+    const misses = store.standInReads;
+    expect(store.readingOnTheSpot(() => minDepthOver(store, at(a as number)))).toEqual(
+      minDepthOver(built, at(a as number))
+    );
+    expect(store.standInReads).toBe(misses);
+    expect(cache?.unloaded(a as number)).toBe(false);
+    // Outside it a block loads behind again: a walk reads its stand-ins until it has loaded.
+    expect(minDepthOver(store, at(b as number)).flags & 2).toBe(2);
+    expect(cache?.unloaded(b as number)).toBe(true);
+    await cache?.load(b as number);
+    expect(minDepthOver(store, at(b as number))).toEqual(minDepthOver(built, at(b as number)));
+    // A block whose read failed reads as its stand-ins on the spot too, and a walk descends it.
+    const store2 = pyramidFromBuffer(file(), { budgetBytes: Infinity, syncBytes: -1 });
+    const cache2 = cacheOf(store2);
+    const order = jest.spyOn(NodeStore, "fromColumns").mockImplementationOnce(() => {
+      throw new Error("nodes out of zoom order");
+    });
+    try {
+      await cache2?.load(a as number);
+    } finally {
+      order.mockRestore();
+    }
+    expect(cache2?.failed.has(a as number)).toBe(true);
+    expect(store2.readingOnTheSpot(() => store2.reachesUnloaded(FINE.blockZoom, x, y))).toBe(true);
+    const failed = store2.readingOnTheSpot(() => minDepthOver(store2, at(a as number)));
+    expect(failed.flags & 2).toBe(2);
+    expect(failed.dMin).toBeLessThanOrEqual(minDepthOver(built, at(a as number)).dMin);
+  });
+
   test("a block whose read off the event loop fails to insert is set aside, with no rejection", async () => {
     const store = pyramidFromBuffer(file(), { budgetBytes: Infinity, syncBytes: -1 });
     const cache = cacheOf(store);
