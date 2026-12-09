@@ -2092,8 +2092,12 @@ kept blocks:
 - `session(params, signal, job, scope)` takes an object the caller keeps for one plan. A block a
   session of the scope read before, under the same key (the block and the scoring) on the same
   index, is charged a query's fixed work, painted again or not; one no session of the scope read,
-  its painting's work, kept or not (`chargedFor` in `planning-raster.ts`). A session without a
-  scope is charged the painting every time. The request thread's sessions charge the same, the
+  its painting's work, kept or not (`chargedFor` in `planning-raster.ts`). The key charged is the
+  request's alone: the failed reads and the load revision, which say whether a kept block is
+  still good, are left out. Where a depth block loads behind, a painting reads the small ones on
+  the spot and moves the load revision, so with them in it a block read twice by one plan was
+  charged twice on an index nothing was read from and once after a plan that loaded them. A
+  session without a scope is charged the painting every time. The request thread's sessions charge the same, the
   scope staying in the thread with the hosted job.
 
 The kept blocks still save the time: a plan after another on the same index reads them instead
@@ -2104,7 +2108,9 @@ Data Charts indexes, each planned shortest and along the lines, the last plan of
 30 % more work than with a scope, for the same routes. Tests: a property over
 plans of sessions reading blocks at random, some off the chart at 2 MiB each so the 32 MiB drops
 some, asks a plan after up to three others on one index and on a copy nothing was read from, and
-requires the same work for every read and every session (`planning-raster.test.ts`); a hosted
+requires the same work for every read and every session, and a second one does the same over the
+fixture read block by block with its largest block loading behind, the plans before loading the
+small blocks a plan reads (`planning-raster.test.ts`); a hosted
 job's sessions of one scope are charged as the server's thread charges them
 (`planning-offload.test.ts`).
 

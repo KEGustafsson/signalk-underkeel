@@ -336,19 +336,25 @@ function verdictBound(wl: WaterLevel, high: WaterLevel | undefined): WaterLevel 
 }
 
 /**
- * The blocks each scope (`PlanningApiV1.session`) was charged a painting for, per index, by the
- * key a block is kept under. Held while the caller holds its scope.
+ * The blocks each scope (`PlanningApiV1.session`) was charged a painting for, per index, by
+ * their charge (`sessionRaster`). Held while the caller holds its scope.
  */
 const charged = new WeakMap<object, WeakMap<ChartIndex, Set<string>>>();
 
 /**
- * `r`, the raster kept under `key` or painted for it, with the work a session of `scope` is
- * charged for it: its painting's the first time the scope reads the block on `index`, a query's
- * fixed work each time after, and its painting's every time without a scope. Whether the block
- * was kept, or painted again after it was dropped, does not count: a plan's work, which decides
- * where its work limit falls, is the same whatever plans ran before it (decision, 2026-12-09).
+ * `r`, the raster asked as `charge`, with the work a session of `scope` is charged for it: its
+ * painting's the first time the scope reads that charge on `index`, a query's fixed work each
+ * time after, and its painting's every time without a scope. Whether the block was kept, or
+ * painted again after it was dropped or after a depth block loaded, does not count: a plan's
+ * work, which decides where its work limit falls, is the same whatever plans ran before it
+ * (decision, 2026-12-09).
  */
-function chargedFor(r: Raster, index: ChartIndex, key: string, scope: object | undefined): Raster {
+function chargedFor(
+  r: Raster,
+  index: ChartIndex,
+  charge: string,
+  scope: object | undefined
+): Raster {
   if (scope === undefined) {
     return r;
   }
@@ -362,10 +368,10 @@ function chargedFor(r: Raster, index: ChartIndex, key: string, scope: object | u
     keys = new Set();
     byIndex.set(index, keys);
   }
-  if (keys.has(key)) {
+  if (keys.has(charge)) {
     return { ...r, work: QUERY_WORK };
   }
-  keys.add(key);
+  keys.add(charge);
   return r;
 }
 
@@ -416,7 +422,11 @@ export function sessionRaster(
   // reads its stand-ins meanwhile, and the raster says what a verdict would: the revision stays.
   // The living chart's soundings are not in it either: a raster reads which of them meet the
   // block (`adjustmentsMeeting`), and a kept one serves while those are the same.
-  const key = [
+  //
+  // The charge is the request alone: the block and its scoring. The failed reads and the load
+  // revision say which kept raster is still good, and earlier plans change both (a painting loads
+  // small depth blocks on the spot while a large one loads behind), so they stay out of it.
+  const charge = [
     x0,
     y0,
     cols,
@@ -426,13 +436,12 @@ export function sessionRaster(
     s.thresholdHigh,
     s.sigmaLeast,
     s.probability,
-    wl.degraded === undefined ? 0 : 1,
-    store.readFailures,
-    store.loadsBehind ? store.loadRevision : 0
+    wl.degraded === undefined ? 0 : 1
   ].join("|");
+  const key = [charge, store.readFailures, store.loadsBehind ? store.loadRevision : 0].join("|");
   const hit = keptRaster(index, key, bounds);
   if (hit) {
-    return chargedFor(hit, index, key, scope);
+    return chargedFor(hit, index, charge, scope);
   }
   const standIns = store.standInReads;
   const revision = store.adjustments.revision;
@@ -443,7 +452,7 @@ export function sessionRaster(
   if (store.standInReads === standIns) {
     keepRaster(index, key, { raster: out, revision, meets: new Set(meets) });
   }
-  return chargedFor({ ...out }, index, key, scope);
+  return chargedFor({ ...out }, index, charge, scope);
 }
 
 /** The flag of a verdict taken at a fallback water level (`verdictStatus`, route-check.ts). */

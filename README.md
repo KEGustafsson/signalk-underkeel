@@ -587,6 +587,14 @@ K server. A planner session checks a box or a single leg against this index, wat
 vessel with the route check's own scoring, inside the same request queue, and the API serves
 `/route-check` itself for the planner's final check. It is removed when the plugin stops.
 
+A session's raster block counts toward the planner's work limit. `session(params, signal, job,
+scope)` takes an object the planner keeps for one plan: a block a session of that scope read
+before on the same index, with the same cells and scoring, costs a query's fixed work, and any
+other read costs its painting's work. A planner that passes no scope (signalk-route-planner
+before its per-plan scope, KEGustafsson/signalk-route-planner#54) pays the painting on every
+read, so its plans do more work and can reach their work limit sooner. Run a
+signalk-route-planner release with the scope with this version.
+
 With `offload(job, signal)` (feature `offload`) a planner runs a function of its own in the
 plugin's request thread: `job.module` is required there and its export called with a planning
 API whose sessions run in the thread. The planner's search then leaves the server's thread. Each

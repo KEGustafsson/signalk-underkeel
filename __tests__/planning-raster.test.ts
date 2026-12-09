@@ -879,8 +879,32 @@ describe("a plan's raster work and the plans before it (property)", () => {
   const planArb = fc.array(sessionArb, { minLength: 1, maxLength: 3 });
   type Plan = { draft: number; reads: Read[] }[];
 
+  interface Block {
+    x0: number;
+    y0: number;
+    cols: number;
+    rows: number;
+  }
+  const blockOf = (b: Read): Block =>
+    b.far === undefined
+      ? blockAt(base, SPOTS[b.spot] as LonLat, b.side)
+      : { x0: b.far * 1024, y0: 0, cols: 1024, rows: 1024 };
+
   /** Each session's work, and each read's, of `plan` on `api` under `scope`. */
-  async function run(api: PlanningApiV1, index: ChartIndex, plan: Plan, scope?: object) {
+  async function run(api: PlanningApiV1, plan: Plan, scope?: object) {
+    return runBlocks(
+      api,
+      plan.map((s) => ({ draft: s.draft, blocks: s.reads.map(blockOf) })),
+      scope
+    );
+  }
+
+  /** Each session's work, and each read's, of sessions reading `blocks` on `api` under `scope`. */
+  async function runBlocks(
+    api: PlanningApiV1,
+    plan: { draft: number; blocks: Block[] }[],
+    scope?: object
+  ) {
     const out: number[][] = [];
     for (const s of plan) {
       const params = { departure: NOW, until: NOW + HOUR, speed: 3, draft: s.draft };
@@ -889,11 +913,7 @@ describe("a plan's raster work and the plans before it (property)", () => {
         NEVER,
         (session) => {
           const works: number[] = [];
-          for (const b of s.reads) {
-            const block =
-              b.far === undefined
-                ? blockAt(index, SPOTS[b.spot] as LonLat, b.side)
-                : { x0: b.far * 1024, y0: 0, cols: 1024, rows: 1024 };
+          for (const block of s.blocks) {
             works.push(session.raster(block.x0, block.y0, block.cols, block.rows).work);
           }
           works.push(session.work());
@@ -916,24 +936,103 @@ describe("a plan's raster work and the plans before it (property)", () => {
         const shared = { ...base };
         const api = apiOver(shared);
         for (const p of before) {
-          await run(api, shared, p, {});
+          await run(api, p, {});
         }
         // One read without a scope too, as a caller that gives none.
-        await run(api, shared, plan.slice(0, 1));
+        await run(api, plan.slice(0, 1));
         const spy = jest.spyOn(rasterKept, "keptRaster");
         let after: number[][];
         try {
-          after = await run(api, shared, plan, {});
+          after = await run(api, plan, {});
           kept += spy.mock.results.filter((x) => x.type === "return" && x.value).length;
         } finally {
           spy.mockRestore();
         }
         const fresh = { ...base };
-        expect(after).toEqual(await run(apiOver(fresh), fresh, plan, {}));
+        expect(after).toEqual(await run(apiOver(fresh), plan, {}));
       }),
       { numRuns: 40 }
     );
     // The plans after others were served blocks kept for them, not only painted.
     expect(kept).toBeGreaterThan(40);
+  });
+
+  describe("where a depth block loads behind", () => {
+    const FILE = serializePyramid(base.pyramid, { residentZoom: 15, blockZoom: 13 });
+    /** The fixture read block by block from a copy of its file, as `opts` says. */
+    const blocked = (opts: CacheOptions) => {
+      const pyramid = pyramidFromBuffer(Buffer.from(FILE), opts);
+      const cache = cacheOf(pyramid);
+      if (!cache) {
+        throw new Error("no cache");
+      }
+      return { index: { ...base, pyramid }, cache };
+    };
+    // The least syncBytes that reads every depth block on the spot; one byte less loads the
+    // largest behind, and the store's rasters are then kept by the load revision.
+    let lo = 0;
+    let hi = FILE.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (blocked({ budgetBytes: Infinity, syncBytes: mid }).cache.deferred) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    const OPTS: CacheOptions = { budgetBytes: Infinity, syncBytes: lo - 1 };
+    /** A block of 8 cells a side at the centre of each depth block a painting reads on the spot. */
+    const SMALL: Block[] = (() => {
+      const { cache } = blocked(OPTS);
+      const z = base.pyramid.leafZoom;
+      const n = 2 ** 13;
+      const side = 2 ** (z - 13);
+      const out: Block[] = [];
+      for (const key of cache.keys()) {
+        const block = {
+          x0: Math.floor(key / n) * side + side / 2 - 4,
+          y0: (key % n) * side + side / 2 - 4,
+          cols: 8,
+          rows: 8
+        };
+        const { index } = blocked(OPTS);
+        sessionRaster(index, input(), WINDOW, block);
+        if (!cacheOf(index.pyramid)?.unloaded(key)) {
+          out.push(block);
+        }
+      }
+      return out;
+    })();
+
+    test("the fixture has depth blocks a painting reads on the spot while one loads behind", () => {
+      const { index } = blocked(OPTS);
+      expect(index.pyramid.loadsBehind).toBe(true);
+      expect(SMALL.length).toBeGreaterThan(1);
+    });
+
+    test("a plan's work is the same after plans that loaded its depth blocks as on an index nothing read", async () => {
+      const sessionOf = fc.record({
+        draft: fc.constantFrom(1, 3.6),
+        blocks: fc.array(fc.nat(SMALL.length - 1), { minLength: 1, maxLength: 6 })
+      });
+      const plan = fc.array(sessionOf, { minLength: 1, maxLength: 3 });
+      const toBlocks = (p: { draft: number; blocks: number[] }[]) =>
+        p.map((s) => ({ draft: s.draft, blocks: s.blocks.map((k) => SMALL[k] as Block) }));
+      await fc.assert(
+        fc.asyncProperty(fc.array(plan, { maxLength: 3 }), plan, async (before, p) => {
+          const shared = blocked(OPTS).index;
+          const api = apiOver(shared);
+          for (const b of before) {
+            await runBlocks(api, toBlocks(b), {});
+          }
+          const after = await runBlocks(api, toBlocks(p), {});
+          expect(after).toEqual(await runBlocks(apiOver(blocked(OPTS).index), toBlocks(p), {}));
+        }),
+        {
+          numRuns: 40,
+          examples: [[[[{ draft: 1, blocks: [0] }]], [{ draft: 3.6, blocks: [0, 0] }]]]
+        }
+      );
+    });
   });
 });
