@@ -420,6 +420,8 @@ export function sessionRaster(
   // failed read is in it: from then on a query reads that depth block's stand-ins, so every
   // block kept before is painted again. Where a depth block loads behind the query, a verdict
   // reads its stand-ins meanwhile, and the raster says what a verdict would: the revision stays.
+  // A planning session reads every depth block on the spot (`sessionFor`), so a raster it asks
+  // reads a stand-in only where a read failed.
   // The living chart's soundings are not in it either: a raster reads which of them meet the
   // block (`adjustmentsMeeting`), and a kept one serves while those are the same.
   //

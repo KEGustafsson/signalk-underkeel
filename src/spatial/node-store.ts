@@ -14,6 +14,7 @@ import type { BlockSource, StandIn } from "./block-source";
 import { AdjustmentMap } from "./adjustment-map";
 import type { ChartPosition, NodeFacts, NodeValues } from "./node-values";
 import { clearFacts, FLAGS, NO_DATA, surveyOnly } from "./node-values";
+import { readingOnTheSpot } from "./on-the-spot";
 
 export type { BlockSource, StandIn } from "./block-source";
 export { AdjustmentMap } from "./adjustment-map";
@@ -492,6 +493,15 @@ export class NodeStore {
   reachesUnloaded(z: number, x: number, y: number): boolean {
     const s = this.source;
     return s !== undefined && z < s.cutZoom && s.unloadedUnder(z, x, y);
+  }
+
+  /**
+   * `read()`, with every block it reaches read where it is reached, however large: its answer
+   * and its visits are the store held whole's, whichever blocks were loaded before. Only a
+   * block whose read failed reads as its stand-ins. For a store held whole, `read()`.
+   */
+  readingOnTheSpot<T>(read: () => T): T {
+    return this.source ? readingOnTheSpot(this.source, read) : read();
   }
 
   /** The stored tiles at zoom z with keys in [lo, hi) as [key, nodeIndex], in key order. */

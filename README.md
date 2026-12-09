@@ -590,7 +590,9 @@ vessel with the route check's own scoring, inside the same request queue, and th
 A session's raster block counts toward the planner's work limit. `session(params, signal, job,
 scope)` takes an object the planner keeps for one plan: a block a session of that scope read
 before on the same index, with the same cells and scoring, costs a query's fixed work, and any
-other read costs its painting's work. A planner that passes no scope (signalk-route-planner
+other read costs its painting's work. A session's queries read every depth block where they
+reach it, however large, so their answers and work are the chart's whichever blocks were
+loaded before. A planner that passes no scope (signalk-route-planner
 before its per-plan scope, KEGustafsson/signalk-route-planner#54) pays the painting on every
 read, so its plans do more work and can reach their work limit sooner. Run a
 signalk-route-planner release with the scope with this version.

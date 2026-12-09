@@ -66,6 +66,13 @@ All notable changes to signalk-underkeel are documented here.
   scoring pays the painting again. Which depth blocks earlier plans loaded or dropped does not
   count. The kept blocks still save the time. The request thread charges the same, so its
   sessions' work equals the server's thread's.
+- A planning session's box, leg, raster and object queries read every depth block where they
+  reach it, as the request thread does. On the server's thread a block compressed to over
+  256 kB loaded behind the query, which read its stand-ins until then, so the same query did
+  less work and read `unverified` on an index nothing had loaded, and the chart's answer once an
+  earlier plan or the vessel's look-ahead had loaded the block. A block whose read failed still
+  reads as its stand-ins. Such a block keeps the server's thread a few milliseconds the first
+  time a session reaches it; none of the Open Data Charts indexes tried has one.
 - A planner that passes no scope (signalk-route-planner before its per-plan scope,
   KEGustafsson/signalk-route-planner#54) is charged each block's painting on every read, kept or
   not, where a kept block cost it 32 units before. Its plans do more work and can reach their

@@ -981,56 +981,127 @@ describe("a plan's raster work and the plans before it (property)", () => {
       }
     }
     const OPTS: CacheOptions = { budgetBytes: Infinity, syncBytes: lo - 1 };
-    /** A block of 8 cells a side at the centre of each depth block a painting reads on the spot. */
-    const SMALL: Block[] = (() => {
-      const { cache } = blocked(OPTS);
-      const z = base.pyramid.leafZoom;
+    const KEYS = blocked(OPTS).cache.keys();
+    /** A block of 8 cells a side at the centre of each depth block. */
+    const SPOT: Block[] = KEYS.map((key) => {
       const n = 2 ** 13;
-      const side = 2 ** (z - 13);
-      const out: Block[] = [];
-      for (const key of cache.keys()) {
-        const block = {
-          x0: Math.floor(key / n) * side + side / 2 - 4,
-          y0: (key % n) * side + side / 2 - 4,
-          cols: 8,
-          rows: 8
-        };
-        const { index } = blocked(OPTS);
-        sessionRaster(index, input(), WINDOW, block);
-        if (!cacheOf(index.pyramid)?.unloaded(key)) {
-          out.push(block);
+      const side = 2 ** (base.pyramid.leafZoom - 13);
+      const x0 = Math.floor(key / n) * side + side / 2 - 4;
+      return { x0, y0: (key % n) * side + side / 2 - 4, cols: 8, rows: 8 };
+    });
+    /** The south-west and north-east corners of `b`. */
+    const cornersOf = (b: Block): [LonLat, LonLat] => {
+      const z = base.pyramid.leafZoom;
+      const nw = tileRect(z, b.x0, b.y0);
+      const se = tileRect(z, b.x0 + b.cols - 1, b.y0 + b.rows - 1);
+      return [fromMercator(nw.minX, se.minY), fromMercator(se.maxX, nw.maxY)];
+    };
+    /** Whether a raster painted at spot `k` of a fresh index reads its depth block on the spot. */
+    const onTheSpot = (k: number): boolean => {
+      const { index, cache } = blocked(OPTS);
+      sessionRaster(index, input(), WINDOW, SPOT[k] as Block);
+      return !cache.unloaded(KEYS[k] as number);
+    };
+    const BEHIND = SPOT.flatMap((_, k) => (onTheSpot(k) ? [] : [k]));
+
+    /** A session's query: a raster block, a box or a leg over one of SPOT. */
+    interface Ask {
+      kind: "raster" | "box" | "leg";
+      spot: number;
+    }
+    type Asked = { draft: number; asks: Ask[] }[];
+
+    /** Each query's work, and each session's, of `plan` on `api` under `scope`. */
+    async function asked(api: PlanningApiV1, plan: Asked, scope: object) {
+      const out: number[][] = [];
+      for (const s of plan) {
+        const params = { departure: NOW, until: NOW + HOUR, speed: 3, draft: s.draft };
+        const r = await api.session(
+          params,
+          NEVER,
+          (session) => {
+            const works: number[] = [];
+            for (const a of s.asks) {
+              const b = SPOT[a.spot] as Block;
+              const [sw, ne] = cornersOf(b);
+              const before = session.work();
+              if (a.kind === "raster") {
+                session.raster(b.x0, b.y0, b.cols, b.rows);
+              } else if (a.kind === "box") {
+                session.box(sw, ne);
+              } else {
+                session.segment(sw, ne);
+              }
+              works.push(session.work() - before);
+            }
+            works.push(session.work());
+            return Promise.resolve(works);
+          },
+          scope
+        );
+        if (!r.ok) {
+          throw new Error(r.error);
         }
+        out.push(r.value);
       }
       return out;
-    })();
+    }
 
-    test("the fixture has depth blocks a painting reads on the spot while one loads behind", () => {
-      const { index } = blocked(OPTS);
-      expect(index.pyramid.loadsBehind).toBe(true);
-      expect(SMALL.length).toBeGreaterThan(1);
+    test("the fixture has a depth block that loads behind and others read on the spot", () => {
+      expect(blocked(OPTS).index.pyramid.loadsBehind).toBe(true);
+      expect(BEHIND.length).toBeGreaterThan(0);
+      expect(SPOT.length - BEHIND.length).toBeGreaterThan(1);
     });
 
-    test("a plan's work is the same after plans that loaded its depth blocks as on an index nothing read", async () => {
+    test("a plan's work is the same after plans and loads on the index as on an index nothing read", async () => {
+      const askOf = fc.record({
+        kind: fc.constantFrom("raster" as const, "box" as const, "leg" as const),
+        spot: fc.nat(SPOT.length - 1)
+      });
       const sessionOf = fc.record({
         draft: fc.constantFrom(1, 3.6),
-        blocks: fc.array(fc.nat(SMALL.length - 1), { minLength: 1, maxLength: 6 })
+        asks: fc.array(askOf, { minLength: 1, maxLength: 6 })
       });
       const plan = fc.array(sessionOf, { minLength: 1, maxLength: 3 });
-      const toBlocks = (p: { draft: number; blocks: number[] }[]) =>
-        p.map((s) => ({ draft: s.draft, blocks: s.blocks.map((k) => SMALL[k] as Block) }));
+      const behind = BEHIND[0] as number;
       await fc.assert(
-        fc.asyncProperty(fc.array(plan, { maxLength: 3 }), plan, async (before, p) => {
-          const shared = blocked(OPTS).index;
-          const api = apiOver(shared);
-          for (const b of before) {
-            await runBlocks(api, toBlocks(b), {});
+        fc.asyncProperty(
+          fc.array(plan, { maxLength: 3 }),
+          // Depth blocks loaded off the event loop before the plan: by the plans before, by the
+          // blocks kept near the vessel, by any query that reached them.
+          fc.array(fc.nat(KEYS.length - 1), { maxLength: 3 }),
+          plan,
+          async (before, loads, p) => {
+            const { index: shared, cache } = blocked(OPTS);
+            const api = apiOver(shared);
+            for (const b of before) {
+              await asked(api, b, {});
+            }
+            await Promise.all(loads.map((k) => cache.load(KEYS[k] as number)));
+            const after = await asked(api, p, {});
+            expect(after).toEqual(await asked(apiOver(blocked(OPTS).index), p, {}));
           }
-          const after = await runBlocks(api, toBlocks(p), {});
-          expect(after).toEqual(await runBlocks(apiOver(blocked(OPTS).index), toBlocks(p), {}));
-        }),
+        ),
         {
-          numRuns: 40,
-          examples: [[[[{ draft: 1, blocks: [0] }]], [{ draft: 3.6, blocks: [0, 0] }]]]
+          numRuns: 60,
+          examples: [
+            [[], [behind], [{ draft: 1, asks: [{ kind: "raster", spot: behind }] }]],
+            [[], [behind], [{ draft: 1, asks: [{ kind: "box", spot: behind }] }]],
+            [[], [behind], [{ draft: 1, asks: [{ kind: "leg", spot: behind }] }]],
+            [
+              [[{ draft: 1, asks: [{ kind: "raster", spot: 0 }] }]],
+              [],
+              [
+                {
+                  draft: 3.6,
+                  asks: [
+                    { kind: "raster", spot: 0 },
+                    { kind: "raster", spot: 0 }
+                  ]
+                }
+              ]
+            ]
+          ]
         }
       );
     });

@@ -73,6 +73,10 @@ export function sessionFor(
   const halfWidth = input.xteLimit + input.hullBuffer;
   const whole: Window = { start: p.departure, end: p.until };
   let work = 0;
+  // Every depth block a query reaches is read there, however large, as the request thread reads
+  // them: a query's answer and work are the chart's, never which blocks earlier plans, the
+  // vessel's look-ahead or another query had loaded (decision, 2026-12-09).
+  const now = <T>(read: () => T): T => index.pyramid.readingOnTheSpot(read);
   return {
     halfWidth,
     box(sw, ne, asked) {
@@ -81,7 +85,7 @@ export function sessionFor(
       if (areaKm2(ring) > MAX_BOX_KM2) {
         throw new RangeError(`box over ${MAX_BOX_KM2} km² with its buffer`);
       }
-      const v = heldBox(index, input, ring, p.speed, window);
+      const v = now(() => heldBox(index, input, ring, p.speed, window));
       work += v.work;
       return { status: v.status, risk: v.risk, flags: v.flags, worst: v.worst };
     },
@@ -100,7 +104,7 @@ export function sessionFor(
         // The leg's clearances at the window's highest water, whatever its arrival time.
         ...(high && { highWater: () => high(window.start, window.end, [a, b]) })
       };
-      const c = checkLeg(index, leg, 0, window.start);
+      const c = now(() => checkLeg(index, leg, 0, window.start));
       work += c.work;
       return {
         status: c.leg.status,
@@ -110,10 +114,10 @@ export function sessionFor(
       };
     },
     objects: (sw, ne) =>
-      sessionObjects(index, src.ownTracks?.() ?? [], sw, ne, (at) => level(whole, at)),
+      now(() => sessionObjects(index, src.ownTracks?.() ?? [], sw, ne, (at) => level(whole, at))),
     rasterZoom: index.pyramid.leafZoom,
     raster(x0, y0, cols, rows) {
-      const r = sessionRaster(index, input, whole, { x0, y0, cols, rows }, scope);
+      const r = now(() => sessionRaster(index, input, whole, { x0, y0, cols, rows }, scope));
       work += r.work;
       return r;
     },

@@ -5,6 +5,7 @@ import type { BlockReader } from "./block-reader";
 import { fileLost, transientReadError } from "./block-reader";
 import type { BlockSource, NodeColumns, NodeFacts, NodeValues, StandIn } from "./node-store";
 import { NO_DATA, NodeStore, noFacts } from "./node-store";
+import { onTheSpot } from "./on-the-spot";
 import type { BlockEntry, Summary } from "./pyramid-blocks";
 import { BYTES_PER_NODE, columnsOn, inflate, inflateSync } from "./pyramid-blocks";
 
@@ -151,13 +152,7 @@ export class BlockCache implements BlockSource {
   }
 
   changedSince(revision: number): number[] {
-    const out: number[] = [];
-    for (const [key, at] of this.changed) {
-      if (at > revision) {
-        out.push(key);
-      }
-    }
-    return out;
+    return [...this.changed].filter(([, at]) => at > revision).map(([key]) => key);
   }
 
   /** Blocks in the file. */
@@ -178,18 +173,23 @@ export class BlockCache implements BlockSource {
     return this.table.has(key) && !this.loaded.has(key);
   }
 
+  /** Whether a walk reaching block `key` reads its stand-ins: see `BlockSource.unloadedUnder`. */
+  private readsStandIn(key: number): boolean {
+    return this.unloaded(key) && (!onTheSpot(this) || this.waiting(key));
+  }
+
   unloadedUnder(z: number, x: number, y: number): boolean {
     if (this.loaded.size === this.table.size) {
       return false;
     }
     if (z >= this.blockZoom) {
-      return this.unloaded(this.keyOf(z, x, y));
+      return this.readsStandIn(this.keyOf(z, x, y));
     }
     const n = 2 ** (this.blockZoom - z);
     for (const key of this.table.keys()) {
       const bx = Math.floor(key / this.side) - x * n;
       const by = (key % this.side) - y * n;
-      if (bx >= 0 && bx < n && by >= 0 && by < n && !this.loaded.has(key)) {
+      if (bx >= 0 && bx < n && by >= 0 && by < n && this.readsStandIn(key)) {
         return true;
       }
     }
@@ -340,7 +340,7 @@ export class BlockCache implements BlockSource {
     if (e === undefined || this.waiting(key)) {
       return undefined;
     }
-    if (e.bytes > this.opts.syncBytes) {
+    if (e.bytes > this.opts.syncBytes && !onTheSpot(this)) {
       void this.load(key);
       return undefined;
     }

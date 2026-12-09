@@ -2069,8 +2069,9 @@ out of the key it cost 4.66 M for the same route and loaded none. Now:
   what the file said when it was painted, where the revision in the key had it painted again
   as soon as the depth block was dropped. A leg passed on it is still held to the route check
   of the route offered, which reads the depth blocks themselves;
-- where a depth block loads behind the query (one over 256 kB on the server's thread), a verdict
-  reads its stand-ins until it has loaded, and the revision stays in the key as before, so a
+- where a depth block loads behind the query (one over 256 kB on the server's thread, asked
+  outside a planning session, which reads it on the spot: "A session's queries read their depth
+  blocks on the spot", below), a verdict reads its stand-ins until it has loaded, and the revision stays in the key as before, so a
   raster there never passes a cell a verdict asked at that moment would not.
 
 Tests (`planning-raster.test.ts`): a property over rasters asked with depth blocks loaded and
@@ -2109,10 +2110,43 @@ Data Charts indexes, each planned shortest and along the lines, the last plan of
 plans of sessions reading blocks at random, some off the chart at 2 MiB each so the 32 MiB drops
 some, asks a plan after up to three others on one index and on a copy nothing was read from, and
 requires the same work for every read and every session, and a second one does the same over the
-fixture read block by block with its largest block loading behind, the plans before loading the
-small blocks a plan reads (`planning-raster.test.ts`); a hosted
+fixture read block by block with its largest block loading behind (below,
+`planning-raster.test.ts`); a hosted
 job's sessions of one scope are charged as the server's thread charges them
 (`planning-offload.test.ts`).
+
+**A session's queries read their depth blocks on the spot** (decision, 2026-12-09). With the
+charge kept apart from the kept rasters, one dependence was left. On the server's thread a depth
+block compressed to over 256 kB loads behind the query, which reads its stand-ins until it has
+loaded. A raster, box or leg there visits the stand-in alone on an index nothing had loaded, and
+the subtree once an earlier plan, the vessel's look-ahead (`block-keeper.ts`) or any query had
+loaded the block: on the test fixture 40 against 82 units for a raster, 80 against 216 for a box
+and 93 against 154 for a leg. Its verdict differed too, `unverified` on the stand-in against the
+chart's.
+
+A cost that does not read the block was looked at and not taken. A query's work is the nodes its
+walk visits, and which nodes a raster, a footprint or a leg reaches under a zoom-15 tile is in
+the block alone. The block table holds each block's node count, so a cost from it, or from the
+cells a raster paints, would be right on average and wrong for each query, and would change
+every work figure and the work limit's calibration. Subtree counts per zoom-15 tile stored in the
+file would still be an estimate where a query covers part of a tile, and would need every index
+rebuilt.
+
+Instead a session's queries (`box`, `segment`, `raster`, `objects`) read every depth block where
+they reach it, whatever its size (`NodeStore.readingOnTheSpot`), as the request thread does
+(`THREAD_CACHE`). Their answers and their visits are the chart's, and a session counts the same
+work on either thread. Only a block whose read failed reads as its stand-ins there, and a walk
+descends it as before (`reachesUnloaded`, invariant 3). The cost is the server's thread waiting
+while such a block is read: 3.4 to 9.6 ms for blocks of 94 to 124 kB compressed on the ARM host
+of the trials, once per block while it stays within the 32 MiB. None of the four Open Data Charts
+indexes of the stored routes has a block over 256 kB (the largest 124 kB), so their plans read
+as before and do the same work. The route check of the route offered still reads stand-ins where
+a block loads behind: never safer than the loaded answer (invariant 2), and not in the
+planner's work. Tests: the second property above asks rasters, boxes and legs over each depth
+block of the fixture, its largest loading behind, with blocks loaded behind between the plans
+before and the plan
+(`planning-raster.test.ts`); a walk reading on the spot answers as the store held whole, and one
+over a block set aside reads its stand-ins (`block-cache.test.ts`).
 
 **Corridors and the depth survey** (features `corridor` and `survey`). A trip longer than a
 planning box holds, 50 nm across the archipelago for one, is planned in a corridor. The planner
