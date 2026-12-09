@@ -58,14 +58,17 @@ export function windowIn(asked: Window | undefined, whole: Window): Window {
 
 /**
  * A session over `index`; its verdicts hold for every instant in the window of `p`. `pause`
- * yields to the event loop and rejects once the request is aborted.
+ * yields to the event loop and rejects once the request is aborted. `scope` is the caller's
+ * (`PlanningApiV1.session`): the raster blocks it was charged for are charged a query's fixed
+ * work (`sessionRaster`).
  */
 export function sessionFor(
   src: SessionSources,
   index: ChartIndex,
   input: RouteCheckInput,
   p: SessionParams,
-  pause: () => Promise<void>
+  pause: () => Promise<void>,
+  scope?: object
 ): Session {
   const halfWidth = input.xteLimit + input.hullBuffer;
   const whole: Window = { start: p.departure, end: p.until };
@@ -110,7 +113,7 @@ export function sessionFor(
       sessionObjects(index, src.ownTracks?.() ?? [], sw, ne, (at) => level(whole, at)),
     rasterZoom: index.pyramid.leafZoom,
     raster(x0, y0, cols, rows) {
-      const r = sessionRaster(index, input, whole, { x0, y0, cols, rows });
+      const r = sessionRaster(index, input, whole, { x0, y0, cols, rows }, scope);
       work += r.work;
       return r;
     },

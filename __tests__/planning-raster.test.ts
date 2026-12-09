@@ -13,6 +13,7 @@ import type { PlanningApiV1, Session } from "../src/planning-api";
 import { FEATURES, planningApi } from "../src/planning-api";
 import type { Raster } from "../src/planning-raster";
 import { MAX_RASTER_CELLS, RASTER, RASTER_STATUS, sessionRaster } from "../src/planning-raster";
+import * as rasterKept from "../src/planning-raster-kept";
 import type { RouteServiceDeps } from "../src/route-service";
 import { RequestQueue } from "../src/route-service";
 import type { CellInfo } from "../src/ingest/cells";
@@ -64,6 +65,21 @@ function blockAt(index: ChartIndex, p: LonLat, side: number) {
   const [mx, my] = toMercator(p[0], p[1]);
   const t = tileAt(z, mx, my);
   return { x0: t.x - side / 2, y0: t.y - side / 2, cols: side, rows: side };
+}
+
+/**
+ * The raster `paint` gets, and whether it was served from the blocks kept for the index
+ * (`keptRaster` answered it) rather than painted. Its work does not tell: a kept block states
+ * the work its painting did.
+ */
+function read(paint: () => Raster): { r: Raster; kept: boolean } {
+  const spy = jest.spyOn(rasterKept, "keptRaster");
+  try {
+    const r = paint();
+    return { r, kept: spy.mock.results.some((x) => x.type === "return" && x.value !== undefined) };
+  } finally {
+    spy.mockRestore();
+  }
 }
 
 const statusOf = (r: Raster, k: number): string =>
@@ -238,32 +254,53 @@ describe("sessionRaster", () => {
     expect(asks(sessionRaster(index, input(), WINDOW, b))).toBe(0);
   });
 
-  test("a block painted is kept: asked again it costs one query's fixed work", () => {
+  test("a block painted is kept: asked again it is the same raster, stating its painting's work", () => {
     const b = blockAt(index, [22.03, 60.012], 64);
     const fresh = { ...index };
-    const first = sessionRaster(fresh, input(), WINDOW, b);
-    expect(first.work).toBeGreaterThan(QUERY_WORK);
-    const again = sessionRaster(fresh, input(), WINDOW, b);
-    expect(again.work).toBe(QUERY_WORK);
-    expect(again.cells).toBe(first.cells);
+    const first = read(() => sessionRaster(fresh, input(), WINDOW, b));
+    expect(first.kept).toBe(false);
+    expect(first.r.work).toBeGreaterThan(QUERY_WORK);
+    const again = read(() => sessionRaster(fresh, input(), WINDOW, b));
+    expect(again.kept).toBe(true);
+    expect(again.r.cells).toBe(first.r.cells);
+    expect(again.r.work).toBe(first.r.work);
     // Another draft is another raster.
-    const deeper = sessionRaster(fresh, input({ vessel: { ...VESSEL, draft: 1 } }), WINDOW, b);
-    expect(deeper.work).toBeGreaterThan(QUERY_WORK);
-    expect(deeper.cells).not.toBe(first.cells);
+    const deeper = read(() =>
+      sessionRaster(fresh, input({ vessel: { ...VESSEL, draft: 1 } }), WINDOW, b)
+    );
+    expect(deeper.kept).toBe(false);
+    expect(deeper.r.cells).not.toBe(first.r.cells);
+  });
+
+  test("a scope is charged a block's painting once, on each index, kept or not", () => {
+    const b = blockAt(index, [22.03, 60.012], 64);
+    const fresh = { ...index };
+    const plan = {};
+    const painted = sessionRaster(fresh, input(), WINDOW, b, plan).work;
+    expect(painted).toBeGreaterThan(QUERY_WORK);
+    // Read again in the scope: a query's fixed work.
+    expect(sessionRaster(fresh, input(), WINDOW, b, plan).work).toBe(QUERY_WORK);
+    // Another scope, the block kept: its painting's work, as if nothing had read it.
+    expect(sessionRaster(fresh, input(), WINDOW, b, {}).work).toBe(painted);
+    // The scope on another index: painted there.
+    expect(sessionRaster({ ...index }, input(), WINDOW, b, plan).work).toBe(painted);
+    // Another scoring is another block.
+    const deeper = input({ vessel: { ...VESSEL, draft: 1 } });
+    expect(sessionRaster(fresh, deeper, WINDOW, b, plan).work).toBeGreaterThan(QUERY_WORK);
   });
 
   test("the largest blocks are kept to 32 MiB an index, the least lately read dropped first", () => {
     const fresh = { ...index };
     // Off the charts, each a single fill: 1024 cells a side, 2 MiB with its flags.
     const block = (k: number) => ({ x0: k * 1024, y0: 0, cols: 1024, rows: 1024 });
-    const paint = (k: number) => sessionRaster(fresh, input(), WINDOW, block(k)).work;
+    const kept = (k: number) => read(() => sessionRaster(fresh, input(), WINDOW, block(k))).kept;
     for (let k = 0; k < 16; k++) {
-      expect(paint(k)).toBeGreaterThan(QUERY_WORK);
+      expect(kept(k)).toBe(false);
     }
-    expect(paint(0)).toBe(QUERY_WORK);
-    paint(16);
-    expect(paint(0)).toBe(QUERY_WORK);
-    expect(paint(1)).toBeGreaterThan(QUERY_WORK);
+    expect(kept(0)).toBe(true);
+    kept(16);
+    expect(kept(0)).toBe(true);
+    expect(kept(1)).toBe(false);
   });
 
   test("a block that is empty, too large or off the tile grid is refused", () => {
@@ -297,16 +334,15 @@ describe("a raster kept and the living chart's soundings", () => {
     expect(store.adjustZoom).toBe(store.leafZoom);
     const kept = { ...base };
     const first = sessionRaster(kept, input(), WINDOW, b);
-    expect(first.work).toBeGreaterThan(QUERY_WORK);
     // Two cells off the block: it does not meet it.
     store.adjustments.set(keyAt(-2, 3), sounding);
-    const off = sessionRaster(kept, input(), WINDOW, b);
-    expect(off.work).toBe(QUERY_WORK);
-    expect(off.cells).toBe(first.cells);
+    const off = read(() => sessionRaster(kept, input(), WINDOW, b));
+    expect(off.kept).toBe(true);
+    expect(off.r.cells).toBe(first.cells);
     // The cell beside it meets it at the edge: those cells ask the exact check.
     store.adjustments.set(keyAt(-1, 3), sounding);
-    const edge = sessionRaster(kept, input(), WINDOW, b);
-    expect(edge.work).toBeGreaterThan(QUERY_WORK);
+    const { r: edge, kept: edgeKept } = read(() => sessionRaster(kept, input(), WINDOW, b));
+    expect(edgeKept).toBe(false);
     expect(same(edge, sessionRaster({ ...base }, input(), WINDOW, b))).toBe(true);
     expect(same(edge, first)).toBe(false);
     // Another value at a cell it met: still where it was.
@@ -314,8 +350,8 @@ describe("a raster kept and the living chart's soundings", () => {
     expect(sessionRaster(kept, input(), WINDOW, b).cells).toBe(edge.cells);
     // Cleared, the map logs nothing from before: the cells that meet it are compared whole.
     store.adjustments.clear();
-    const cleared = sessionRaster(kept, input(), WINDOW, b);
-    expect(cleared.work).toBeGreaterThan(QUERY_WORK);
+    const { r: cleared, kept: clearedKept } = read(() => sessionRaster(kept, input(), WINDOW, b));
+    expect(clearedKept).toBe(false);
     expect(same(cleared, first)).toBe(true);
     store.adjustments.set(keyAt(-2, 3), sounding);
     store.adjustments.clear();
@@ -325,8 +361,8 @@ describe("a raster kept and the living chart's soundings", () => {
     const one = sessionRaster(kept, input(), WINDOW, b);
     store.adjustments.clear();
     store.adjustments.set(keyAt(SIDE, 8), sounding);
-    const other = sessionRaster(kept, input(), WINDOW, b);
-    expect(other.work).toBeGreaterThan(QUERY_WORK);
+    const { r: other, kept: otherKept } = read(() => sessionRaster(kept, input(), WINDOW, b));
+    expect(otherKept).toBe(false);
     expect(same(other, one)).toBe(false);
   });
 
@@ -373,8 +409,8 @@ describe("a raster kept and the living chart's soundings", () => {
           }
           // Asked after some changes only, so a clear and the writes after it are read at once.
           if (c.look || c === changes[changes.length - 1]) {
-            const got = sessionRaster(kept, input(), WINDOW, b);
-            served += got.work === QUERY_WORK ? 1 : 0;
+            const { r: got, kept: wasKept } = read(() => sessionRaster(kept, input(), WINDOW, b));
+            served += wasKept ? 1 : 0;
             if (!same(got, sessionRaster({ ...base }, input(), WINDOW, b))) {
               return false;
             }
@@ -434,14 +470,13 @@ describe("a raster kept and the depth blocks loaded", () => {
     // As the request thread reads: every block on the spot. 1 byte holds none past the turn.
     const { index, cache } = blocked({ budgetBytes: 1, syncBytes: Infinity });
     const first = sessionRaster(index, at(3.6), WINDOW, spot(0));
-    expect(first.work).toBeGreaterThan(QUERY_WORK);
     expect(cache.count).toBeGreaterThan(0);
     const revision = index.pyramid.loadRevision;
     cache.trim();
     expect(cache.count).toBe(0);
     expect(index.pyramid.loadRevision).toBeGreaterThan(revision);
-    const again = sessionRaster(index, at(3.6), WINDOW, spot(0));
-    expect(again.work).toBe(QUERY_WORK);
+    const { r: again, kept } = read(() => sessionRaster(index, at(3.6), WINDOW, spot(0)));
+    expect(kept).toBe(true);
     expect(again.cells).toBe(first.cells);
     // No block was read for it, and it is the raster of the loaded blocks.
     expect(cache.count).toBe(0);
@@ -458,12 +493,12 @@ describe("a raster kept and the depth blocks loaded", () => {
     expect(differing(first, ref, true)).toBe(0);
     expect(differing(first, ref, false)).toBeGreaterThan(0);
     await Promise.all(cache.keys().map((key) => cache.load(key)));
-    const second = sessionRaster(index, at(3.6), WINDOW, spot(0));
-    expect(second.work).toBeGreaterThan(QUERY_WORK);
-    expect(differing(second, ref, false)).toBe(0);
-    const third = sessionRaster(index, at(3.6), WINDOW, spot(0));
-    expect(third.work).toBe(QUERY_WORK);
-    expect(third.cells).toBe(second.cells);
+    const second = read(() => sessionRaster(index, at(3.6), WINDOW, spot(0)));
+    expect(second.kept).toBe(false);
+    expect(differing(second.r, ref, false)).toBe(0);
+    const third = read(() => sessionRaster(index, at(3.6), WINDOW, spot(0)));
+    expect(third.kept).toBe(true);
+    expect(third.r.cells).toBe(second.r.cells);
   });
 
   test("where depth blocks load behind the query, a block kept is not read once one was dropped", () => {
@@ -472,11 +507,11 @@ describe("a raster kept and the depth blocks loaded", () => {
     cache.loadAll();
     const first = sessionRaster(index, at(3.6), WINDOW, spot(0));
     expect(differing(first, ref, false)).toBe(0);
-    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBe(QUERY_WORK);
+    expect(read(() => sessionRaster(index, at(3.6), WINDOW, spot(0))).kept).toBe(true);
     cache.trim();
     // As a verdict asked now reads: the stand-ins, and the blocks are on their way.
-    const after = sessionRaster(index, at(3.6), WINDOW, spot(0));
-    expect(after.work).toBeGreaterThan(QUERY_WORK);
+    const { r: after, kept } = read(() => sessionRaster(index, at(3.6), WINDOW, spot(0)));
+    expect(kept).toBe(false);
     expect(differing(after, ref, true)).toBe(0);
     expect(differing(after, ref, false)).toBeGreaterThan(0);
   });
@@ -484,24 +519,26 @@ describe("a raster kept and the depth blocks loaded", () => {
   test("a failed block read drops the blocks kept: they are painted again, over its stand-ins", () => {
     const { index, cache, file } = blocked({ budgetBytes: 1, syncBytes: Infinity });
     const ref = loaded(0);
-    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBeGreaterThan(QUERY_WORK);
-    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBe(QUERY_WORK);
+    const kept = (draft: number): boolean =>
+      read(() => sessionRaster(index, at(draft), WINDOW, spot(0))).kept;
+    expect(kept(3.6)).toBe(false);
+    expect(kept(3.6)).toBe(true);
     // The blocks dropped, and the file's second half, which holds blocks alone, damaged.
     cache.trim();
     file.fill(0xff, file.length >> 1);
     // A read that throws to its caller sets no block aside; a query that reaches one does.
     expect(() => cache.loadAll()).toThrow();
     expect(index.pyramid.readFailures).toBe(0);
-    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBe(QUERY_WORK);
+    expect(kept(3.6)).toBe(true);
     sessionRaster(index, at(1), WINDOW, spot(0));
     expect(index.pyramid.readFailures).toBeGreaterThan(0);
     expect(cache.failed.size).toBeGreaterThan(0);
-    const after = sessionRaster(index, at(3.6), WINDOW, spot(0));
-    expect(after.work).toBeGreaterThan(QUERY_WORK);
-    expect(differing(after, ref, true)).toBe(0);
-    expect(differing(after, ref, false)).toBeGreaterThan(0);
+    const after = read(() => sessionRaster(index, at(3.6), WINDOW, spot(0)));
+    expect(after.kept).toBe(false);
+    expect(differing(after.r, ref, true)).toBe(0);
+    expect(differing(after.r, ref, false)).toBeGreaterThan(0);
     // Over stand-ins it is not kept either.
-    expect(sessionRaster(index, at(3.6), WINDOW, spot(0)).work).toBeGreaterThan(QUERY_WORK);
+    expect(kept(3.6)).toBe(false);
   });
 
   test("a read off the event loop that fails after a query loaded its block sets nothing aside", async () => {
@@ -578,9 +615,10 @@ describe("a raster kept and the depth blocks loaded", () => {
             } else if (o.t === "load") {
               await cache.load(keys[o.block % keys.length] as number);
             } else {
-              const r = sessionRaster(index, at(DRAFTS[o.draft] as number), WINDOW, spot(o.spot));
+              const { r, kept } = read(() =>
+                sessionRaster(index, at(DRAFTS[o.draft] as number), WINDOW, spot(o.spot))
+              );
               const ref = refOf(o.spot, o.draft);
-              const kept = r.work === QUERY_WORK;
               if (differing(r, ref, !exact && !kept) > 0) {
                 wrong.push(`op ${n}${kept ? " (kept)" : ""}`);
               }
@@ -795,5 +833,107 @@ describe("the raster and a leg's verdict (property)", () => {
     expect(wrong.slice(0, 2)).toEqual([]);
     expect(counts.passed).toBeGreaterThan(40);
     expect(counts.failed).toBeGreaterThan(20);
+  });
+});
+
+describe("a plan's raster work and the plans before it (property)", () => {
+  const base = fixtureIndex();
+  const NEVER = new AbortController().signal;
+  const SPOTS: LonLat[] = [ROCK, BANK, [22.03, 60.012], [22.005, 60.0]];
+  /** A session's planning API over its own copy of the fixture: nothing kept for it yet. */
+  const apiOver = (index: ChartIndex): PlanningApiV1 =>
+    planningApi(
+      () => ({
+        index,
+        indexReason: undefined,
+        config: parseConfig({}),
+        vessel: () => VESSEL,
+        waterLevel: () => ({ h: 0, sigma: 0.3, source: "chart-datum" }),
+        highWater: () => ({ h: 0, sigma: 0.3, source: "chart-datum" }),
+        getRoute: () => Promise.reject(new Error("no routes")),
+        now: () => NOW,
+        queue: new RequestQueue()
+      }),
+      "test"
+    );
+
+  /**
+   * A block read: at one of SPOTS, or with `far` one of the off-chart blocks of 1024 cells a
+   * side (2 MiB each with its flags), 17 of which pass the 32 MiB kept for an index.
+   */
+  interface Read {
+    spot: number;
+    side: number;
+    far: number | undefined;
+  }
+  const readArb: fc.Arbitrary<Read> = fc.record({
+    spot: fc.nat(SPOTS.length - 1),
+    side: fc.constantFrom(8, 64, 256),
+    far: fc.option(fc.nat(19), { nil: undefined })
+  });
+  /** A session: its draft, and the blocks it reads. */
+  const sessionArb = fc.record({
+    draft: fc.constantFrom(1, 3.6),
+    reads: fc.array(readArb, { minLength: 1, maxLength: 8 })
+  });
+  const planArb = fc.array(sessionArb, { minLength: 1, maxLength: 3 });
+  type Plan = { draft: number; reads: Read[] }[];
+
+  /** Each session's work, and each read's, of `plan` on `api` under `scope`. */
+  async function run(api: PlanningApiV1, index: ChartIndex, plan: Plan, scope?: object) {
+    const out: number[][] = [];
+    for (const s of plan) {
+      const params = { departure: NOW, until: NOW + HOUR, speed: 3, draft: s.draft };
+      const r = await api.session(
+        params,
+        NEVER,
+        (session) => {
+          const works: number[] = [];
+          for (const b of s.reads) {
+            const block =
+              b.far === undefined
+                ? blockAt(index, SPOTS[b.spot] as LonLat, b.side)
+                : { x0: b.far * 1024, y0: 0, cols: 1024, rows: 1024 };
+            works.push(session.raster(block.x0, block.y0, block.cols, block.rows).work);
+          }
+          works.push(session.work());
+          return Promise.resolve(works);
+        },
+        scope
+      );
+      if (!r.ok) {
+        throw new Error(r.error);
+      }
+      out.push(r.value);
+    }
+    return out;
+  }
+
+  test("a plan's work is the same after other plans on the index as on an index nothing read", async () => {
+    let kept = 0;
+    await fc.assert(
+      fc.asyncProperty(fc.array(planArb, { maxLength: 3 }), planArb, async (before, plan) => {
+        const shared = { ...base };
+        const api = apiOver(shared);
+        for (const p of before) {
+          await run(api, shared, p, {});
+        }
+        // One read without a scope too, as a caller that gives none.
+        await run(api, shared, plan.slice(0, 1));
+        const spy = jest.spyOn(rasterKept, "keptRaster");
+        let after: number[][];
+        try {
+          after = await run(api, shared, plan, {});
+          kept += spy.mock.results.filter((x) => x.type === "return" && x.value).length;
+        } finally {
+          spy.mockRestore();
+        }
+        const fresh = { ...base };
+        expect(after).toEqual(await run(apiOver(fresh), fresh, plan, {}));
+      }),
+      { numRuns: 40 }
+    );
+    // The plans after others were served blocks kept for them, not only painted.
+    expect(kept).toBeGreaterThan(40);
   });
 });

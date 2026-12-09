@@ -54,6 +54,15 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Fixed
 
+- A planner's work no longer depends on what plans ran before it in the process. A planning
+  raster kept for the index cost a query's fixed work where one painted cost its walk, so the
+  same plan could be planned or refused at its work limit by the blocks earlier plans had left
+  kept (signalk-route-planner's field trial `miami-beach-marina`: 5 374 877 units alone,
+  5 332 911 after another plan in Miami). A kept block now states the work its painting did, and
+  `session(params, signal, job, scope)` takes an object the caller keeps for one plan: a block a
+  session of the scope read before costs a query's fixed work, one it did not its painting's,
+  whether kept or not. The kept blocks still save the time. The request thread charges the same,
+  so its sessions' work equals the server's thread's.
 - `POST /query` with a footprint ring that overlaps itself (a ring traced twice, a lasso) no
   longer reads the part wound twice as outside, where it answered `clear` over a shoal: a
   footprint holds a point by the non-zero winding rule, and `POST /query` and acknowledged

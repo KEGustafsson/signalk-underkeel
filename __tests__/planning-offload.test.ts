@@ -3,6 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { parseConfig } from "../src/config";
+import { QUERY_WORK } from "../src/engine/work";
 import type { LonLat } from "../src/foundation/geo";
 import { tileAt, tileKey, toMercator } from "../src/foundation/geo";
 import { planned } from "../src/model/level-plan";
@@ -50,6 +51,26 @@ const JOBS = {
       const objects = s.objects([22.0, 59.98], [22.04, 60.02]);
       return { halfWidth: s.halfWidth, boxes, legs, raster, objects, work: s.work() };
     });
+  },
+  /**
+   * Two sessions of one scope, made in the thread, reading the same raster block: the work each
+   * is charged for it.
+   */
+  async scoped(host: Host, a: Asked) {
+    const scope = {};
+    const once = async (): Promise<unknown> => {
+      const r = await host.api.session(
+        a.params,
+        host.signal,
+        (s) => {
+          const { x, y } = tileAt(s.rasterZoom, ...toMercator(22.004, 60.012));
+          return Promise.resolve(s.raster(x, y, 40, 30).work);
+        },
+        scope
+      );
+      return r.ok ? r.value : r;
+    };
+    return [await once(), await once()];
   },
   /** What the API answers without work, a route check through it, and a refused prepare. */
   async about(host: Host, body: unknown) {
@@ -559,6 +580,18 @@ describe("a hosted job's session", () => {
     expect(w.loops).toHaveLength(1);
   });
 
+  test("charges a raster block to its scope as a session on the server's thread does", async () => {
+    const w = world();
+    const asked: Asked = { params: PARAMS, boxes: [], legs: [] };
+    // Twice each: the second job's first read finds the block kept, and is charged as the first.
+    for (let k = 0; k < 2; k++) {
+      const here = await JOBS.scoped({ api: w.inline, signal: NEVER }, asked);
+      expect(here).toEqual([expect.any(Number), QUERY_WORK]);
+      expect(here[0]).toBeGreaterThan(QUERY_WORK);
+      expect(await w.api.offload?.(job("scoped", asked), NEVER)).toEqual({ ok: true, value: here });
+    }
+  });
+
   test("is refused as on the server's thread: bad parameters, no draft, no index", async () => {
     const w = world();
     for (const params of [
@@ -676,8 +709,6 @@ describe("a hosted job", () => {
     }
     const r = await prepared.value.offload?.(job("about", ROUTE), NEVER);
     expect(r).toMatchObject({ ok: true, value: { coverage: box, check: { status: 200 } } });
-    // A draft no other test asks: a raster kept for the index (`planning-raster.ts`) costs less
-    // work the second time, and the thread's index keeps its own.
     const asked: Asked = {
       params: { ...PARAMS, draft: 1.7 },
       boxes: fc.sample(small, { numRuns: 20, seed: 3 }),
@@ -1467,10 +1498,7 @@ describe("a hosted job", () => {
         fs.writeFileSync(file, Buffer.concat([fs.readFileSync(file), Buffer.alloc(8)]));
         index = w.deps.index;
       });
-      // Less the work: a raster kept for the server's index by an earlier test costs less.
-      const answers = (v: Verdicts | undefined): unknown =>
-        v?.ok ? { ...v.value, work: 0, raster: { ...v.value.raster, work: 0 } } : v;
-      expect(swapped?.ok && answers(swapped.value)).toEqual(answers(here));
+      expect(swapped?.ok && swapped.value).toEqual(here);
       // None in use when the turn comes: refused with the reason, and nothing sent to run.
       const none = await across(() => {
         index = undefined;
@@ -1494,7 +1522,7 @@ describe("a hosted job", () => {
       const named = await across(() => {
         chartBox = [10, 50, 10.2, 50.1];
       });
-      expect(named?.ok && answers(named.value)).toEqual(answers(here));
+      expect(named?.ok && named.value).toEqual(here);
       // The index built in that box in use at the turn: refused, and nothing sent to run.
       const moved = await across(() => {
         index = { ...fixtureIndex() };

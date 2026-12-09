@@ -2028,7 +2028,8 @@ one block alone can hold more, at most `KEPT_WORST_CASE_BYTES` (`planning-raster
 included. At a zoom 18 leaf a block 2^18 cells wide and 4 high meets 2^18 × 6 of them, 98 MiB
 in all; a 1024 × 1024 block meets at most 1026², about 66 MiB (corrected 2026-12-08: the
 66 MiB was stated as the most). A test checks the bound against every block shape at every leaf
-zoom. A block costs its walk's visits in work units, a kept one a query's fixed work.
+zoom. A block costs its walk's visits in work units, kept or painted, and a query's fixed work
+when a session of the same scope read it before ("A kept block and a plan's work", below).
 Invariants: a raster changes no verdict (2, 4); a fallback level never reads as `ok` and a block not loaded never as passing (3).
 
 **A kept block and the living chart** (decision, 2026-12-07; touches invariant 5). The key held
@@ -2075,6 +2076,37 @@ out of the key it cost 4.66 M for the same route and loaded none. Now:
 Tests (`planning-raster.test.ts`): a property over rasters asked with depth blocks loaded and
 dropped between, in both ways of reading, holds every raster to the loaded one or a stand-in's
 fill and every kept one to the loaded one.
+
+**A kept block and a plan's work** (decision, 2026-12-09). A kept block cost a query's fixed
+work (32 units) and a block painted its walk's visits, so a plan's work depended on which blocks
+earlier plans on the index had left kept, and on which of its own the 32 MiB had dropped since
+it read them. The planner's work limit is its work: the same request near the limit could be
+planned or refused at it by what ran before it in the process, on a long-running server too. The
+planner's field trials showed it: `miami-beach-marina` did 5 374 877 units in a process of its
+own and 5 332 911 after `miami-fisher-island-basin`, which itself did 611 742 after
+`miami-fisher-island-alternatives` and 653 708 alone. Now a block's work does not depend on the
+kept blocks:
+
+- a kept block states the work its painting did, as the same block painted afresh would
+  (`keptRaster`);
+- `session(params, signal, job, scope)` takes an object the caller keeps for one plan. A block a
+  session of the scope read before, under the same key (the block and the scoring) on the same
+  index, is charged a query's fixed work, painted again or not; one no session of the scope read,
+  its painting's work, kept or not (`chargedFor` in `planning-raster.ts`). A session without a
+  scope is charged the painting every time. The request thread's sessions charge the same, the
+  scope staying in the thread with the hosted job.
+
+The kept blocks still save the time: a plan after another on the same index reads them instead
+of painting. Per plan the work is what a plan on an index nothing was read from did before. The
+planner gives each plan one scope (its decision of 2026-12-09). A planner that gives none is
+charged each session's first read of a block at its painting: on five stored routes over Open
+Data Charts indexes, each planned shortest and along the lines, the last plan of each did 0 to
+30 % more work than with a scope, for the same routes. Tests: a property over
+plans of sessions reading blocks at random, some off the chart at 2 MiB each so the 32 MiB drops
+some, asks a plan after up to three others on one index and on a copy nothing was read from, and
+requires the same work for every read and every session (`planning-raster.test.ts`); a hosted
+job's sessions of one scope are charged as the server's thread charges them
+(`planning-offload.test.ts`).
 
 **Corridors and the depth survey** (features `corridor` and `survey`). A trip longer than a
 planning box holds, 50 nm across the archipelago for one, is planned in a corridor. The planner
@@ -2828,9 +2860,10 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - **Same answers.** The thread runs `checkRouteYielding`, `repairRoute`, `departureWindow` and
   `sessionFor`, the functions the server's thread runs. Tests compare every reply, verdict and
   work count of the two (`request-thread.test.ts`, `planning-offload.test.ts`, and with a real
-  worker from `lib/`, `request-thread-worker.test.ts`). One count differs by design: a planning
-  raster kept for an index costs less work the second time (`planning-raster.ts`), and the
-  thread's index keeps its own. The thread reads every depth block on the spot, so the rasters
+  worker from `lib/`, `request-thread-worker.test.ts`). A planning raster kept for an index
+  costs the work its painting did, so the thread's index, which keeps its own, counts the same
+  (2026-12-09; before, a kept one cost less the second time and the counts differed by what
+  each side had kept). The thread reads every depth block on the spot, so the rasters
   it keeps outlast the depth blocks dropped from its cache ("A kept block and the depth blocks
   loaded", above).
 - **Frozen at admission** (touches invariants 3 and 5). A request in the thread reads the level

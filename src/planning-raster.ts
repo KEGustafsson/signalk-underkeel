@@ -336,15 +336,51 @@ function verdictBound(wl: WaterLevel, high: WaterLevel | undefined): WaterLevel 
 }
 
 /**
+ * The blocks each scope (`PlanningApiV1.session`) was charged a painting for, per index, by the
+ * key a block is kept under. Held while the caller holds its scope.
+ */
+const charged = new WeakMap<object, WeakMap<ChartIndex, Set<string>>>();
+
+/**
+ * `r`, the raster kept under `key` or painted for it, with the work a session of `scope` is
+ * charged for it: its painting's the first time the scope reads the block on `index`, a query's
+ * fixed work each time after, and its painting's every time without a scope. Whether the block
+ * was kept, or painted again after it was dropped, does not count: a plan's work, which decides
+ * where its work limit falls, is the same whatever plans ran before it (decision, 2026-12-09).
+ */
+function chargedFor(r: Raster, index: ChartIndex, key: string, scope: object | undefined): Raster {
+  if (scope === undefined) {
+    return r;
+  }
+  let byIndex = charged.get(scope);
+  if (!byIndex) {
+    byIndex = new WeakMap();
+    charged.set(scope, byIndex);
+  }
+  let keys = byIndex.get(index);
+  if (!keys) {
+    keys = new Set();
+    byIndex.set(index, keys);
+  }
+  if (keys.has(key)) {
+    return { ...r, work: QUERY_WORK };
+  }
+  keys.add(key);
+  return r;
+}
+
+/**
  * The raster of the block of `cols` × `rows` cells whose north-west cell is tile
- * (x0, y0), for a session's `input` over `window`. Throws RangeError for a block that is empty,
- * over MAX_RASTER_CELLS or off the tile grid.
+ * (x0, y0), for a session's `input` over `window`, charged as `chargedFor` charges it to
+ * `scope`. Throws RangeError for a block that is empty, over MAX_RASTER_CELLS or off the tile
+ * grid.
  */
 export function sessionRaster(
   index: ChartIndex,
   input: RouteCheckInput,
   window: { start: number; end: number },
-  block: { x0: number; y0: number; cols: number; rows: number }
+  block: { x0: number; y0: number; cols: number; rows: number },
+  scope?: object
 ): Raster {
   const store = index.pyramid;
   const { x0, y0, cols, rows } = block;
@@ -396,7 +432,7 @@ export function sessionRaster(
   ].join("|");
   const hit = keptRaster(index, key, bounds);
   if (hit) {
-    return hit;
+    return chargedFor(hit, index, key, scope);
   }
   const standIns = store.standInReads;
   const revision = store.adjustments.revision;
@@ -407,7 +443,7 @@ export function sessionRaster(
   if (store.standInReads === standIns) {
     keepRaster(index, key, { raster: out, revision, meets: new Set(meets) });
   }
-  return out;
+  return chargedFor({ ...out }, index, key, scope);
 }
 
 /** The flag of a verdict taken at a fallback water level (`verdictStatus`, route-check.ts). */
