@@ -7,15 +7,15 @@ All notable changes to signalk-underkeel are documented here.
 ### Changed
 
 - After the upgrade every saved chart index is rebuilt once: one saved by an earlier version is
-  not current (`rules.json` version 5, for the bridges held across the water under them, below),
-  and a build reads every cell again instead of reusing its cells or tiles. The chart box around
-  the vessel, or the whole index with the box at 0, is built again at the first start. The first
-  plan in each region builds its planning box again, which takes minutes where reading a saved
-  one back took about a second. Open Data Charts boxes are written again from their tiles
-  (reading 9). While the charts are away (an unmounted drive, no S-57 cell found) or no source
-  is set, the older index is not loaded at all: the reason names the older version and asks
-  for the charts to be mounted, or for a charts provider to be chosen. Acknowledged passages
-  saved before 0.15.0 are dropped at start; acknowledge them again.
+  not current (`rules.json` version 5, for conveyors and for the overhead objects held across the
+  water under them, below), and a build reads every cell again instead of reusing its cells or
+  tiles. The chart box around the vessel, or the whole index with `boxRadiusKm` 0, is built again
+  at the first start. The first plan in each region builds its planning box again, which can take
+  minutes where reading a saved one back takes about a second. Open Data Charts boxes are written
+  again from their tiles (reading 9). While the charts are away (an unmounted drive, no S-57 cell
+  found) or no source is set, the older index is not loaded at all, and the reason asks for the
+  charts to be mounted or for the charts provider to be chosen. Acknowledged passages saved before
+  0.15.0 are dropped at start; acknowledge them again.
 - `GET /livechart/csb.geojson`, the boat's own time-stamped soundings with its identifier, needs
   a readwrite user; before, any readonly client could download it.
 - One client looping route checks or queries can no longer fill the request queue: REST callers
@@ -32,12 +32,13 @@ All notable changes to signalk-underkeel are documented here.
   `GET /status` (`settings.replaced`), with the value used after the levels and windows are put
   in order (a warn level of 5 beside an alert level of 0.8 reads "0.8 used"). The admin form and
   `POST /settings` refuse such values. The manual water height takes ±20 m (was ±10 m); a draft,
-  length, beam or air height of 0 is refused. `GET /status` shows a file path in a replaced
-  setting, or in a mooring zone error, as `<path>`; the server log keeps it.
-- The pilotage watch measures a leg's room over several look-ahead ticks instead of within one: a
-  tick reads no further corridor piece once 20 ms have passed and goes on at the next, and the
-  pilotage notification stays as it was while the leg the boat is on is measured. The room is the
-  same; on a long swept leg its verdict can come a few seconds after the boat reaches the leg.
+  length, beam or air height of 0 is refused. `GET /status` shows an absolute file path in a
+  replaced setting, or in a mooring zone error, as `<path>`; the server log keeps it.
+- The pilotage watch measures a leg's room over as many look-ahead ticks as it takes instead of
+  within one: a tick reads no further corridor piece once 20 ms have passed and goes on at the
+  next, and the pilotage notification stays as it was while the leg the boat is on is measured.
+  The room is the same; on a long swept leg its verdict comes some ticks after the boat reaches
+  the leg.
   Back on a leg already measured, a measure of another leg left part done no longer keeps an
   earlier warning up.
 
@@ -53,7 +54,8 @@ All notable changes to signalk-underkeel are documented here.
 - A cell whose DSID states depths in feet or fathoms, or heights in feet, is read in metres;
   before, a cell in feet read 3.3 times too deep. A cell in fathoms and feet, or in units S-57
   does not list, is refused with the reason, as is a cell whose `M_UNIT` areas state other
-  units than its DSID. A sounding accuracy (`SOUACC`) in fathoms is read in metres.
+  units than its DSID. A sounding accuracy (`SOUACC`) in fathoms is read in metres; one in feet
+  is left as given, which reads it wider than stated.
 - A bridge, overhead cable, pipe or conveyor drawn shorter than the water it crosses is held
   across it: at index build, a line end in water is extended to land or the chart's edge, at
   most 2 km, and a point or disk in open water grows to the water around it. Before, an FTIA
@@ -61,18 +63,19 @@ All notable changes to signalk-underkeel are documented here.
   a mast taller than its clearance. A span is read and cut across ±180°.
 - Conveyors and aerial cableways (`CONVYR`) are held to the boat's air height like bridges and
   overhead cables.
-- With the Signal K tide source, bridges and cables are held to the next high water
-  (`environment.tide.heightHigh` and `timeHigh`, now subscribed), not to the next low water;
-  without a high water the rise above a clearance is not known and the leg is marked so. Before,
-  the "highest water" was the lower of heightNow and heightLow. Without `timeLow` or `timeHigh`,
-  the next low or high water bounds the level for 6 h after it was read; before, each new
-  `heightNow` extended the bound of a `heightLow` or `heightHigh` that was no longer sent.
-- A clearance above a high water datum (VERDAT 16, 17, 18, 20, 21, 28, 29) passes marked
+- With the Signal K tide source, bridges and other overhead objects are held to the higher of
+  `heightNow` and the next high water (`environment.tide.heightHigh` and `timeHigh`, now
+  subscribed); without a high water the rise above a clearance is not known and the leg is marked
+  so. Before, the "highest water" was the lower of `heightNow` and `heightLow`. Without `timeLow`
+  or `timeHigh`, the next low or high water bounds the level for 6 h after it was read; before,
+  each new `heightNow` extended the bound of a `heightLow` that was no longer sent.
+- A clearance above a high water datum (VERDAT 16, 17, 18, 20, 21, 28, 29) that passes is marked
   `CLEARANCE_RISE_ASSUMED`, since its 0.5 m rise is assumed; before it passed with no flag.
   VERDAT 28 (higher high water large tide) takes that rise; before it took none.
-- A planned region whose FMI forecast point timed out twice, or whose forecast went stale, is
-  at the marked fallback level (legs `unverified`), not at the level of the region's other
-  points; only a point FMI refused (no forecast there) is left out.
+- A planned region with a forecast point FMI did not answer (a timeout or a dropped connection)
+  or whose forecast went stale is at the marked fallback level (a leg it clears is `unverified`),
+  not at the level of the region's other points. Only a point FMI answered without a forecast (an
+  HTTP error status, or no sea-level values) is left out.
 - Planning API: a session's `box` and `segment` refuse with RangeError a `window` that is not
   finite, ends before it starts or reaches outside the session's departure..until. A reversed
   window was scored at the lower of its two ends and missed a low tide between them.
@@ -80,41 +83,45 @@ All notable changes to signalk-underkeel are documented here.
   acknowledgement records the threshold depth and the shallowest charted depth, and covers a
   warning only while neither is more than 5 cm worse. Before, an acknowledgement of a 3 m spot
   covered a 1 m spot in the same polygon, a shallower living-chart sounding or a later wave
-  allowance. `POST /acks` answers 409 while the look-ahead has no result to record.
+  allowance. `POST /acks` answers 409 while the look-ahead has no scored tick to record.
 - A measured wave height older than the look-ahead's stale limit (10 s) is no longer applied: it
   counts as missing, as when none has arrived, and a normal state says "wave height stale: no
   wave allowance applied". Before, the last wave height held for ever.
 - After the system clock steps back, a fix, wave height, tide reading or FMI forecast dated
-  ahead of it is stale instead of fresh for the size of the step. Keep-alives, notification
-  repeats, FMI fetches, read retries and the grounding detector's gear-change quiet period are
-  timed on a monotonic clock, so a step back no longer holds them up or, for the quiet period,
-  ends it at once. `navigation.datetime` is subscribed: while the system clock differs from GNSS
-  time by more than 60 s, an FMI or Signal K tide level is the marked fallback with the reason,
-  since it would be the level of another time. GNSS time is taken from two deliveries of
-  `navigation.datetime` that advance with the time between them, so the last value of a
-  receiver that has stopped, replayed on subscribe, is no clock fault.
-- A look-ahead tick that throws publishes state `unknown` with the reason "internal error: …"
-  and the notification as `alert`, clears the escape heading, and the next tick runs; before,
-  the state and notification kept their last values. A throw while the index is handed over at
-  start leaves the engine `off` with "chart index failed: …" instead of an unhandled rejection.
+  more than 5 s (`FUTURE_TOLERANCE_MS`) ahead of it is stale instead of fresh for the size of
+  the step. Keep-alives, notification repeats, FMI fetches, read retries and the grounding
+  detector's gear-change quiet period are timed on a monotonic clock, so a step back no longer
+  holds them up or, for the quiet period, ends it at once. `navigation.datetime` is subscribed:
+  while the system clock differs from GNSS time by more than 60 s, an FMI or Signal K tide level
+  is the marked fallback with the reason, since it would be the level of another time. GNSS time
+  is taken from two deliveries of `navigation.datetime` that advance with the time between them,
+  so the last value of a receiver that has stopped, replayed on subscribe, is no clock fault.
+- A look-ahead tick that throws while deciding its state publishes state `unknown` with the
+  reason "internal error: …" and the notification as `alert`, clears the escape heading, and the
+  next tick runs; before, the state and notification kept their last values. A throw while the
+  index is handed over at start leaves the engine `off` with "chart index failed: …" instead of
+  an unhandled rejection.
 - A chart cell with more than about 125 000 features of one class (soundings, depth areas), a
   box with that many named hazards, or a large fairway grid is read and built; before, the build
   failed with "Maximum call stack size exceeded".
 - A depth block whose read off the event loop fails while it is inserted is set aside, as one
-  read on the spot is, instead of an unhandled rejection. An inflate short of memory
-  (`Z_MEM_ERROR`) is tried again after 5 s; before, the block read as no coverage until the
-  index was loaded again.
+  read on the spot is, instead of an unhandled rejection. A read or inflate short of memory
+  (`ENOMEM`, `Z_MEM_ERROR`) sets the block aside for 5 s (`RETRY_MS`); it is read again when next
+  asked for after that. Before, the block was refused, read as its stand-ins, until the index
+  was loaded again.
 - A planning box build aborted, or given way to the chart box, while it waited for a reader of
   the box it replaces no longer loses the saved index: its record is dropped only once the index
-  has been kept. A saved planning index that fails to load loses its record and is not kept.
+  has been kept. A saved planning index that fails to load loses its record and is not kept,
+  unless the read error may pass (such as `EMFILE` or `ENOMEM`).
 - `Prepared.release` releases a planning box only when the last plan that prepared it lets go,
   and a `prepare` aborted while its region's water levels were fetched no longer releases the
   box another plan is using. A released handle's sessions and route checks answer 503 at once,
   also while another plan still holds the box.
-- The request thread drops its copy of a chart index the plugin let go (a chart box replaced, a
-  planning box released) at once, and of one no longer held anywhere at the next request;
-  before, it held up to two such indexes, each with its block cache and kept rasters, until a
-  fourth index came.
+- The request thread drops its copy of a chart index the plugin let go: a chart box replaced at
+  once, a planning box released once no job reads it. One garbage-collected on the server's
+  thread is dropped when an index the request thread does not hold is next sent to it. Before,
+  it held up to two such indexes, each with its block cache and kept rasters, until a fourth
+  index came.
 - A planner's job in the request thread that has not stopped 30 s after its request was
   aborted is given up with the thread: its sessions give their queue turns back and the next
   request starts a new thread. Before, every route check and plan answered `busy` until the
@@ -124,20 +131,23 @@ All notable changes to signalk-underkeel are documented here.
   later session because four other requests queued meanwhile: once one of its sessions had a
   turn, the next ones wait in places of their own.
 - A Traficom WFS layer whose pages do not add up fails the download with the reason instead of
-  being read with features repeated or missing: a layer paged without a count, whose server
-  returns one page again, or that holds fewer or more features than reported. A layer read page
-  by page is held to the last count a page reported; a page that reports none, the empty last
-  page included, no longer drops it.
+  being read with features repeated or missing: one whose server returns the same feature on two
+  pages, or whose pages hold fewer features than the count. A layer read page by page is held to
+  the last count a page reported, and fails with fewer or more features than that; a page that
+  reports none, the empty last page included, no longer drops it.
 - A Traficom WFS download or box build no longer fails on one malformed FTIA register feature
-  (a geometry missing, empty or of NaN positions): the feature is left out and counted in
-  `GET /status`'s `wfs` section (`malformed`, with the first reason), and the rest of the
-  register is read. A contract that throws all the same leaves the register out, named in
-  `failed`, and the depths stand. A bridge or clearance sign is left out only when its first
-  position, all of it that is read, is not two finite numbers: a 3 m clearance sign drawn as a
-  one-position line holds the 6 m bridge at the same point to 3 m.
-- An Open Data Charts tile of version 1, on fewer than 1024 units, with a polygon that begins
-  with an interior ring, or that unzips to more than 16 MiB is refused with the reason; before,
-  a version 1 tile's rings could be read inside out and a large tile could use all memory.
+  (a geometry the index cannot read, such as one missing, empty or of NaN positions): the
+  feature is left out and counted with the first reason (for the chart box, `GET /status`'s
+  `wfs.box.features.malformed`), and the rest of the register is read. A contract that throws
+  all the same leaves the register out, named in `failed`, and the depths stand. A bridge of the
+  bridge register or a clearance sign is left out only when its first position, all the contract
+  reads of it, is not two finite numbers: a 3 m clearance sign drawn as a one-position line holds
+  the 6 m bridge at the same point to 3 m.
+- An Open Data Charts tile is left out of the box, counted in its status with the first such
+  tile's reason, when a layer the index reads is of version 1, is drawn on fewer than 1024 units
+  or has a polygon that begins with an interior ring, or when the tile unzips to more than
+  16 MiB; before, a version 1 tile's rings could be read inside out and a large tile could use
+  all memory.
 - A point on a tile's east or north edge is kept when the tile beside it is not read; before,
   it was dropped as the neighbour's.
 - An object Open Data Charts writes as several records (the same LNAM, attributes and geometry
@@ -148,15 +158,15 @@ All notable changes to signalk-underkeel are documented here.
   sounding group two tiles cut keeps the point on their shared edge once.
 - A track or navigation line is read as a boating route by `FAIRWAY_CLASS` only when it is the
   FTIA register's own object (LNAM `ftia-…`); another chart's `FAIRWAY_CLASS`, on its own
-  scale, leaves `boatRoute` absent. In Finland nothing changes.
+  scale, leaves `boatRoute` absent. The FTIA register's own objects, in the Traficom WFS cell and
+  on Open Data Charts, are read as before.
 - A chart scan that finds no cell (the store not mounted yet) no longer empties the cell layer
   cache; before, the next box build read every cell through GDAL again.
-- A REST handler that throws answers 500 `internal error` and logs the reason; before, a GET or
-  DELETE handler's throw went to Express, which answers with the stack outside production.
+- A REST handler that throws before it replies answers 500 `internal error` and logs the reason;
+  before, a GET or DELETE handler's throw went to Express, which answers with the stack outside
+  production.
 - A start that throws part-way releases what it had made (timers, subscriptions, the living
-  chart's saving); before, they ran on beside the next start's. A living chart made after start,
-  when the index arrives or at the first chart box, is saved and its save timer cleared on
-  `stop`.
+  chart's saving); before, they ran on beside the next start's.
 - After `stop`, `GET /settings` and `POST /settings` answer 503 `plugin not started`; before, a
   save restarted the stopped plugin and a read gave the values from before the stop.
 - The look-ahead envelope is withdrawn from the chart when the engine goes unknown or off while
@@ -170,44 +180,49 @@ All notable changes to signalk-underkeel are documented here.
   answering `unknown`, a notification no longer brings the message back until a known status is
   read. Without the Signal K stream, the background page clears a message kept from an earlier
   session at start.
-- The setup page refuses a typed value that is not a number ("2.3 m", "0.8m", "0x10", "1e2")
-  with the reason and keeps the setting as it was; before, such text deleted the saved draft,
-  margin or water level. A minus typed as U+2212 is read as one, and the water height field
-  offers a keypad with a minus. A number too large to hold (309 nines) is refused too, and only
-  an emptied field removes a setting. A draft or margin the drawing writes into its field clears
-  the field's invalid mark.
+- The setup page refuses a typed value that is not a number ("2.3 m", "0.8m", "0x10", "1e2") with
+  the reason and keeps the setting as it was; before, "2.3 m" and "0.8m" deleted the saved draft,
+  margin or water level, and "0x10" and "1e2" were read as 16 m and 100 m. A minus typed as U+2212
+  is read as one, and the water height field asks for a text keyboard, which has a minus. A number
+  too large to hold (309 nines) is refused too, and only an emptied field removes a setting. A draft
+  or margin the drawing writes into its field clears the field's invalid mark.
 
 ### Performance
 
-- Chart position walks (route checks, planning sessions, the look-ahead) are faster, for the
-  same answers and the same work: on 3 000 corridor footprints over a synthetic chart on a
-  Jetson Orin a walk takes 40–44 µs where it took 58–60 µs. Each depth block indexes its tiles'
-  children when it loads, about 3 bytes per node, counted in the 32 MB block budget.
-- An index whose rules hold a wide area (a restricted area of an overview cell) loads without
-  holding the server's thread: a 600 km square area took 70–120 ms and 15–20 MB of heap to
-  index; it now takes under 1 ms.
+- Chart position walks (route checks, planning sessions, the look-ahead) are faster, for the same
+  answers and the same work: on 3 000 corridor footprints over a synthetic chart on a Jetson Orin a
+  walk takes 40–44 µs where it took 58–60 µs. Each depth block indexes its tiles' children when it
+  loads, about 3 bytes per node, counted in the 32 MB block budget.
+- An index whose rules hold a wide area (a restricted area of an overview cell) no longer files
+  it under every 2 km rule-grid cell it meets, 349 160 cells for a 600 km square area: an area
+  meeting more than `WIDE_CELLS` cells is tested by its bounds on each lookup instead.
 - `POST /route-repair` lets other work in after each corridor query of its first check of each
-  leg, where it checked every leg at once. It keeps the first checks of the legs before the first
-  leg given waypoints and checks the repaired route again from there. It stops keeping at a leg
-  that read a depth block still loading, or whose low water or high water under a bridge reads
-  otherwise at the end of the repair, and keeps none when a living-chart sounding was written or
-  a depth block read failed during the request. A route with no leg to repair is read once
-  instead of twice.
-- A planning raster kept for a session is painted again only when a living-chart sounding that
-  meets its block changed, where any sounding anywhere on the index dropped every kept block.
-  The living-chart cells a kept block meets count toward the 32 MiB kept per index. The request
-  thread and a planning box are sent only the soundings written since they last took them, not
-  every one each time one changes.
+  leg, where it ran each leg's first check without a pause. It keeps the first checks of the
+  legs before the first leg given waypoints and checks the repaired route again from the first
+  leg it does not keep. It stops keeping at a leg that read the stand-ins of a depth block not
+  loaded, or one of whose water levels (the low water, or the high water a clearance is held to)
+  reads otherwise at the end of the repair, and keeps none when a living-chart cell was written
+  or a depth block read failed during the repair. A route with no leg to repair, all its first
+  checks kept, is read once instead of twice.
+- A planning raster kept for a session is painted again only when the living-chart cells that
+  meet its block are no longer those it was painted with, where any living-chart cell written
+  anywhere on the index dropped every kept block. The living-chart cells a kept block met count
+  toward the 32 MiB kept per index, which the block kept last may pass alone. The request thread
+  and a planning box are sent only the living-chart cells written since they last took them
+  where the map still logs those writes (`AdjustmentMap.changedSince`), not every cell each time
+  one changes.
 - A saved planning index is read back while the chart box around the vessel is being built:
-  `prepare` with `how.held` no longer answers 404 then, and `prepare` no longer waits out the
-  build for a read-back that takes about a second. A planning build still waits for it.
-- A planner's `prepare` reads the chart cells' headers once for its look at the saved planning
-  indexes instead of once for each, and a corridor waiting for the chart box lists the cells
-  directory once for its wait instead of every second.
-- Repeated Open Data Charts records are found in 0.5 s for 125 000 soundings of one depth, where
-  that took about 90 s: a record is compared only with those that start at its first position.
-- Staging Open Data Charts tiles yields to the event loop every 8 ms, not every so many tiles,
-  so a run of large tiles no longer holds Signal K's deltas back.
+  `prepare` with `how.held` answers with it then instead of 404, and `prepare` no longer waits
+  out the build for a read-back that takes about a second. A planning build still waits for it.
+- A planner's `prepare` reads the chart cells' headers once each time it looks at the saved
+  planning indexes, instead of once for each index, and a corridor waiting for the chart box
+  lists the cells directory once for its wait instead of every second.
+- Repeated Open Data Charts records are found in 0.46 s for 125 000 soundings of one depth on a
+  Jetson Orin, where 50 000 took 14.5 s: a record is compared only with those that start at its
+  first position.
+- Staging Open Data Charts tiles yields to the event loop after each tile read once 8 ms have
+  passed since it last yielded, not every so many tiles, so a run of large tiles no longer holds
+  Signal K's deltas back.
 - A cell's positional quality layer (QUAPOS) is parsed once per read, not twice.
 
 ## [0.14.0] - 2026-12-07

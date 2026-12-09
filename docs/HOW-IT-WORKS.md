@@ -285,8 +285,8 @@ P(UKC < 0) = Φ(−UKC / σ)          Φ = standard normal distribution
 | wave allowance | 0.4 · significant wave height                      | 50 % of the allowance |
 | margin         | **Extra safety margin under keel**, 0 m by default | 0                     |
 
-From 0.15.0 the look-ahead applies no wave allowance once the measured wave height is over 10 s
-old, as when none has arrived, and a `normal` state says "wave height stale: no wave allowance
+The look-ahead applies no wave allowance once the measured wave height is over 10 s old, as
+when none has arrived, and a `normal` state says "wave height stale: no wave allowance
 applied".
 
 P is the probability that the keel touches. The plugin compares P with three levels:
@@ -542,11 +542,11 @@ acknowledgement covers an uncertain chart, not an untrusted position. While the 
 a fallback (a stale or missing feed) no acknowledgement applies and `POST /acks` answers 409:
 whatever its value, the fallback is a guess, not a measured level to compare with the acknowledged
 one. `GET /acks` lists them; `POST` and `DELETE /acks/:id` need read-write access. `POST` needs
-`Content-Type: application/json` (415 otherwise), takes a polygon of at most 64 vertices that
-does not cross or touch itself, and answers 409 while the look-ahead has no result to record or
-once 100 acknowledgements are live; expired ones are dropped from `acks.json` at the next add or
-delete. An acknowledgement saved before 0.15.0 records neither depth above and is dropped when
-the plugin starts: acknowledge the passage again.
+`Content-Type: application/json` (415 otherwise), takes a polygon of at most 64 vertices that does
+not cross, touch or run back along itself, and answers 409 while the look-ahead has no scored tick
+to record or once 100 acknowledgements are live; expired ones are dropped from `acks.json` at the
+next add or delete. An acknowledgement saved before 0.15.0 records neither depth above and is
+dropped when the plugin starts: acknowledge the passage again.
 
 Mooring zones work the same way without a heading or water-level condition. They are Signal K
 regions named in the settings, for example the home berth; inside one, `warn` and `alarm` are
@@ -617,8 +617,8 @@ at Pargas reads Helsinki's water. Where FMI has no forecast the plan is made at 
 its legs say so (`WATER_LEVEL_FALLBACK`).
 
 A forecast or tide feed gives the level for a time on the system clock. A Raspberry Pi without
-a real-time clock or time sync can boot hours off, so from 0.15.0 the plugin compares the
-system clock with GNSS time (`navigation.datetime`, taken once two values advance with the time between them, so
+a real-time clock or time sync can boot hours off, so the plugin compares the system clock with
+GNSS time (`navigation.datetime`, taken once two values advance with the time between them, so
 a stopped receiver's last value is not GNSS time): while they differ by more than 60 s, an `fmi` or
 `signalk-tide` level is the fallback above, with the reason "system clock N s ahead of GNSS
 time". Stored data dated more than 5 s after the system clock, as after the clock is set back,
@@ -758,12 +758,11 @@ the air margin (**Air margin** in the setup steps and under the expert boat sett
 unless you set another) at the highest water while the boat is there: a 17 m mast passes
 under an 18 m bridge at mean water and fails it (`AIR_DRAFT`) when the sea stands 1 m above.
 Some sources draw a bridge shorter than the water under it: the FTIA's are 100 m lines across the
-navigation line, or 50 m disks. From 0.15.0, when the index is built, an end of an overhead
-line that lies in water is extended to the land or the edge of the chart, at most 2 km, and a
-point or disk in open water grows to the water around it, so a leg beside the drawn line is
-still held to the clearance. An index saved by an earlier version is rebuilt once for it. A
-clearance the chart does
-not give leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
+navigation line, or 50 m disks. When the index is built, an end of an overhead line that lies
+in water is extended to the land or the edge of the chart, at most 2 km, and a point or disk in
+open water grows to the water around it, so a leg beside the drawn line is still held to the
+clearance. An index saved before 0.15.0 is rebuilt once for it. A clearance the chart does not
+give leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
 on the Traficom WFS and Open Data Charts, is held to the highest water above chart datum: a
 6 m bridge passes a boat 4 m high while the forecast with its uncertainty stays under 1.5 m.
 One whose stated datum the water level cannot be related to, or measured against no

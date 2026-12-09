@@ -214,8 +214,8 @@ centimetres, which the margin and the draft's σ cover, so there is no squat ter
 0.4 × the significant wave height: underway the look-ahead takes Signal K's
 `environment.water.waves.significantHeight`, and none once it is over 10 s old (a `normal`
 state then says "wave height stale: no wave allowance applied"); a route check or planning
-session takes the request's `waveHeight`, else the **Planned significant wave height** (0 m by default), never the
-sensor of the moment, since the route is sailed later and elsewhere.
+session takes the request's `waveHeight`, else the **Planned significant wave height** (0 m by
+default), never the sensor of the moment, since the route is sailed later and elsewhere.
 
 There is no **heel** term: upright the keel is at its lowest, and a boat leaning over is put back
 upright by a tack, a bear-away or dropping the sails within the look-ahead, so the keel counts at
@@ -524,7 +524,7 @@ planning API); a request past them is refused with 503 `busy` and `Retry-After: 
 | `POST /route-repair`                          | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                                                                 |
 | `POST /departure-window`                      | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                                                                   |
 | `POST /query`                                 | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon; a ring that crosses, touches or runs back along itself is refused (400)                                                                                                                                                                                                |
-| `GET /acks`, `POST /acks`, `DELETE /acks/:id` | acknowledged passages; `POST` needs `Content-Type: application/json` or another `+json` type (415 otherwise) and a polygon of at most 64 vertices that does not cross or touch itself, and answers 409 while the water level is a fallback, the look-ahead has no result or 100 acknowledgements are live                                         |
+| `GET /acks`, `POST /acks`, `DELETE /acks/:id` | acknowledged passages; `POST` needs `Content-Type: application/json` or another `+json` type (415 otherwise) and a polygon of at most 64 vertices that does not cross, touch or run back along itself, and answers 409 while the water level is a fallback, the look-ahead has no scored tick or 100 acknowledgements are live                    |
 | `GET /livechart/discrepancies`                | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                                                                   |
 | `GET /livechart/csb.geojson`                  | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                                                               |
 | `GET /tiles/ukc/{z}/{x}/{y}.pbf`              | Mapbox vector tiles from zoom 11, one `ukc` layer, `Cache-Control: no-cache`, gzipped on request                                                                                                                                                                                                                                                  |
@@ -696,7 +696,7 @@ far the swept water reaches past the hull: kp times its σ (2σ by default) wide
 a failing integrity check, raises `notifications.navigation.underKeel.pilotage` at `warn`, to steer by the marks and
 slow down. A leg's room is measured when the boat first reaches the leg, a few corridor reads at
 each look-ahead tick, the tick going on to the next read until a set time has passed, so on a
-long swept leg the verdict can come a few seconds after the boat reaches it; meanwhile the
+long swept leg the verdict comes some ticks after the boat reaches it; meanwhile the
 notification stays as it was.
 
 A trip longer than a planning box holds is planned in a corridor. With the Traficom WFS depth
