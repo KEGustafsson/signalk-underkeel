@@ -160,4 +160,60 @@ describe("a WFS layer that changes while it is read", () => {
     const paged = changing(layer, [null, { remove: 0 }], 7);
     await expect(read("paged", paged.fetch)).resolves.toBeUndefined();
   });
+
+  test("a page that holds a feature past the count fails the read, whenever it is read", async () => {
+    // Counted 2; a third feature arrives before the run's page, which sends all three.
+    const grown = changing([10, 11], [null, { add: 12 }], 7);
+    await expect(fetchLayer(request(grown.fetch))).rejects.toThrow(
+      "more features than the 2 counted"
+    );
+  });
+});
+
+describe("a lone first feature", () => {
+  test("is the whole layer only while index 0 still holds it", async () => {
+    // One feature a page; the first goes between the first page and the index past it, and the
+    // second moves into its place.
+    const moved = changing([10, 11], [null, { remove: 0 }], 1);
+    await expect(read("paged", moved.fetch)).resolves.toBeUndefined();
+    for (const perPage of [1, 3]) {
+      const one = changing([10], [], perPage);
+      await expect(read("paged", one.fetch)).resolves.toEqual([10]);
+    }
+  });
+
+  test("a server that sends one feature a page fails the read on both paths, not reads one", async () => {
+    for (const path of ["counted", "paged"] as const) {
+      const two = changing([10, 11], [], 1);
+      await expect(
+        path === "counted"
+          ? fetchLayer(request(two.fetch))
+          : forEachPage(request(two.fetch), 4, () => undefined)
+      ).rejects.toThrow("the server sends one feature a page");
+    }
+  });
+});
+
+describe("the count a read is held to", () => {
+  test("is the last one a page reported, not the first", async () => {
+    // [10, 11] counting 2, [11, 12] counting 3, and [12] with no count.
+    const counts: Record<string, number | undefined> = { "0": 2, "1": 3 };
+    const layer = [10, 11, 12];
+    const fetch: WfsFetch = (url) => {
+      const q = new URL(url).searchParams;
+      const start = q.get("startIndex") ?? "";
+      const text =
+        q.get("resultType") === "hits"
+          ? "<wfs:FeatureCollection/>"
+          : JSON.stringify({
+              type: "FeatureCollection",
+              numberMatched: counts[start],
+              features: layer.slice(Number(start), Number(start) + 2).map(feature)
+            });
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+    };
+    for (const path of ["counted", "paged"] as const) {
+      await expect(read(path, fetch)).resolves.toEqual(layer);
+    }
+  });
 });

@@ -189,9 +189,10 @@ describe("runSurvey", () => {
       { url: "https://wfs.test/wfs", region: [22.0, 60.0, 22.5, 60.09], cellMetres: 200 },
       fetch
     );
-    // One tile: a page of each layer, and the empty page after it.
+    // One tile: a page of one feature of each layer, the empty index past it, and the page from
+    // index 0 again that confirms the feature is still there.
     expect(surveyTiles(g)).toHaveLength(1);
-    expect(asked).toHaveLength(4);
+    expect(asked).toHaveLength(6);
     expect(at(g, 22.1, 60.04)).toBe(10);
     expect(at(g, 22.055, 60.035)).toBe(14);
     expect(at(g, 22.4, 60.04)).toBeNaN();
@@ -536,7 +537,7 @@ describe("refusals and repeats", () => {
     }
   });
 
-  test("a server that ignores startIndex is refused, not read as complete", async () => {
+  test("a server that ignores startIndex fails the survey, not read as complete", async () => {
     const page = Array.from({ length: 250 }, (_, i) => ({
       ...depthArea([22, 60, 22.01, 60.01], 4),
       id: `a${i}`
@@ -555,7 +556,7 @@ describe("refusals and repeats", () => {
         { url: "https://wfs.test/wfs", region: [22.0, 60.0, 22.1, 60.05], cellMetres: 200 },
         fetch
       )
-    ).rejects.toThrow("the same feature on more than one page");
+    ).rejects.toThrow("the pages do not join");
   });
 
   test("a malformed depth area fails the survey, naming it", async () => {

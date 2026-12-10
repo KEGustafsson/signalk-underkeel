@@ -25,8 +25,6 @@ export const WFS_LIMITS = {
   concurrency: 4,
   /** A box that returns more features than this is refused. */
   maxFeatures: 50_000,
-  /** A layer that takes more pages than this is refused, so a server that ignores startIndex stops. */
-  maxPages: 100,
   /** A page body larger than this fails the download: the 10 km box is one 22 MB page. */
   maxPageBytes: 64 * 2 ** 20,
   /**

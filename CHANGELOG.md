@@ -4,6 +4,12 @@ All notable changes to signalk-underkeel are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- A WFS server that sends one feature to a page that asks for more is no longer read: its
+  downloads fail, since each page after the first now repeats the feature read before it (below)
+  and has no room for another.
+
 ### Fixed
 
 - A planned region's forecast point with no forecast because FMI answered it with an error status

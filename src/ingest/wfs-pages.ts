@@ -74,16 +74,33 @@ async function readPage(r: LayerRequest, start: number, count: number): Promise<
 const tooMany = (typeName: string): Error =>
   new WfsRefusal(`${typeName}: more than ${WFS_LIMITS.maxFeatures} features; use a smaller box`);
 
-const tooManyPages = (typeName: string): Error =>
-  new WfsRefusal(`${typeName}: more than ${WFS_LIMITS.maxPages} pages`);
-
 const repeated = (typeName: string): Error =>
   new WfsRefusal(`${typeName}: the same feature on more than one page`);
 
 /**
- * A check of each page's features against those of the pages before it: a server or proxy that
- * ignores startIndex answers every page with the first, which would otherwise read as a whole
- * layer. Every paging path runs its pages through one.
+ * Pages that do not join (`meets`): features were added or removed before an index between two
+ * reads of it, or the server does not keep its order or does not page by startIndex. Not a
+ * refusal: a read of the whole layer again can succeed.
+ */
+const unjoined = (typeName: string): Error =>
+  new Error(
+    `${typeName}: the pages do not join; the layer changed while it was read, or the server does not page by startIndex`
+  );
+
+/**
+ * A page that holds only the feature it repeats while more lie past it: a server that sends one
+ * feature a page cannot be read, since each page after the first repeats the feature read last
+ * and has no room for another; or the layer changed.
+ */
+const onlyRepeat = (typeName: string): Error =>
+  new Error(
+    `${typeName}: a page held only the feature it repeats; the server sends one feature a page, or the layer changed while it was read`
+  );
+
+/**
+ * A check of each page's features against those of the pages before it: pages that join but
+ * hold one feature twice come from a server that pages wrongly. Every paging path runs its pages
+ * through one.
  */
 function onePerPage(typeName: string): (features: readonly WfsFeature[]) => void {
   const seen = new Set<string>();
@@ -108,25 +125,16 @@ function identity(f: WfsFeature): string {
 
 /**
  * Throws unless `after`, the first feature of a page asked from one index early, is `before`,
- * the feature read last at that index. A server that ignores startIndex answers with the
- * layer's `first` feature there: a refusal no try again changes (`WfsRefusal`). Any other
- * difference (features added or removed before that index between the two requests, or an
- * order the server does not keep) may have skipped a feature: the read fails with an error a
- * try again of the whole layer can mend, not a refusal.
+ * the feature read last at that index (`unjoined`).
  */
 function meets(
   typeName: string,
   before: WfsFeature | undefined,
-  after: WfsFeature | undefined,
-  first?: WfsFeature
+  after: WfsFeature | undefined
 ): void {
-  if (before !== undefined && after !== undefined && identity(after) === identity(before)) {
-    return;
+  if (before === undefined || after === undefined || identity(after) !== identity(before)) {
+    throw unjoined(typeName);
   }
-  if (after !== undefined && first !== undefined && identity(after) === identity(first)) {
-    throw repeated(typeName);
-  }
-  throw new Error(`${typeName}: the pages do not join; the layer changed while it was read`);
 }
 
 /**
@@ -139,10 +147,12 @@ function meets(
  * The pages are joined so that no feature is lost to a change of the layer during the read,
  * which the count alone does not show (a feature added before a page already read pushes the
  * last one past the count): every page but the layer's first is asked from one index early and
- * must begin with the feature read last at that index (`meets`), and a page asked from the
- * count's last index must hold that feature and nothing after it. With a server that sends two
- * or more features to a page that asks for them, every feature the layer held from the hits
- * request to the end of the read is then in it, or the read fails.
+ * must begin with the feature read last at that index (`meets`), no page may hold a feature
+ * past the count, and once the runs are in, a page asked from the count's last index must hold
+ * that feature and nothing after it. With a server that sends two or more features to a page
+ * that asks for them, every feature the layer held from the hits request to the end of the read
+ * is then in it, or the read fails. Every page but a run's last adds a feature, so the count
+ * bounds the requests.
  */
 export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
   const matched = await countMatched(r);
@@ -154,22 +164,29 @@ export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
   }
   const runs = Math.min(WFS_LIMITS.concurrency, Math.ceil(matched / WFS_LIMITS.minPageCount));
   const share = Math.ceil(matched / Math.max(1, runs));
-  let pages = 0;
-  /** The layer's first feature, once the run from index 0 has it. */
-  let first: WfsFeature | undefined;
+  /** The page asked from `from`: a feature past the count means the layer grew after the count. */
+  const counted = async (from: number, count: number): Promise<Page> => {
+    const page = await readPage(r, from, count);
+    if (from + page.features.length > matched) {
+      throw new Error(
+        `${r.typeName}: more features than the ${matched} counted; the layer changed while it was read`
+      );
+    }
+    return page;
+  };
+  /** Whether a page of the layer held two or more features: a server that sends one a page does not. */
+  let paired = false;
   /** The features at [from, to), and `head`, the one at from - 1 the run's first page began with. */
   const run = async (from: number, to: number): Promise<Run> => {
     const features: WfsFeature[] = [];
     let head: WfsFeature | undefined;
     while (from + features.length < to) {
-      if (++pages > WFS_LIMITS.maxPages) {
-        throw tooManyPages(r.typeName);
-      }
       const start = from + features.length;
       const lead = start > 0 ? 1 : 0;
       const want = Math.min(WFS_LIMITS.pageSize - lead, to - start);
       // At least minPageCount asked for, the run's own share kept.
-      const page = await readPage(r, start - lead, Math.max(want, WFS_LIMITS.minPageCount) + lead);
+      const page = await counted(start - lead, Math.max(want, WFS_LIMITS.minPageCount) + lead);
+      paired ||= page.features.length > 1;
       let fresh = page.features;
       if (lead === 1) {
         const before = features[features.length - 1];
@@ -177,11 +194,12 @@ export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
           // The run before this one reads that feature: the two are joined once both are in.
           head = fresh[0];
         } else {
-          meets(r.typeName, before, fresh[0], first);
+          meets(r.typeName, before, fresh[0]);
         }
         fresh = fresh.slice(1);
-      } else {
-        first = fresh[0];
+        if (fresh.length === 0 && page.features.length === 1 && !paired) {
+          throw onlyRepeat(r.typeName);
+        }
       }
       if (fresh.length === 0) {
         break;
@@ -190,13 +208,9 @@ export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
     }
     return { head, features };
   };
-  // The page from the count's last index, read beside the runs: that feature, and none after it.
-  const [parts, tail] = await Promise.all([
-    Promise.all(
-      Array.from({ length: runs }, (_, i) => run(i * share, Math.min(matched, (i + 1) * share)))
-    ),
-    matched > 0 ? readPage(r, matched - 1, WFS_LIMITS.minPageCount) : undefined
-  ]);
+  const parts = await Promise.all(
+    Array.from({ length: runs }, (_, i) => run(i * share, Math.min(matched, (i + 1) * share)))
+  );
   const out: WfsFeature[] = [];
   for (const part of parts) {
     append(out, part.features);
@@ -209,19 +223,15 @@ export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
   let at = 0;
   for (const part of parts) {
     if (at > 0) {
-      meets(r.typeName, out[at - 1], part.head, out[0]);
+      meets(r.typeName, out[at - 1], part.head);
     }
     at += part.features.length;
   }
-  if (tail !== undefined) {
-    meets(r.typeName, out[matched - 1], tail.features[0], out[0]);
-    if (tail.features.length > 1) {
-      throw new Error(
-        `${r.typeName}: more features than the ${matched} counted; the layer changed while it was read`
-      );
-    }
+  if (matched > 0) {
+    // After the runs, so no page read before it can hold a feature it did not see.
+    const tail = await counted(matched - 1, WFS_LIMITS.minPageCount);
+    meets(r.typeName, out[matched - 1], tail.features[0]);
   }
-  // A server that ignores startIndex returns the first page to every run.
   onePerPage(r.typeName)(out);
   return out;
 }
@@ -252,7 +262,6 @@ async function fetchSequential(r: LayerRequest): Promise<WfsFeature[]> {
  */
 class Joined {
   total = 0;
-  private first?: WfsFeature;
   private last?: WfsFeature;
   private readonly check: (features: readonly WfsFeature[]) => void;
 
@@ -269,13 +278,11 @@ class Joined {
   add(page: WfsFeature[]): WfsFeature[] {
     let fresh = page;
     if (this.last !== undefined) {
-      meets(this.typeName, this.last, page[0], this.first);
+      meets(this.typeName, this.last, page[0]);
       fresh = page.slice(1);
       if (fresh.length === 0 && this.total === 1) {
-        // The index past a lone first feature held one, and a page from it sends no more.
-        throw new Error(
-          `${this.typeName}: a page sent one feature where more followed; the server sends one feature a page, or the layer changed while it was read`
-        );
+        // Asked only once the index past a lone first feature held one (`alone`).
+        throw onlyRepeat(this.typeName);
       }
     }
     if (fresh.length > 0) {
@@ -284,7 +291,6 @@ class Joined {
       if (this.total > WFS_LIMITS.maxFeatures) {
         throw tooMany(this.typeName);
       }
-      this.first ??= fresh[0];
       this.last = fresh[fresh.length - 1];
     }
     return fresh;
@@ -292,15 +298,35 @@ class Joined {
 }
 
 /**
+ * Whether `only`, the one feature of a layer's first page, is the whole layer. A page that
+ * repeats it cannot tell the end from a server that sends one feature a page, so the index past
+ * it is asked, and must be empty; index 0 is then asked again and must still hold `only`, so a
+ * removal between the reads cannot hide the feature that moved into its place.
+ */
+async function alone(
+  typeName: string,
+  only: WfsFeature,
+  take: (start: number) => Promise<Page>
+): Promise<boolean> {
+  if ((await take(1)).features.length > 0) {
+    return false;
+  }
+  const again = (await take(0)).features;
+  meets(typeName, only, again[0]);
+  // A feature past it now arrived after the index past it was read: read on.
+  return again.length === 1;
+}
+
+/**
  * The paging both `fetchSequential` and `forEachPage` run: the pages of one layer from
  * startIndex 0, joined as `fetchLayer` joins its pages (`Joined`), the new features of each
  * given to `onPage`. Ends at a page with no feature past the one it repeats, or at a first page
- * of one feature whose next index is empty (a page that repeats a lone feature cannot tell the
- * end from a server that sends one feature a page). A count a page reports does not end it,
- * since a page may report a count it does not make. At the end the features read must make
- * numberMatched, the last count a page reported: a page that reports none keeps it, so a layer
- * whose first page reported 3 and whose second came back empty with no count is short, not
- * whole. Resolves with the features read.
+ * of one feature that is the whole layer (`alone`). A count a page reports does not end it,
+ * since a page may report a count it does not make. Every page but the last adds a feature, so
+ * the feature cap bounds the requests. At the end the features read must make numberMatched,
+ * the last count a page reported: a page that reports none keeps it, so a layer whose first page
+ * reported 3 and whose second came back empty with no count is short, not whole. Resolves with
+ * the features read.
  */
 async function eachPage(
   r: LayerRequest,
@@ -309,27 +335,20 @@ async function eachPage(
   onPage: (features: WfsFeature[]) => void
 ): Promise<number> {
   const joined = new Joined(r.typeName);
-  const maxPages = WFS_LIMITS.maxPages * Math.ceil(WFS_LIMITS.pageSize / count);
   let matched: number | undefined;
-  for (let pages = 1; ; pages++) {
-    if (pages > maxPages) {
-      throw tooManyPages(r.typeName);
-    }
-    const page = await read(joined.from(), count);
+  const take = async (start: number): Promise<Page> => {
+    const page = await read(start, count);
     matched = page.matched ?? matched;
-    const fresh = joined.add(page.features);
+    return page;
+  };
+  for (;;) {
+    const opening = joined.total === 0;
+    const fresh = joined.add((await take(joined.from())).features);
     if (fresh.length > 0) {
       onPage(fresh);
     }
-    // A first page of one feature, asked for more, is the whole layer unless the index past it
-    // holds one: a server that sends one feature a page leaves the rest to the pages after.
-    let ended = fresh.length === 0;
-    if (!ended && pages === 1 && joined.total === 1) {
-      const past = await read(1, count);
-      matched = past.matched ?? matched;
-      ended = past.features.length === 0;
-    }
-    if (ended) {
+    const only = opening && fresh.length === 1 ? fresh[0] : undefined;
+    if (fresh.length === 0 || (only !== undefined && (await alone(r.typeName, only, take)))) {
       if (matched !== undefined && joined.total !== matched) {
         throw new Error(`${r.typeName}: ${joined.total} features read, ${matched} matched`);
       }
@@ -342,11 +361,10 @@ async function eachPage(
  * Every feature of one layer in the box, page by page in IDENTIFIER order, each page given to
  * `onPage` and dropped before the next is asked for, so a box of tens of thousands of large
  * areas takes one page's memory. One request at a time: the WFS stalls concurrent ones at
- * times. A page that fails is asked for again (`retried`). More than maxFeatures features, as
- * many pages as maxPages of pageSize would take, or a feature on two pages (a server that
- * ignores startIndex) is a refusal; pages that do not join, or features that do not make the
- * reported count, fail the read, which no try of one page mends (`eachPage`). Resolves with the
- * features read.
+ * times. A page that fails is asked for again (`retried`). More than maxFeatures features, or a
+ * feature on two pages that join, is a refusal; pages that do not join, or features that do not
+ * make the reported count, fail the read, which no try of one page mends (`eachPage`). Resolves
+ * with the features read.
  */
 export function forEachPage(
   r: LayerRequest,
