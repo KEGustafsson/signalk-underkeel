@@ -11,6 +11,7 @@ import { builtReply } from "../src/spatial/build-worker";
 import { commitChartIndex, loadChartIndex } from "../src/spatial/chart-index";
 import type { WfsJob, WfsReply } from "../src/wfs-worker";
 import { CELLS, FIXTURES } from "./helpers/fixture-index";
+import { pageOf } from "./helpers/wfs-page";
 
 /**
  * The Traficom WFS refresh worker (PL4): download, parse, clip, cell write and index build
@@ -38,18 +39,16 @@ const AREA = {
   },
   properties: { DRVAL1: "10", IDENTIFIER: "FI 10" }
 };
-const collection = (features: unknown[]) =>
-  Buffer.from(
-    JSON.stringify({ type: "FeatureCollection", features, numberMatched: features.length })
-  );
+const collection = (features: unknown[], matched = features.length) =>
+  Buffer.from(JSON.stringify({ type: "FeatureCollection", features, numberMatched: matched }));
 
-/** Serves `depthAreas` for DepthArea_A and nothing for the other layers. */
-async function wfsServer(depthAreas: Buffer): Promise<{ url: string; close: () => void }> {
+/** Serves `depthAreas` for DepthArea_A, paged, and nothing for the other layers. */
+async function wfsServer(depthAreas: unknown[]): Promise<{ url: string; close: () => void }> {
   const server = http.createServer((req, res) => {
-    const q = new URL(req.url ?? "/", "http://x").searchParams;
-    const first = q.get("startIndex") === "0" && (q.get("typeNames") ?? "").includes("DepthArea");
+    const url = new URL(req.url ?? "/", "http://x");
+    const areas = (url.searchParams.get("typeNames") ?? "").includes("DepthArea") ? depthAreas : [];
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(first ? depthAreas : collection([]));
+    res.end(collection(pageOf(url.href, areas), areas.length));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -76,7 +75,7 @@ function job(url: string): WfsJob {
 
 describe("WFS refresh job", () => {
   test("downloads the box, writes the cell and stages an index for the main thread", async () => {
-    const wfs = await wfsServer(collection([AREA]));
+    const wfs = await wfsServer([AREA]);
     try {
       const j = job(wfs.url);
       const { runWfsJob } = await import("../src/wfs-worker");
@@ -102,7 +101,7 @@ describe("WFS refresh job", () => {
 
 describe("WFS box refresh with S-57 cells", () => {
   test("finds the cells and stamps every source after the download, off the event loop", async () => {
-    const wfs = await wfsServer(collection([AREA]));
+    const wfs = await wfsServer([AREA]);
     try {
       const cell = path.join(dir, "wfs", "FI1WFS01");
       const { runWfsJob } = await import("../src/wfs-worker");
@@ -157,18 +156,26 @@ const http = require("http");
 const [libService, area, jobJson] = process.argv.slice(1);
 const { workerRefresher } = require(libService);
 const AREA = JSON.parse(area);
-const collection = (features) =>
-  Buffer.from(JSON.stringify({ type: "FeatureCollection", features, numberMatched: features.length }));
+const collection = (features, matched) =>
+  Buffer.from(JSON.stringify({ type: "FeatureCollection", features, numberMatched: matched }));
 // Bulky attributes the cell does not keep: the page is large, the index small.
 const pad = Array.from({ length: 20000 }, (_, i) => i * 1.000123);
-const page = collection(Array.from({ length: 100 }, (_, i) => ({
+const areas = Array.from({ length: 100 }, (_, i) => ({
   ...AREA, properties: { ...AREA.properties, IDENTIFIER: "FI " + i, PAD: pad }
-})));
+}));
+const page = collection(areas, areas.length);
+// The first page, and the pages after it paged from the same areas.
 const server = http.createServer((req, res) => {
   const q = new URL(req.url || "/", "http://x").searchParams;
-  const first = q.get("startIndex") === "0" && (q.get("typeNames") || "").includes("DepthArea");
+  const depths = (q.get("typeNames") || "").includes("DepthArea");
+  const start = Number(q.get("startIndex") || 0);
+  const count = Number(q.get("count") || areas.length);
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(first ? page : collection([]));
+  res.end(
+    !depths ? collection([], 0)
+    : start === 0 ? page
+    : collection(areas.slice(start, start + count), areas.length)
+  );
 });
 server.listen(0, "127.0.0.1", async () => {
   const job = JSON.parse(jobJson);

@@ -11,6 +11,12 @@ All notable changes to signalk-underkeel are documented here.
   proxy), or with a response holding no sea-level values, puts the region at the marked fallback
   level (a leg it clears is `unverified`), as a point FMI did not answer at all does. Before, such
   a point was left out of the region, as one FMI says it has no data for still is.
+- A change of a Traficom or FTIA WFS layer during its download that would lose a feature fails
+  the download instead of losing the feature. Before, a feature added could push another out of
+  the download while the features read still made the layer's count, and a layer read page by
+  page, as the depth survey reads them, could skip a feature after one was removed. A layer read
+  page by page is also read until a page holds nothing new; before, it ended once the features
+  read made a count a page reported, dropping any feature past it.
 
 ## [0.15.0] - 2026-12-09
 

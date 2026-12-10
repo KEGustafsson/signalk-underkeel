@@ -4,14 +4,8 @@ import path from "path";
 import { readCellDirectory } from "../src/ingest/cell-reader";
 import type { Bbox, WfsFetch } from "../src/ingest/wfs";
 import { downloadWfsCell, partGroups } from "../src/ingest/wfs";
-import {
-  fetchLayer,
-  limiter,
-  retried,
-  TILE_TRIES,
-  WFS_LIMITS,
-  WfsRefusal
-} from "../src/ingest/wfs-fetch";
+import { limiter, retried, TILE_TRIES, WFS_LIMITS, WfsRefusal } from "../src/ingest/wfs-fetch";
+import { fetchLayer } from "../src/ingest/wfs-pages";
 import type { Survey } from "../src/survey";
 import {
   cellDegrees,
@@ -22,6 +16,7 @@ import {
   surveyTiles
 } from "../src/survey";
 import { readSurvey, runSurvey, writeSurvey } from "../src/survey-worker";
+import { pageOf } from "./helpers/wfs-page";
 
 /** The depth survey (signalk-route-planner's plan §4.2) and the corridor's WFS download. */
 
@@ -213,7 +208,7 @@ describe("runSurvey", () => {
     let failed = false;
     // The second page stalls once.
     const fetch: WfsFetch = (url) => {
-      if (!failed && new URL(url).searchParams.get("startIndex") === "250") {
+      if (!failed && new URL(url).searchParams.get("startIndex") === "249") {
         failed = true;
         return Promise.reject(new Error("no data for 30 s"));
       }
@@ -225,7 +220,8 @@ describe("runSurvey", () => {
     );
     expect(failed).toBe(true);
     const depthPages = asked.filter((a) => a.startsWith("rajoitettu:DepthArea_A"));
-    // 250, 250, 100 and the empty page.
+    // 250 features, then 249 and 101 more, each page from the last feature read before it, and
+    // the page holding that last feature alone.
     expect(depthPages).toHaveLength(4);
     expect(at(g, 22.29, 60.005)).toBe(4);
     expect(at(g, 22.35, 60.005)).toBeNaN();
@@ -403,8 +399,9 @@ describe("corridor download", () => {
       now: new Date("2026-11-19T12:00:00Z"),
       catzoc: 3
     });
-    // One group: a page of each layer with features over the group's box (no dredged area).
-    expect(asked).toHaveLength(2);
+    // One group: a page of each layer with features over the group's box (no dredged area),
+    // and the page from its count's last index, which finds nothing after it.
+    expect(asked).toHaveLength(4);
     const covr = JSON.parse(fs.readFileSync(path.join(d, "M_COVR.geojson"), "utf8"));
     expect(covr.features).toHaveLength(2);
     const depare = JSON.parse(fs.readFileSync(path.join(d, "DEPARE.geojson"), "utf8"));
@@ -471,8 +468,9 @@ describe("a request on an aborted download", () => {
 });
 
 describe("small pages", () => {
-  test("a page asks for at least minPageCount features, and a small layer is one page", async () => {
+  test("a page asks for at least minPageCount features, and a small layer is one page and its end", async () => {
     const counts: number[] = [];
+    const starts: number[] = [];
     const features = Array.from({ length: 23 }, (_, i) => ({
       type: "Feature",
       id: `s${i}`,
@@ -488,6 +486,7 @@ describe("small pages", () => {
       const count = Number(u.searchParams.get("count"));
       const start = Number(u.searchParams.get("startIndex"));
       counts.push(count);
+      starts.push(start);
       const body = { type: "FeatureCollection", features: features.slice(start, start + count) };
       return Promise.resolve({
         ok: true,
@@ -503,7 +502,9 @@ describe("small pages", () => {
       limit: limiter(4)
     });
     expect(got).toHaveLength(23);
-    expect(counts).toEqual([WFS_LIMITS.minPageCount]);
+    // The page, and the one from the count's last index that finds nothing after it.
+    expect(counts).toEqual([WFS_LIMITS.minPageCount, WFS_LIMITS.minPageCount]);
+    expect(starts.sort((a, b) => a - b)).toEqual([0, 22]);
   });
 });
 
@@ -638,18 +639,18 @@ describe("refusals and repeats", () => {
 });
 
 describe("a layer read short", () => {
-  test("an empty page before the reported count is reached fails, not an incomplete grid", async () => {
+  test("a layer that ends before the reported count fails, not an incomplete grid", async () => {
     const page = Array.from({ length: 250 }, (_, i) => ({
       ...depthArea([22, 60, 22.01, 60.01], 4),
       id: `a${i}`
     }));
+    // 250 features, the first page counting 600.
     const fetch: WfsFetch = (url) => {
       const start = Number(new URL(url).searchParams.get("startIndex"));
-      const features = start === 0 ? page : [];
       const body = {
         type: "FeatureCollection",
         numberMatched: start === 0 ? 600 : undefined,
-        features
+        features: pageOf(url, page)
       };
       return Promise.resolve({
         ok: true,

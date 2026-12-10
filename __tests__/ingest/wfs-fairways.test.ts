@@ -6,6 +6,7 @@ import type { FtiaLayers, FtiaObject } from "../../src/ingest/ftia-contract";
 import { FTIA_LAYERS } from "../../src/ingest/ftia-contract";
 import type { WfsFetch } from "../../src/ingest/wfs";
 import { downloadWfsCell } from "../../src/ingest/wfs";
+import { pageOf } from "../helpers/wfs-page";
 
 /**
  * The FTIA's navigation lines and swept areas are read beside the Traficom depths
@@ -109,7 +110,7 @@ describe("the FTIA's layers beside the depths", () => {
       if (typeName === FTIA_LAYERS.opening[0]) {
         return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve("") });
       }
-      return Promise.resolve(page(first(url) ? [...(served.get(typeName) ?? [])] : []));
+      return Promise.resolve(page(pageOf(url, served.get(typeName) ?? [])));
     };
     const counts = await downloadWfsCell({
       fetch,

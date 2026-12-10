@@ -397,12 +397,20 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    request; its pages are sorted by `IDENTIFIER` and read up to 4 at a time across the three
    layers, since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s
    instead of 82 s). A count over 50 000 is refused before any page, and pages holding more or
-   fewer features than the count, or one feature twice, fail the download. Without a count
-   from hits, pages are read one at a time to an empty page or to the count a page reports; a
-   page with no count keeps the last one reported (2026-12-08: before, a first page reporting 3
-   and an empty second page with none passed 2 features). The survey's paging is the same
-   function (`eachPage` in `wfs-fetch.ts`), so it also refuses more features than the count,
-   which it used to accept. Each page is
+   fewer features than the count, or one feature twice, fail the download. Each page after a
+   layer's first is asked from one index early and must begin with the feature read last at
+   that index, and a page from the count's last index must hold that feature and no other
+   (2026-12-10): a change of the layer during the download that would lose a feature fails it,
+   where before a feature added before a page already read could push the last one out of the
+   read while the pages still made the count. Without a count from hits, pages are read one at a
+   time, joined the same way, to a page with nothing past the feature it repeats (or, after a
+   first page of one feature, an empty next index), and the features read must make the last
+   count a page reported; a page with no count keeps the last one reported (2026-12-08: before,
+   a first page reporting 3 and an empty second page with none passed 2 features). Before
+   2026-12-10 that read ended once the features read made a reported count, dropping any
+   feature past it, and a feature removed before a page already read could let the next page
+   skip one. The survey's paging is the same function (`eachPage` in `wfs-pages.ts`). Each
+   page is
    read as a stream: more than 64 MB, or 30 s without a byte, fails the download, which then
    waits 5 minutes as after any failure, and the previous index stays. The living chart is
    moved onto the new index in slices of 1 000 cells, each its own turn of the event loop, and
