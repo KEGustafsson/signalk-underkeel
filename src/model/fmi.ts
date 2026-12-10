@@ -160,8 +160,15 @@ function query(base: string, params: Record<string, string>): string {
   return `${base}?${q.toString()}`;
 }
 
-/** FMI answered a request with an error status. */
-class Refused extends Error {}
+/**
+ * FMI's own answer that it has no data for the point: HTTP 400 with an exception report saying
+ * "No data available" (a forecast asked inland or outside its model; checked against
+ * opendata.fmi.fi on 2026-12-10). Any other failure, a 400 saying something else included, is
+ * no answer about the point.
+ */
+class NoDataThere extends Error {}
+
+const NO_DATA = /<ExceptionText>\s*No data available\b/;
 
 /** What an `FmiProvider` holds (`ProviderState`): its last forecast and observation. */
 export interface FmiState {
@@ -183,7 +190,8 @@ export class FmiProvider implements WaterLevelProvider {
   private observation?: Observation;
   private error?: string;
   private fetches = 0;
-  private noAnswer = false;
+  /** How the last forecast request ended; none before the first ends, and in a copy (`of`). */
+  private outcome?: "forecast" | "noneThere" | "noAnswer";
   private inFlight?: Promise<void>;
   private readonly controller = new AbortController();
 
@@ -225,19 +233,20 @@ export class FmiProvider implements WaterLevelProvider {
   }
 
   /**
-   * Whether the last forecast request ended with no answer from FMI: a timeout or a dropped
-   * connection, not a refusal such as "No data available" where FMI has no forecast.
+   * Whether the last forecast request ended without a forecast and without FMI's answer that it
+   * has no data there (`NoDataThere`): a timeout, a dropped connection, any other error status,
+   * a response with no sea-level values.
    */
   unanswered(): boolean {
-    return this.noAnswer;
+    return this.outcome === "noAnswer";
   }
 
   /**
-   * FMI answered the last request and holds no forecast for the point (inland, outside its
-   * model): an answer, unlike a timeout, a throw or a request never made.
+   * FMI said in answer to the last forecast request that it has no data for the point (inland,
+   * outside its model: `NoDataThere`), and no forecast is held from before.
    */
   refused(): boolean {
-    return !this.noAnswer && this.forecast === undefined && this.error !== undefined;
+    return this.outcome === "noneThere" && this.forecast === undefined;
   }
 
   /** The update in flight, if any; never rejects. */
@@ -254,7 +263,7 @@ export class FmiProvider implements WaterLevelProvider {
     this.inFlight ??= this.fetchAll(position, now)
       .catch((e: unknown) => {
         // Not FMI's answer: the point is not refused.
-        this.noAnswer = true;
+        this.outcome = "noAnswer";
         this.error = `forecast update failed: ${e instanceof Error ? e.message : String(e)}`;
       })
       .finally(() => {
@@ -285,8 +294,8 @@ export class FmiProvider implements WaterLevelProvider {
     if (this.controller.signal.aborted) {
       return;
     }
-    this.noAnswer = forecast.status === "rejected" && !(forecast.reason instanceof Refused);
     if (forecast.status === "rejected") {
+      this.outcome = forecast.reason instanceof NoDataThere ? "noneThere" : "noAnswer";
       this.error = `forecast request failed: ${String(forecast.reason)}`;
       return;
     }
@@ -296,9 +305,11 @@ export class FmiProvider implements WaterLevelProvider {
       n2000: centimetres(fc.get(FORECAST_PARAMS.n2000))
     };
     if (series.mw.length === 0 && series.n2000.length === 0) {
+      this.outcome = "noAnswer";
       this.error = "forecast response held no sea-level values";
       return;
     }
+    this.outcome = "forecast";
     this.forecast = { fetchedAt: now, position, series };
     this.fetches++;
     this.error = undefined;
@@ -313,7 +324,8 @@ export class FmiProvider implements WaterLevelProvider {
       signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
     });
     if (!res.ok) {
-      throw new Refused(`HTTP ${res.status}`);
+      const said = res.status === 400 ? await res.text().catch(() => "") : "";
+      throw new (NO_DATA.test(said) ? NoDataThere : Error)(`HTTP ${res.status}`);
     }
     return res.text();
   }

@@ -1008,15 +1008,18 @@ and `h = 0` would then assume more water than was last observed.
   once its forecast is older than the update interval. The region's level is one value at every
   position: at each time the lowest of its points for depth and the highest for clearances, with
   the widest σ, so a level kept for an interval stands for every box and leg of the plan. A
-  point FMI has no forecast for (inland, or outside its model; it answers 400) is left out. A
-  request FMI does not answer (a timeout, a dropped connection) is made once more before the
+  point FMI has no forecast for (inland, or outside its model; it answers 400 with "No data
+  available") is left out. A request FMI does not answer (a timeout, a dropped connection, any
+  other error status, a response with no sea-level values) is made once more before the
   plan goes on: the first after a start took 11 s of the 15 s timeout on the running server,
   and a region whose request timed out was at chart datum for the next minute.
   Only a point FMI refused is left out (decision, 2026-12-07, invariant 3): a point whose
   request went unanswered twice, or whose forecast is over 30 minutes old with a failed refresh,
   stays in the region with no level, so the region falls back, marked, with the point's reason.
   Before, such a point was dropped and the region took the other points' level, possibly from a
-  point 30 km or more from the route.
+  point 30 km or more from the route. Until 2026-12-10 any error status, and a response with no
+  sea-level values, counted as a refusal, so a busy or rate-limiting FMI could drop the point
+  too.
   With no point answering, or a region over 48 cells, the region has no level: chart datum
   with σ 0.3 m, marked `WATER_LEVEL_FALLBACK`, never the vessel's last level. A source whose
   level does not depend on position (manual, Signal K tide, none) serves a region as it is.

@@ -2,6 +2,16 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- A planned region's forecast point with no forecast because FMI answered it with an error status
+  other than its "No data available" answer (a busy or rate-limiting server, an error page from a
+  proxy), or with a response holding no sea-level values, puts the region at the marked fallback
+  level (a leg it clears is `unverified`), as a point FMI did not answer at all does. Before, such
+  a point was left out of the region, as one FMI says it has no data for still is.
+
 ## [0.15.0] - 2026-12-09
 
 ### Changed

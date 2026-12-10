@@ -184,6 +184,38 @@ describe("FMI provider", () => {
     expect(empty.health().message).toBe("forecast response held no sea-level values");
   });
 
+  test("only FMI's no-data answer refuses a point; every other failure is no answer", async () => {
+    const noData =
+      "<ExceptionReport><Exception><ExceptionText>No data available for &apos;10,70&apos;!</ExceptionText></Exception></ExceptionReport>";
+    const cases: [answer: { status: number; body?: string } | Error, refused: boolean][] = [
+      [{ status: 400, body: noData }, true],
+      [{ status: 400, body: "<html>Bad Request</html>" }, false],
+      [{ status: 429 }, false],
+      [{ status: 503, body: noData }, false],
+      [{ status: 200, body: simple([]) }, false],
+      [new Error("ECONNRESET"), false]
+    ];
+    const seen = await Promise.all(
+      cases.map(async ([answer]) => {
+        const p = new FmiProvider(fakeFetch((q) => (q.includes("forecast") ? answer : BOTH(q))));
+        await p.update(HELSINKI, NOW);
+        return [p.refused(), p.unanswered()];
+      })
+    );
+    expect(seen).toEqual(cases.map(([, refused]) => [refused, !refused]));
+    // A forecast held from before is not refused; neither is a copy, which asks nothing.
+    let gone = false;
+    const held = new FmiProvider(
+      fakeFetch((q) => (gone ? { status: 400, body: noData } : BOTH(q)))
+    );
+    await held.update(HELSINKI, NOW);
+    gone = true;
+    await held.update(HELSINKI, NOW + 20 * 60000);
+    expect(held.refused()).toBe(false);
+    const copy = FmiProvider.of({ kind: "fmi", error: "forecast request failed", fetches: 0 });
+    expect([copy.refused(), copy.unanswered()]).toEqual([false, false]);
+  });
+
   test("a failed refresh keeps the last forecast until it is stale", async () => {
     let up = true;
     const p = new FmiProvider(fakeFetch((q) => (up ? BOTH(q) : { status: 500 })));

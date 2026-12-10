@@ -614,7 +614,10 @@ A route planned by signalk-route-planner takes the water level of the region it 
 not the vessel's: the forecast is fetched at points across the region, and the plan is held to
 the lowest of them for depth and the highest for bridges. A trip at Helsinki planned from a boat
 at Pargas reads Helsinki's water. Where FMI has no forecast the plan is made at chart datum and
-its legs say so (`WATER_LEVEL_FALLBACK`).
+its legs say so (`WATER_LEVEL_FALLBACK`). A point of the region with no forecast because FMI did
+not answer it (a timeout, an error status other than "No data available", a response with no
+sea-level values), or with a stale forecast, puts the region's level on the fallback, marked the
+same way: only a point FMI says it has no data for is left out of the region.
 
 A forecast or tide feed gives the level for a time on the system clock. A Raspberry Pi without
 a real-time clock or time sync can boot hours off, so the plugin compares the system clock with
