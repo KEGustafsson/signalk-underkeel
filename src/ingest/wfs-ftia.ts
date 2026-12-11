@@ -1,5 +1,6 @@
 import type { Bbox, WfsFeature } from "./wfs-fetch";
-import { fetchLayer, limiter, num, readableLine, retried } from "./wfs-fetch";
+import { limiter, num, readableLine, retried } from "./wfs-fetch";
+import { fetchLayer } from "./wfs-pages";
 import type { WfsDownload } from "./wfs";
 import { referenceOf } from "./fairway-gaps";
 import type { FtiaLayers, FtiaObject } from "./ftia-contract";

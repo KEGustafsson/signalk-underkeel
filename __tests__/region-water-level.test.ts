@@ -39,6 +39,13 @@ function forecastXml(cm: number): string {
   return `<wfs:FeatureCollection>${rows.join("")}</wfs:FeatureCollection>`;
 }
 
+/** FMI's answer where it has no forecast (opendata.fmi.fi, 2026-12-10), HTTP 400. */
+const NO_DATA_XML = `<ExceptionReport xmlns="http://www.opengis.net/ows/1.1" version="2.0.0">
+  <Exception exceptionCode="OperationParsingFailed">
+    <ExceptionText>No data available for &apos;Jyväskylä keskus&apos;!</ExceptionText>
+  </Exception>
+</ExceptionReport>`;
+
 /** The point a forecast request asks at. */
 function askedAt(url: string): LonLat | undefined {
   const m = /latlon=(-?[\d.]+)%2C(-?[\d.]+)/.exec(url);
@@ -60,7 +67,7 @@ function fmi(cm: (p: LonLat) => number | undefined, asked: LonLat[] = []): Fetch
     return Promise.resolve({
       ok: level !== undefined,
       status: level === undefined ? 400 : 200,
-      text: () => Promise.resolve(level === undefined ? "<x/>" : forecastXml(level))
+      text: () => Promise.resolve(level === undefined ? NO_DATA_XML : forecastXml(level))
     });
   };
 }
@@ -181,6 +188,44 @@ describe("a planned region's water level", () => {
     expect(low?.degraded).toMatch(/a point of the planned region/);
     expect(levels?.highest(NOW, NOW + HOUR, NOW).degraded).toBeDefined();
   });
+
+  test.each([
+    ["503 Service Unavailable", 503, "<html>busy</html>"],
+    ["429 Too Many Requests", 429, ""],
+    ["a 400 that is not FMI's no-data answer", 400, "<html>Bad Request</html>"],
+    ["a response with no sea-level values", 200, "<wfs:FeatureCollection/>"]
+  ])(
+    "a point FMI answers with %s is the marked fallback and asked again, not left out",
+    async (_name, status, body) => {
+      const asked: LonLat[] = [];
+      const answering = fmi((p) => (p[1] < 60.3 ? 10 : 30), asked);
+      const north: FetchLike = (url, init) => {
+        const p = askedAt(url);
+        if (p && p[1] > 60.3) {
+          asked.push(p);
+          return Promise.resolve({
+            ok: status === 200,
+            status,
+            text: () => Promise.resolve(body)
+          });
+        }
+        return answering(url, init);
+      };
+      const s = await service(north);
+      asked.length = 0;
+      const levels = await s.area([24.9, 60.2, 25.1, 60.4], NOW);
+      const low = levels?.over(NOW, NOW + HOUR, NOW);
+      // Left out, the region would take the southern 10 cm, unmarked.
+      expect(low).toMatchObject({ h: 0, source: "fallback" });
+      expect(low?.degraded).toMatch(/a point of the planned region/);
+      expect(levels?.highest(NOW, NOW + HOUR, NOW).degraded).toBeDefined();
+      // Each northern point asked twice: the request it did not answer is made once more.
+      const northern = asked.filter((p) => p[1] > 60.3).map(String);
+      const points = new Set(northern);
+      expect(points.size).toBeGreaterThan(0);
+      expect(northern).toHaveLength(2 * points.size);
+    }
+  );
 
   test("a point whose forecast went stale is the marked fallback, not the other points' level", async () => {
     let lost = false;

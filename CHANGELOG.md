@@ -2,6 +2,37 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- A WFS layer of two or more features is no longer read from a server that sends one feature to
+  a page that asks for more: its download fails, since each page after the first now repeats the
+  feature read before it (below) and has no room for another. A layer of one feature is still
+  read. A server that sends 50 or fewer features a page is read only while a layer's page
+  requests stay within 8 plus one for every 50 features read; past that its downloads fail
+  instead of asking a page for every few features (at two a page, a layer of 50 000 features
+  would take 50 000 requests).
+
+### Fixed
+
+- A planned region's forecast point with no forecast because FMI answered it with an error status
+  other than its "No data available" answer (a busy or rate-limiting server, an error page from a
+  proxy), or with a response holding no sea-level values, puts the region at the marked fallback
+  level (a leg it clears is `unverified`), as a point FMI did not answer at all does. Before, such
+  a point was left out of the region, as one FMI says it has no data for still is.
+- A Traficom or FTIA WFS layer that changes during its download no longer loses a feature it
+  held throughout the download under one identifier, the value its pages are sorted by: where it
+  would, the download fails, and a later try can succeed. A feature added, removed or given
+  another identifier during the download may or may not be in it, as in a download just before
+  or after the change. Before, a feature added could push another out of the download
+  while the features read still made the layer's count, and a layer read page by page, as the
+  depth survey reads them, could skip a feature after one was removed. A layer read page by page
+  is also read until a page holds nothing new; before, it ended once the features read made a
+  count a page reported, dropping any feature past it. A page that reports a count other than
+  the layer's count from its hits request fails the download, and a feature on two pages fails
+  it with an error a later try can get past, where before it was refused.
+
 ## [0.15.0] - 2026-12-09
 
 ### Changed

@@ -4,8 +4,9 @@ import os from "os";
 import path from "path";
 import { haversine } from "../../src/foundation/geo";
 import { readCellDirectory } from "../../src/ingest/cell-reader";
-import { fetchLayer, forEachPage, limiter } from "../../src/ingest/wfs-fetch";
+import { limiter, retried, WfsRefusal } from "../../src/ingest/wfs-fetch";
 import type { WfsFeature } from "../../src/ingest/wfs-fetch";
+import { fetchLayer, forEachPage } from "../../src/ingest/wfs-pages";
 import type { WfsFetch } from "../../src/ingest/wfs";
 import {
   bboxProblem,
@@ -14,6 +15,7 @@ import {
   downloadWfsCell,
   WFS_LIMITS
 } from "../../src/ingest/wfs";
+import { pageOf } from "../helpers/wfs-page";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-wfs-ingest-"));
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -175,7 +177,7 @@ describe("Traficom WFS ingest", () => {
               }
             }
           ];
-          return Promise.resolve(reply(q.get("startIndex") === "0" ? [line, ...broken] : []));
+          return Promise.resolve(reply(pageOf(url, [line, ...broken])));
         }
         return Promise.resolve(
           reply(url.includes("DepthArea_A") && url.includes("startIndex=0") ? [area] : [])
@@ -206,16 +208,18 @@ describe("Traficom WFS ingest", () => {
     expect(readCellDirectory(dir, 0).rules).toEqual([]);
   });
 
-  test("pages are fetched until one comes back empty", async () => {
+  test("pages are fetched until one holds nothing past the feature it repeats", async () => {
     const starts: string[] = [];
+    const soundings = Array.from({ length: WFS_LIMITS.pageSize }, (_, i) => ({
+      ...sounding,
+      id: `Sounding_P.${i}`
+    }));
     const fetch: WfsFetch = (url) => {
-      const start = new URL(url).searchParams.get("startIndex") as string;
-      starts.push(start);
-      const pages = url.includes("Sounding_P")
-        ? { "0": WFS_LIMITS.pageSize, [String(WFS_LIMITS.pageSize)]: 1 }
-        : { "0": 1 };
-      const n = (pages as Record<string, number>)[start] ?? 0;
-      return Promise.resolve(reply(Array.from({ length: n }, () => sounding)));
+      const q = new URL(url).searchParams;
+      if (url.includes("Sounding_P") && q.has("startIndex")) {
+        starts.push(q.get("startIndex") as string);
+      }
+      return Promise.resolve(reply(pageOf(url, url.includes("Sounding_P") ? soundings : [area])));
     };
     const counts = await downloadWfsCell({
       fetch,
@@ -224,8 +228,9 @@ describe("Traficom WFS ingest", () => {
       dir: path.join(TMP, "paged"),
       now: new Date()
     });
-    expect(counts.soundings).toBe(WFS_LIMITS.pageSize + 1);
-    expect(starts).toContain(String(WFS_LIMITS.pageSize));
+    expect(counts.soundings).toBe(WFS_LIMITS.pageSize);
+    // The page after the first starts at the last feature read, and holds nothing after it.
+    expect(starts).toEqual(["0", String(WFS_LIMITS.pageSize - 1)]);
   });
 
   test("a server that caps its pages below the asked count is read to the end", async () => {
@@ -251,17 +256,104 @@ describe("Traficom WFS ingest", () => {
     expect(await read(false)).toBe(7);
   });
 
-  test("a server that ignores startIndex is refused after maxPages pages", async () => {
-    const fetch: WfsFetch = () => Promise.resolve(reply([sounding]));
+  test("a layer that never ends is refused past maxFeatures; one that ignores startIndex fails", async () => {
+    const d = {
+      url: "https://wfs.test/wfs",
+      bbox: [21.95, 59.95, 22.05, 60.05] as [number, number, number, number],
+      now: new Date()
+    };
+    // 60 features from wherever a page starts: every page joins the one before it.
+    let asked = 0;
+    const endless: WfsFetch = (url) => {
+      asked++;
+      const start = Number(new URL(url).searchParams.get("startIndex"));
+      return Promise.resolve(
+        reply(
+          Array.from({ length: 60 }, (_, i) => ({ ...sounding, id: `Sounding_P.${start + i}` }))
+        )
+      );
+    };
+    // Each page adds 59 features: the feature cap ends the read.
+    const limits = WFS_LIMITS as { maxFeatures: number };
+    const cap = limits.maxFeatures;
+    limits.maxFeatures = 300;
+    try {
+      await expect(
+        downloadWfsCell({ ...d, fetch: endless, dir: path.join(TMP, "endless") })
+      ).rejects.toThrow("more than 300 features");
+    } finally {
+      limits.maxFeatures = cap;
+    }
+    // Three layers, each refused once it passes 300 features: a hits request and 6 pages.
+    expect(asked).toBeLessThanOrEqual(3 * 7);
+    // The same two features to every page, without ids: the second page does not join the first.
+    const ignoring: WfsFetch = () =>
+      Promise.resolve(reply([sounding, { ...sounding, properties: { IDENTIFIER: "FI 5" } }]));
     await expect(
-      downloadWfsCell({
-        fetch,
-        url: "https://wfs.test/wfs",
-        bbox: [21.95, 59.95, 22.05, 60.05],
-        dir: path.join(TMP, "endless"),
-        now: new Date()
-      })
-    ).rejects.toThrow(`more than ${WFS_LIMITS.maxPages} pages`);
+      downloadWfsCell({ ...d, fetch: ignoring, dir: path.join(TMP, "ignoring") })
+    ).rejects.toThrow("the pages do not join");
+  });
+
+  test("a layer's page requests are held to the features they bring, on both paths", async () => {
+    // A layer of 2 000 features, at most `log.perPage` from wherever a page starts.
+    const n = 2000;
+    const server = (perPage: number) => {
+      const log = { asked: 0, perPage };
+      const fetch: WfsFetch = (url) => {
+        const q = new URL(url).searchParams;
+        if (q.get("resultType") === "hits") {
+          const text = `<wfs:FeatureCollection numberMatched="${n}"/>`;
+          return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+        }
+        log.asked++;
+        const start = Number(q.get("startIndex"));
+        const size = Math.max(0, Math.min(log.perPage, Number(q.get("count")), n - start));
+        return Promise.resolve(
+          reply(Array.from({ length: size }, (_, i) => ({ ...sounding, id: `S.${start + i}` })))
+        );
+      };
+      return { fetch, log };
+    };
+    const request = (fetch: WfsFetch) => ({
+      fetch,
+      base: "https://wfs.test/wfs",
+      typeName: "rajoitettu:Sounding_P",
+      bbox: [21.95, 59.95, 22.05, 60.05] as [number, number, number, number],
+      limit: limiter(WFS_LIMITS.concurrency)
+    });
+    const paged = (fetch: WfsFetch) => forEachPage(request(fetch), 100, () => undefined);
+    // One more than minNewPerPage a page: both paths read the whole layer.
+    const enough = WFS_LIMITS.minNewPerPage + 1;
+    await expect(fetchLayer(request(server(enough).fetch))).resolves.toHaveLength(n);
+    await expect(paged(server(enough).fetch)).resolves.toBe(n);
+    // Two a page, one new each: failed within pageSlack requests, not one request a feature.
+    const counted = (fetch: WfsFetch) => fetchLayer(request(fetch));
+    for (const read of [counted, paged]) {
+      const few = server(2);
+      const failed: Promise<unknown> = read(few.fetch);
+      await expect(failed).rejects.toThrow(
+        `the server sends ${WFS_LIMITS.minNewPerPage} or fewer features a page`
+      );
+      expect(few.log.asked).toBeLessThanOrEqual(WFS_LIMITS.pageSlack + WFS_LIMITS.concurrency);
+      // Not a refusal: once the server sends full pages again, a try again reads the layer.
+      await expect(failed).rejects.not.toBeInstanceOf(WfsRefusal);
+      const limits = WFS_LIMITS as { retryPauseMs: number };
+      const pause = limits.retryPauseMs;
+      limits.retryPauseMs = 0;
+      try {
+        let tries = 0;
+        const again = await retried<unknown>(() => {
+          if (++tries === 2) {
+            few.log.perPage = enough;
+          }
+          return read(few.fetch);
+        });
+        expect(tries).toBe(2);
+        expect(Array.isArray(again) ? again.length : again).toBe(n);
+      } finally {
+        limits.retryPauseMs = pause;
+      }
+    }
   });
 
   test("with retry, a layer the WFS breaks off is tried again; without, the download fails", async () => {
@@ -366,11 +458,10 @@ describe("Traficom WFS ingest", () => {
             return Promise.reject(new Error("ECONNREFUSED"));
           }
           const areas = layer === AREAS;
-          const first = q.get("startIndex") === "0";
           // One swept to 2.7 m; one with no swept depth, which says nothing of the depth; and
           // malformed ones, which are left out.
           return Promise.resolve(
-            reply(areas && first ? [fairway(1, 2.7), fairway(2), ...malformed] : [])
+            reply(areas ? pageOf(url, [fairway(1, 2.7), fairway(2), ...malformed]) : [])
           );
         }
         return Promise.resolve(
@@ -467,7 +558,7 @@ describe("Traficom WFS ingest", () => {
           const sent = areas
             ? [fairway(1, 21.98, 21.99, "MW2020"), fairway(2, 21.9915, 22.0, second)]
             : [line];
-          return Promise.resolve(reply(first ? sent : []));
+          return Promise.resolve(reply(pageOf(url, sent)));
         }
         return Promise.resolve(reply(url.includes("DepthArea_A") && first ? [area] : []));
       };
@@ -577,10 +668,10 @@ describe("Traficom WFS ingest", () => {
       );
     });
 
-    test("a server that ignores startIndex fails on the repeated features", async () => {
+    test("a server that ignores startIndex fails, its pages not joining", async () => {
       const { fetch } = server(numbered(400), { ignoreStart: true });
       await expect(download(fetch, "repeated")).rejects.toThrow(
-        "rajoitettu:Sounding_P: the same feature on more than one page"
+        "rajoitettu:Sounding_P: the pages do not join"
       );
     });
 
@@ -593,7 +684,7 @@ describe("Traficom WFS ingest", () => {
         pageMatched: 3 * n
       });
       await expect(download(repeating.fetch, "sequential-repeated")).rejects.toThrow(
-        "rajoitettu:Sounding_P: the same feature on more than one page"
+        "rajoitettu:Sounding_P: the pages do not join"
       );
       const short = server(numbered(n + 3), { matched: NaN, pageMatched: n + 5 });
       await expect(download(short.fetch, "sequential-short")).rejects.toThrow(
@@ -718,7 +809,8 @@ describe("Traficom WFS ingest", () => {
             : body(streamed(empty(), 1, 0))
         );
       const running = download(fetch, "slow");
-      await jest.advanceTimersByTimeAsync(5 * 60_000);
+      // The page from index 0 twice: the first, and the one that confirms its lone feature.
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
       await expect(running).resolves.toMatchObject({ depthAreas: 1 });
     });
 
@@ -736,6 +828,15 @@ describe("Traficom WFS ingest", () => {
 });
 
 describe("a layer read page by page, with no count from hits", () => {
+  // Pages of 1 to 8 features: the request budget (tested above) is not what these read to.
+  const limits = WFS_LIMITS as { minNewPerPage: number };
+  const minNew = limits.minNewPerPage;
+  beforeAll(() => {
+    limits.minNewPerPage = 1;
+  });
+  afterAll(() => {
+    limits.minNewPerPage = minNew;
+  });
   /**
    * A server of `n` features that answers at most `perPage` to a page, numberMatched `count`
    * on the requests `reports` picks (cycled); `reported` records whether a page it served
@@ -778,7 +879,33 @@ describe("a layer read page by page, with no count from hits", () => {
       (err: unknown) => (err instanceof Error ? err.message : String(err))
     );
 
-  test("both paging paths hold the read to the last count a page reported", async () => {
+  test("a stable layer of maxFeatures features is read whole under a 500-feature page cap", async () => {
+    const n = WFS_LIMITS.maxFeatures;
+    const ids = Array.from({ length: n }, (_, i) => `f${i}`);
+    const capped =
+      (counted: boolean): WfsFetch =>
+      (url) => {
+        const q = new URL(url).searchParams;
+        const start = Number(q.get("startIndex"));
+        const text =
+          q.get("resultType") === "hits"
+            ? `<wfs:FeatureCollection${counted ? ` numberMatched="${n}"` : ""}/>`
+            : JSON.stringify({
+                type: "FeatureCollection",
+                numberMatched: n,
+                features: ids
+                  .slice(start, start + Math.min(500, Number(q.get("count"))))
+                  .map((id) => ({ type: "Feature", id, geometry: null, properties: null }))
+              });
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+      };
+    for (const counted of [true, false]) {
+      const got = await fetchLayer(request(capped(counted)));
+      expect(got.length === n && got.every((f, i) => f.id === ids[i])).toBe(true);
+    }
+  });
+
+  test("both paging paths read to a page with nothing new, held to the last count a page reported", async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.integer({ min: 0, max: 40 }),
@@ -798,19 +925,16 @@ describe("a layer read page by page, with no count from hits", () => {
           const ids = (k: number): string[] => Array.from({ length: k }, (_, i) => `f${i}`);
           const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
           let right: boolean;
-          if (!one.seen.reported || count === n) {
+          if (perPage === 1 && n > 1) {
+            // A page of one feature repeats the last one read and holds nothing new: told from
+            // the end by the index past it, never read as a layer of one.
+            right = typeof layer === "string" && layer.includes("one feature a page");
+          } else if (!one.seen.reported || count === n) {
             right = same(layer, ids(n));
-          } else if (count > n) {
-            // Short of the count: refused, whichever pages reported it.
-            right = layer === `rajoitettu:Sounding_P: ${n} features read, ${count} matched`;
           } else {
-            // Over the count: the read ends at it, or refuses the page that takes it past.
-            right =
-              same(layer, ids(count)) ||
-              (typeof layer === "string" &&
-                new RegExp(`^rajoitettu:Sounding_P: \\d+ features read, ${count} matched$`).test(
-                  layer
-                ));
+            // Short of the count or over it: failed, whichever pages reported it. Over it, the
+            // features past the count are not dropped.
+            right = layer === `rajoitettu:Sounding_P: ${n} features read, ${count} matched`;
           }
           return right && same(each, layer) && one.seen.reported === two.seen.reported;
         }

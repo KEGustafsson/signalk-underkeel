@@ -394,17 +394,35 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    258–292 ms with 32; the handover now 21–23 and 68–97 ms, on x86). The rebuild
    builds only the z10 roots that the WFS cell reaches in the saved index or now, and copies
    the others from the saved index (§4.3). Each layer's count comes from a `resultType=hits`
-   request; its pages are sorted by `IDENTIFIER` and read up to 4 at a time across the three
-   layers, since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s
-   instead of 82 s). A count over 50 000 is refused before any page, and pages holding more or
-   fewer features than the count, or one feature twice, fail the download. Without a count
-   from hits, pages are read one at a time to an empty page or to the count a page reports; a
-   page with no count keeps the last one reported (2026-12-08: before, a first page reporting 3
-   and an empty second page with none passed 2 features). The survey's paging is the same
-   function (`eachPage` in `wfs-fetch.ts`), so it also refuses more features than the count,
-   which it used to accept. Each page is
-   read as a stream: more than 64 MB, or 30 s without a byte, fails the download, which then
-   waits 5 minutes as after any failure, and the previous index stays. The living chart is
+   request; its pages are sorted by `IDENTIFIER` and read up to 4 at a time across the three layers,
+   since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s instead of 82 s).
+   A count over 50 000 is refused before any page. The pages of a layer are joined, each page after
+   the first overlapping the one before it, and held to the count the server reports for it, so a
+   change of the layer during the download fails it rather than lose a feature (2026-12-10; the
+   reported count and the sort value 2026-12-11; the checks are documented at `fetchLayer` and
+   `eachPage` in `ingest/wfs-pages.ts`). From a server that sends two or more features to a page
+   that asks for them, and with no two features of a layer at one sort value, every feature the
+   layer held throughout the download at one sort value is then in it once, or the download fails.
+   The layers read meet the second condition: each is sorted by an identifier that is each feature's
+   own (`IDENTIFIER`, or the id or fairway number an FTIA layer is sorted by). A feature added,
+   removed or moved to another sort value during the download may or may not be in it, as in a
+   download just before or after the change: WFS 2.0 gives no snapshot or revision to hold the
+   requests to. Before 2026-12-10 a feature added before a page already read could push the last one
+   out of the download while the pages still made the count; a layer read page by page, as it is
+   without a count from hits, ended once the features read made a count a page reported, dropping
+   any feature past it, and a feature removed before a page already read could let the next page
+   skip one. Such a failure is an error, not a refusal (a feature on two pages was a refusal before
+   2026-12-11), since the cause is not certain: a server that ignores startIndex or pages wrongly,
+   or a change of the layer, which a later try can get past. From a server that sends one feature to
+   a page that asks for more, a layer of two or more features cannot be read this way, since each
+   page after the first has room only for the feature it repeats: its download fails, where before
+   it was read, while a layer of one feature is still read. A layer's page requests stay within 8
+   plus one for every 50 features read (2026-12-11), so a read from a server that sends a few
+   features a page fails within about 10 requests, unless the layer ends before, instead of taking
+   about a request a feature; one that sends more than 50 a page is read whole. The survey's paging
+   is the same function (`eachPage`). Each page is read as a stream: more than 64 MB, or 30 s
+   without a byte, fails the download, which then waits 5 minutes as after any failure, and the
+   previous index stays. The living chart is
    moved onto the new index in slices of 1 000 cells, each its own turn of the event loop, and
    the index is swapped in during the turn that finishes the move, so no query sees the new
    index without the living chart's adjustments (invariant 5). When only the WFS cell differs
@@ -1008,15 +1026,18 @@ and `h = 0` would then assume more water than was last observed.
   once its forecast is older than the update interval. The region's level is one value at every
   position: at each time the lowest of its points for depth and the highest for clearances, with
   the widest σ, so a level kept for an interval stands for every box and leg of the plan. A
-  point FMI has no forecast for (inland, or outside its model; it answers 400) is left out. A
-  request FMI does not answer (a timeout, a dropped connection) is made once more before the
+  point FMI has no forecast for (inland, or outside its model; it answers 400 with "No data
+  available") is left out. A request FMI does not answer (a timeout, a dropped connection, any
+  other error status, a response with no sea-level values) is made once more before the
   plan goes on: the first after a start took 11 s of the 15 s timeout on the running server,
   and a region whose request timed out was at chart datum for the next minute.
   Only a point FMI refused is left out (decision, 2026-12-07, invariant 3): a point whose
   request went unanswered twice, or whose forecast is over 30 minutes old with a failed refresh,
   stays in the region with no level, so the region falls back, marked, with the point's reason.
   Before, such a point was dropped and the region took the other points' level, possibly from a
-  point 30 km or more from the route.
+  point 30 km or more from the route. Until 2026-12-10 any error status, and a response with no
+  sea-level values, counted as a refusal, so a busy or rate-limiting FMI could drop the point
+  too.
   With no point answering, or a region over 48 cells, the region has no level: chart datum
   with σ 0.3 m, marked `WATER_LEVEL_FALLBACK`, never the vessel's last level. A source whose
   level does not depend on position (manual, Signal K tide, none) serves a region as it is.
