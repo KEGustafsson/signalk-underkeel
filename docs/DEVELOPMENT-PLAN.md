@@ -394,37 +394,33 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    258–292 ms with 32; the handover now 21–23 and 68–97 ms, on x86). The rebuild
    builds only the z10 roots that the WFS cell reaches in the saved index or now, and copies
    the others from the saved index (§4.3). Each layer's count comes from a `resultType=hits`
-   request; its pages are sorted by `IDENTIFIER` and read up to 4 at a time across the three
-   layers, since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s
-   instead of 82 s). A count over 50 000 is refused before any page, and pages holding more or fewer
-   features than the count, or one feature twice, fail the download. Each page after a layer's first
-   is asked from one index early and must begin with the feature read last at that index, at the
-   same sort value, no page may report a count other than the hits count or hold a feature past it,
-   and once the pages are in, a page from the count's last index must hold that feature and no
-   other (2026-12-10; the reported count and the sort value 2026-12-11): every feature the layer
-   held throughout the download at one sort value (`IDENTIFIER`, or the id or fairway number an
-   FTIA layer is sorted by, each feature's own) is then in it once, or the download fails, where
-   before a feature added before a page already read could push the last one out of the read while
-   the pages still made the count. A feature added, removed or moved
-   to another sort value during the download may or may not be in it, as in a download just before
-   or after the change: WFS 2.0 gives no snapshot or revision to hold the requests to. Without a
-   count from hits, pages are read one at a time, joined the same way, to a page with nothing past
-   the feature it repeats; a first page of one feature ends the read once the index past it is empty
-   and index 0, asked again, still holds that feature alone. The features read must make the last
-   count a page reported; a page with no count keeps the last one reported (2026-12-08: before, a
-   first page reporting 3 and an empty second page with none passed 2 features). Before 2026-12-10
-   that read ended once the features read made a reported count, dropping any feature past it, and a
-   feature removed before a page already read could let the next page skip one. Pages that do not
-   join, or a feature on two pages (a refusal before 2026-12-11), fail the read with an error, not a
-   refusal, since the cause is not certain: a server that ignores startIndex or pages wrongly, or a
-   change of the layer, which a later try can get past. A server that sends one feature to a page
-   that asks for more cannot be read this way, since each page after the first has room only for the
-   feature it repeats: its downloads fail, where before they were read. A layer's page requests stay
-   within 8 plus one for every 50 features read (2026-12-11), so a read from a server that sends a
-   few features a page fails within about 10 requests, unless the layer ends before, instead of
-   taking about a request a feature; one that sends more than 50 a page is read whole. The survey's
-   paging is the same function (`eachPage` in `wfs-pages.ts`). Each page is read as a stream: more
-   than 64 MB, or 30 s without a byte, fails the download, which then waits 5 minutes as after any
+   request; its pages are sorted by `IDENTIFIER` and read up to 4 at a time across the three layers,
+   since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s instead of 82 s).
+   A count over 50 000 is refused before any page. The pages of a layer are joined, each page after
+   the first overlapping the one before it, and held to the count the server reports for it, so a
+   change of the layer during the download fails it rather than lose a feature (2026-12-10; the
+   reported count and the sort value 2026-12-11; the checks are documented at `fetchLayer` and
+   `eachPage` in `ingest/wfs-pages.ts`). From a server that sends two or more features to a page
+   that asks for them, and with no two features of a layer at one sort value, every feature the
+   layer held throughout the download at one sort value is then in it once, or the download fails.
+   The layers read meet the second condition: each is sorted by an identifier that is each feature's
+   own (`IDENTIFIER`, or the id or fairway number an FTIA layer is sorted by). A feature added,
+   removed or moved to another sort value during the download may or may not be in it, as in a
+   download just before or after the change: WFS 2.0 gives no snapshot or revision to hold the
+   requests to. Before 2026-12-10 a feature added before a page already read could push the last one
+   out of the download while the pages still made the count; a layer read page by page, as it is
+   without a count from hits, ended once the features read made a count a page reported, dropping
+   any feature past it, and a feature removed before a page already read could let the next page
+   skip one. Such a failure is an error, not a refusal (a feature on two pages was a refusal before
+   2026-12-11), since the cause is not certain: a server that ignores startIndex or pages wrongly,
+   or a change of the layer, which a later try can get past. A server that sends one feature to a
+   page that asks for more cannot be read this way, since each page after the first has room only
+   for the feature it repeats: its downloads fail, where before they were read. A layer's page
+   requests stay within 8 plus one for every 50 features read (2026-12-11), so a read from a server
+   that sends a few features a page fails within about 10 requests, unless the layer ends before,
+   instead of taking about a request a feature; one that sends more than 50 a page is read whole.
+   The survey's paging is the same function (`eachPage`). Each page is read as a stream: more than
+   64 MB, or 30 s without a byte, fails the download, which then waits 5 minutes as after any
    failure, and the previous index stays. The living chart is
    moved onto the new index in slices of 1 000 cells, each its own turn of the event loop, and
    the index is swapped in during the turn that finishes the move, so no query sees the new
