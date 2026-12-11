@@ -133,14 +133,20 @@ describe("hull of footprints", () => {
         (pts) => {
           const hull = convexHull(pts as LonLat[]);
           const n = hull.length;
+          // The points right of a hull edge, asserted once per run (§7 Test runtime).
+          // `!(cross >= -1e-15)` fails a NaN as toBeGreaterThanOrEqual does.
+          const outside: { p: number[]; edge: number; cross: number }[] = [];
           for (const p of pts) {
             for (let i = 0; i < n && n >= 3; i++) {
               const a = hull[i] as LonLat;
               const b = hull[(i + 1) % n] as LonLat;
               const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-              expect(cross).toBeGreaterThanOrEqual(-1e-15);
+              if (!(cross >= -1e-15)) {
+                outside.push({ p, edge: i, cross });
+              }
             }
           }
+          expect(outside).toEqual([]);
         }
       )
     );

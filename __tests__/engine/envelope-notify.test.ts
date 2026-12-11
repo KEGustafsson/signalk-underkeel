@@ -133,9 +133,11 @@ describe("envelope", () => {
       // starboard extremes, so in a turn a hull corner can sit up to 2 m outside it.
       const near = (p: readonly number[]) =>
         rings.some((ring) => inside(p, ring) || edgeDistance(p, ring) < 2.5e-5);
-      for (const f of r.footprints) {
-        f.ring.forEach((p) => expect(near(p)).toBe(true));
-      }
+      // The footprint corners near no segment, asserted once (§7 Test runtime); empty when none.
+      const outside = r.footprints.flatMap((f, k) =>
+        f.ring.filter((p) => !near(p)).map((p) => ({ footprint: k, p }))
+      );
+      expect(outside).toEqual([]);
     }
   });
 

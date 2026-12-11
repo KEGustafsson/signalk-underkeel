@@ -38,14 +38,33 @@ const addArb = fc.record({
 
 type Store = Pick<NodeStore, "find" | "values" | "isSplit">;
 
-function expectSameNode(a: Store, b: Store, z: number, x: number, y: number): void {
+/** A number as text, -0 kept. */
+const num = (n: number | undefined): string => (Object.is(n, -0) ? "-0" : String(n));
+
+/**
+ * Where `a` and `b` disagree on the tile (z, x, y), as text; undefined when both miss it or
+ * both find it with the same split and the same values, compared as toEqual and toBe do
+ * (Object.is: -0 is not 0, NaN is NaN).
+ */
+function nodeFault(a: Store, b: Store, z: number, x: number, y: number): string | undefined {
   const i = a.find(z, x, y);
   const j = b.find(z, x, y);
-  expect(i === -1).toBe(j === -1);
-  if (i !== -1) {
-    expect(a.values(i)).toEqual(b.values(j));
-    expect(a.isSplit(i)).toBe(b.isSplit(j));
+  if ((i === -1) !== (j === -1)) {
+    return `${z}/${x}/${y}: found ${i}, reference ${j}`;
   }
+  if (i === -1) {
+    return undefined;
+  }
+  const v = a.values(i);
+  const w = b.values(j);
+  const keys = Object.keys(v) as (keyof NodeValues)[];
+  const same = keys.length === Object.keys(w).length && keys.every((k) => Object.is(v[k], w[k]));
+  if (same && a.isSplit(i) === b.isSplit(j)) {
+    return undefined;
+  }
+  const text = (u: NodeValues, split: boolean): string =>
+    `${keys.map((k) => `${k} ${num(u[k])}`).join(", ")}, split ${split}`;
+  return `${z}/${x}/${y}: ${text(v, a.isSplit(i))}; reference ${text(w, b.isSplit(j))}`;
 }
 
 describe("sorted-array node store", () => {
@@ -59,13 +78,24 @@ describe("sorted-array node store", () => {
           ref.add(a.z, a.x, a.y, a.v, a.split, a.survey);
         }
         expect(store.count).toBe(ref.count);
+        // Every add's faults, asserted once (§7 Test runtime); empty when none.
+        const faults: string[] = [];
         for (const a of adds) {
-          expectSameNode(store, ref, a.z, a.x, a.y);
-          expectSameNode(store, ref, a.z, a.x + 41, a.y);
-          expect(store.surveySigmaP[store.find(a.z, a.x, a.y)]).toBe(
-            ref.surveySigmaP[ref.find(a.z, a.x, a.y)]
-          );
+          for (const f of [
+            nodeFault(store, ref, a.z, a.x, a.y),
+            nodeFault(store, ref, a.z, a.x + 41, a.y)
+          ]) {
+            if (f !== undefined) {
+              faults.push(f);
+            }
+          }
+          const got = store.surveySigmaP[store.find(a.z, a.x, a.y)];
+          const want = ref.surveySigmaP[ref.find(a.z, a.x, a.y)];
+          if (!Object.is(got, want)) {
+            faults.push(`${a.z}/${a.x}/${a.y}: survey σP ${num(got)}, reference ${num(want)}`);
+          }
         }
+        expect(faults).toEqual([]);
         for (let z = MIN; z <= LEAF; z++) {
           const keys = [...store.entries(z)].map(([x, y, i]) => [tileKey(z, x, y), i]);
           expect(keys).toEqual(
@@ -134,16 +164,26 @@ describe("the fixture pyramid, built and loaded", () => {
         ref.add(z, x, y, built.values(i), built.isSplit(i), built.surveySigmaP[i] as number);
       }
     }
+    // Every tile's faults, asserted once (§7 Test runtime); empty when none.
+    const faults: string[] = [];
     for (let z = built.minZoom; z <= built.leafZoom; z++) {
       const xs = [...built.entries(z)].map(([x]) => x);
       const ys = [...built.entries(z)].map(([, y]) => y);
       for (let x = Math.min(...xs) - 1; x <= Math.max(...xs) + 1; x++) {
         for (let y = Math.min(...ys) - 1; y <= Math.max(...ys) + 1; y++) {
-          expectSameNode(built, ref, z, x, y);
-          expectSameNode(loaded, ref, z, x, y);
+          for (const [name, store] of [
+            ["built", built],
+            ["loaded", loaded]
+          ] as const) {
+            const f = nodeFault(store, ref, z, x, y);
+            if (f !== undefined) {
+              faults.push(`${name} ${f}`);
+            }
+          }
         }
       }
     }
+    expect(faults).toEqual([]);
   });
 });
 

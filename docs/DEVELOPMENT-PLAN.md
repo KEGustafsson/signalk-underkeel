@@ -3158,14 +3158,12 @@ and the invariant suites run at full depth in every run, the registry's included
   `vm.constants.DONT_CONTEXTIFY` context (Node 22.8 or later; on an older Node it is the stock
   environment). It throws if Jest stops building its context with one `vm.createContext` call,
   and `__tests__/test-environment.test.ts` checks that it is active. `jest-environment-node` is
-  a direct dev dependency. On an i5-8350U laptop the suite's 1087 tests take about 51 s and the
-  replay test about 3 s.
-- A test may make at most 20 000 `expect()` calls (`__tests__/helpers/assertion-budget.ts`),
+  a direct dev dependency. When it was added, the suite's 1087 tests took about 51 s on an
+  i5-8350U laptop and the replay test about 3 s.
+- A test may make at most 5 000 `expect()` calls (`__tests__/helpers/assertion-budget.ts`),
   since each costs about 30 µs. Per-element checks inside property loops are collected and
   asserted once, with the same predicate, so a violation still fails inside the property and
-  shrinks. The target is 5 000; six property tests still assert per element (up to 13 640
-  calls in `node-store.test.ts`, about 9 600 in `envelope-notify.test.ts` and
-  `geometry.test.ts`) and must be rewritten before the limit drops.
+  shrinks.
 - `__tests__/helpers/budget-reporter.js` prints the ten slowest files and the wall time. When
   `UNDERKEEL_TEST_BUDGET_S` is set it fails the run past that many seconds; CI sets 120 on
   `npm run verify`.
