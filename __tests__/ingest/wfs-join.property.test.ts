@@ -226,9 +226,10 @@ describe("a lone first feature", () => {
 
 describe("the count a read is held to", () => {
   test("is the hits count on every page of a counted read", async () => {
-    // Hits counts 2, and the pages hold the same two features, reporting `reported`.
+    // Hits counts 2, and the pages hold the same two features: the page from index 0 reports
+    // `first`, and the page from index 1 that ends the read, holding one feature, `last`.
     const server =
-      (reported: number): WfsFetch =>
+      (first: number, last: number): WfsFetch =>
       (url) => {
         const q = new URL(url).searchParams;
         const start = Number(q.get("startIndex"));
@@ -237,16 +238,20 @@ describe("the count a read is held to", () => {
             ? `<wfs:FeatureCollection numberMatched="2"/>`
             : JSON.stringify({
                 type: "FeatureCollection",
-                numberMatched: reported,
+                numberMatched: start === 0 ? first : last,
                 features: [10, 11].slice(start, start + Number(q.get("count"))).map(feature)
               });
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
       };
-    await expect(fetchLayer(request(server(3)))).rejects.toThrow(
-      "a page reports 3 features, 2 counted"
-    );
-    // The page from index 1 that ends the read holds one feature and reports 2: read whole.
-    await expect(fetchLayer(request(server(2)))).resolves.toHaveLength(2);
+    for (const [first, last] of [
+      [3, 3],
+      [2, 3]
+    ] as const) {
+      await expect(fetchLayer(request(server(first, last)))).rejects.toThrow(
+        "a page reports 3 features, 2 counted"
+      );
+    }
+    await expect(fetchLayer(request(server(2, 2)))).resolves.toHaveLength(2);
   });
 
   test("is the last one a page reported, not the first", async () => {
