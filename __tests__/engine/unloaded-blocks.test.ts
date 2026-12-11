@@ -259,9 +259,16 @@ describe("UKC tiles", () => {
   function raster(rects: UkcRect[]): Int8Array {
     const out = new Int8Array(SIDE * SIDE).fill(-1);
     const step = EXTENT / SIDE;
+    // Only the points near each rect: those further out fail the containment test below.
+    const near = (a: number, b: number): [number, number] => [
+      Math.max(0, Math.floor(a / step - 0.5) - 1),
+      Math.min(SIDE - 1, Math.ceil(b / step) + 1)
+    ];
     for (const r of rects) {
-      for (let j = 0; j < SIDE; j++) {
-        for (let i = 0; i < SIDE; i++) {
+      const [i0, i1] = near(r.x0, r.x1);
+      const [j0, j1] = near(r.y0, r.y1);
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
           const [px, py] = [(i + 0.5) * step, (j + 0.5) * step];
           if (px >= r.x0 && px < r.x1 && py >= r.y0 && py < r.y1) {
             out[j * SIDE + i] = Math.max(out[j * SIDE + i] as number, RANK[r.class]);

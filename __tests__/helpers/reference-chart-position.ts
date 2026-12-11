@@ -68,19 +68,41 @@ export function referenceChartPosition(
       levels.push([toGround(d), unmodelled ? MAX_CHART_SIGMA : Math.min(sigma, MAX_CHART_SIGMA)]);
     }
   }
+  // The levels by distance: at[k] the k-th distinct distance, upTo[k] the widest σ at most
+  // at[k] away, best[k] the max of r/S(r) over the distances r in (0, at[k]].
+  const sorted = [...levels].sort((p, q) => p[0] - q[0]);
+  const at: number[] = [];
+  const upTo: number[] = [];
+  const best: number[] = [];
+  for (let i = 0, s = 0, b = 0; i < sorted.length;) {
+    const r = (sorted[i] as [number, number])[0];
+    const below = s;
+    for (; i < sorted.length && (sorted[i] as [number, number])[0] === r; i++) {
+      s = Math.max(s, (sorted[i] as [number, number])[1]);
+    }
+    if (r > 0) {
+      b = Math.max(b, r / (below > 0 ? below : MAX_CHART_SIGMA));
+    }
+    at.push(r);
+    upTo.push(s);
+    best.push(b);
+  }
   /** max over 0 < r ≤ g of r/S(r), S(r) the widest σ less than r away (MAX_CHART_SIGMA if none). */
   const ratio = (g: number): number => {
-    let best = 0;
-    for (const r of [g, ...levels.map(([at]) => at).filter((at) => at > 0 && at < g)]) {
-      let s = 0;
-      for (const [at, sigma] of levels) {
-        if (at < r) {
-          s = Math.max(s, sigma);
-        }
+    // k: the number of distinct distances less than g.
+    let lo = 0;
+    let hi = at.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((at[mid] as number) < g) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
       }
-      best = Math.max(best, r / (s > 0 ? s : MAX_CHART_SIGMA));
     }
-    return best;
+    const s = lo > 0 ? (upTo[lo - 1] as number) : 0;
+    const before = lo > 0 ? (best[lo - 1] as number) : 0;
+    return Math.max(before, g / (s > 0 ? s : MAX_CHART_SIGMA));
   };
   const shaded = (g: number, weight: number): number =>
     g > 0 ? Math.min(weight, normalCdf(-ratio(g))) : weight;

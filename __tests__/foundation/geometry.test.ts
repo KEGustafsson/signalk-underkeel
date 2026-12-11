@@ -59,13 +59,21 @@ describe("planar geometry", () => {
         const dx = Math.max(rect.minX - x, 0, x - rect.maxX);
         const dy = Math.max(rect.minY - y, 0, y - rect.maxY);
         const exact = Math.hypot(dx, dy);
-        expect(pointRectDistance([x, y], rect)).toBeLessThanOrEqual(exact * REACH_SLACK);
-        expect(rectGap(r(x, y, x, y), rect)).toBeLessThanOrEqual(exact * REACH_SLACK);
         const ex = x - a;
         const ey = y - b;
-        expect(pointSegmentDistance([x, y], [a, b], [a, b])).toBeLessThanOrEqual(
-          Math.hypot(ex, ey) * REACH_SLACK
-        );
+        // The distances past their slack, by name, asserted once per run (§7 Test runtime).
+        // `!(d <= bound)` fails a NaN as toBeLessThanOrEqual does.
+        const checks: [string, number, number][] = [
+          ["point", pointRectDistance([x, y], rect), exact * REACH_SLACK],
+          ["gap", rectGap(r(x, y, x, y), rect), exact * REACH_SLACK],
+          [
+            "segment",
+            pointSegmentDistance([x, y], [a, b], [a, b]),
+            Math.hypot(ex, ey) * REACH_SLACK
+          ]
+        ];
+        const over = checks.filter(([, d, bound]) => !(d <= bound));
+        expect(over).toEqual([]);
       }),
       { numRuns: 2000 }
     );
@@ -267,6 +275,8 @@ describe("planar geometry", () => {
             if (!got) {
               return;
             }
+            // The points in no area, asserted once (§7 Test runtime); empty when none.
+            const outside: (readonly [number, number])[] = [];
             for (let i = 0; i <= 4; i++) {
               for (let j = 0; j <= 4; j++) {
                 const p = [x + (w * i) / 4 + 1e-7, y + (h * j) / 4 + 1e-7] as const;
@@ -276,9 +286,12 @@ describe("planar geometry", () => {
                 const inside = [lower, upper].some(
                   (g) => geomRectDistance(g, r(p[0], p[1], p[0], p[1])) <= SEAM_TOLERANCE + 1e-9
                 );
-                expect(inside).toBe(true);
+                if (!inside) {
+                  outside.push(p);
+                }
               }
             }
+            expect(outside).toEqual([]);
           }
         ),
         { numRuns: 500 }
