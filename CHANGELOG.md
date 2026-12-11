@@ -21,9 +21,10 @@ All notable changes to signalk-underkeel are documented here.
   level (a leg it clears is `unverified`), as a point FMI did not answer at all does. Before, such
   a point was left out of the region, as one FMI says it has no data for still is.
 - A Traficom or FTIA WFS layer that changes during its download no longer loses a feature it
-  held throughout the download: where it would, the download fails, and a later try can succeed. A
-  feature added or removed during the download may or may not be in it, as in a download just
-  before or after the change. Before, a feature added could push another out of the download
+  held throughout the download under one identifier, the value its pages are sorted by: where it
+  would, the download fails, and a later try can succeed. A feature added, removed or given
+  another identifier during the download may or may not be in it, as in a download just before
+  or after the change. Before, a feature added could push another out of the download
   while the features read still made the layer's count, and a layer read page by page, as the
   depth survey reads them, could skip a feature after one was removed. A layer read page by page
   is also read until a page holds nothing new; before, it ended once the features read made a

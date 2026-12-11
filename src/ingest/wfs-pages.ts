@@ -4,8 +4,8 @@ import { fetchPage, fetchText, num, retried, WFS_LIMITS, WfsRefusal } from "./wf
 /**
  * The paging of one WFS layer: its count from a hits request, its pages read side by side or one
  * at a time, and each page joined to the one before it, so that a change of the layer during the
- * read fails it rather than lose a feature the layer held throughout (`fetchLayer`). The requests
- * themselves are `wfs-fetch.ts`.
+ * read fails it rather than lose a feature the layer held throughout at one sort value
+ * (`fetchLayer`). The requests themselves are `wfs-fetch.ts`.
  */
 
 /** What every request of one layer shares. */
@@ -185,11 +185,14 @@ function meets(
  * other than the hits count or hold a feature past it, and once the runs are in, a page asked
  * from the count's last index must hold that feature and nothing after it. With a server that
  * sends two or more features to a page that asks for them, every feature the layer held from the
- * hits request to the end of the read is then in it once, or the read fails. A feature added or
- * removed during the read may or may not be in it, as in a read just before or after the change:
- * a change within pages already read, such as one feature replaced by another, leaves every later
- * page as it would have been, and WFS 2.0 gives no snapshot or revision to hold the requests to.
- * The requests are held to the features they bring (`PageBudget`).
+ * hits request to the end of the read at one sort value (its `sortBy` property) is then in it
+ * once, or the read fails. A feature added, removed or moved to another sort value during the
+ * read may or may not be in it, as in a read just before or after the change: a change within
+ * pages already read, such as one feature replaced by another, leaves every later page as it
+ * would have been, and WFS 2.0 gives no snapshot or revision to hold the requests to. The layers
+ * read here sort by an identifier (Traficom's IDENTIFIER, an FTIA layer's id or fairway number),
+ * so a feature moves only when its identifier changes. The requests are held to the features
+ * they bring (`PageBudget`).
  */
 export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
   const matched = await countMatched(r);

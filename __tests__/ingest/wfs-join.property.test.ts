@@ -5,9 +5,10 @@ import { fetchLayer, forEachPage } from "../../src/ingest/wfs-pages";
 
 /**
  * A layer that changes while it is read (a WFS updated during a download) loses no feature to
- * the paging: every feature the layer held from the first request to the last is in the read,
- * or the read fails. The count alone does not show a loss: a feature added before a page
- * already read pushes the last one past it, and the pages still add up to the count.
+ * the paging: every feature the layer held from the first request to the last, its sort value
+ * unchanged, is in the read, or the read fails. The count alone does not show a loss: a feature
+ * added before a page already read pushes the last one past it, and the pages still add up to
+ * the count.
  */
 
 // Small pages and runs, so a layer of a few dozen features takes several of each; the request
@@ -27,7 +28,14 @@ beforeAll(() => {
 });
 afterAll(() => Object.assign(limits, SAVED));
 
-type Change = { add: number } | { remove: number };
+/** A feature added at a sort value, one removed, or one moved to another sort value, its id kept. */
+type Change = { add: number } | { remove: number } | { move: number; to: number };
+
+/** A feature of the changing layer: its id, which no change alters, and its sort value. */
+interface Held {
+  id: string;
+  key: number;
+}
 
 const feature = (v: number): WfsFeature => ({
   type: "Feature",
@@ -39,7 +47,9 @@ const feature = (v: number): WfsFeature => ({
 /**
  * A layer sorted by IDENTIFIER, changed by the next of `changes` (null: none) before each
  * request is answered, at most `perPage` features to a page, each page reporting the layer's
- * count unless `uncounted`; `states` holds the layer each request saw.
+ * count unless `uncounted`; `states` holds the layer each request saw. A feature's id is not its
+ * sort value: the initial features are numbered in order, an added one takes the next number,
+ * and a moved one keeps its id. Sort values stay distinct: a change to a value held is skipped.
  */
 function changing(
   initial: readonly number[],
@@ -47,13 +57,25 @@ function changing(
   perPage: number,
   uncounted = false
 ) {
-  let layer = [...new Set(initial)].sort((a, b) => a - b);
-  const states: number[][] = [];
+  const sorted = (l: Held[]): Held[] => [...l].sort((a, b) => a.key - b.key);
+  let next = 0;
+  let layer: Held[] = [...new Set(initial)]
+    .sort((a, b) => a - b)
+    .map((key) => ({ id: String(next++), key }));
+  const states: Held[][] = [];
   let asked = 0;
   const fetch: WfsFetch = (url) => {
     const change = changes[asked++];
+    const free = (key: number): boolean => layer.every((h) => h.key !== key);
     if (change && "add" in change) {
-      layer = [...new Set([...layer, change.add])].sort((a, b) => a - b);
+      if (free(change.add)) {
+        layer = sorted([...layer, { id: String(next++), key: change.add }]);
+      }
+    } else if (change && "move" in change) {
+      const at = layer.length > 0 ? change.move % layer.length : -1;
+      if (at >= 0 && free(change.to)) {
+        layer = sorted(layer.map((h, i) => (i === at ? { id: h.id, key: change.to } : h)));
+      }
     } else if (change && layer.length > 0) {
       layer = layer.filter((_, i) => i !== change.remove % layer.length);
     }
@@ -68,7 +90,7 @@ function changing(
             features: layer
               .slice(Number(q.get("startIndex")))
               .slice(0, Math.min(perPage, Number(q.get("count"))))
-              .map(feature)
+              .map((h) => ({ ...feature(h.key), id: `Sounding_P.${h.id}` }))
           });
     return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
   };
@@ -83,19 +105,27 @@ const request = (fetch: WfsFetch) => ({
   limit: limiter(3)
 });
 
-/** The values read by the parallel path (`fetchLayer`) or page by page, or undefined if it failed. */
-async function read(how: "counted" | "paged", fetch: WfsFetch): Promise<number[] | undefined> {
-  const value = (f: WfsFeature): number => f.properties?.IDENTIFIER as number;
+/** The features read by the parallel path (`fetchLayer`) or page by page, or undefined if it failed. */
+async function readFeatures(
+  how: "counted" | "paged",
+  fetch: WfsFetch
+): Promise<WfsFeature[] | undefined> {
   try {
     if (how === "counted") {
-      return (await fetchLayer(request(fetch))).map(value);
+      return await fetchLayer(request(fetch));
     }
-    const out: number[] = [];
-    await forEachPage(request(fetch), 4, (features) => out.push(...features.map(value)));
+    const out: WfsFeature[] = [];
+    await forEachPage(request(fetch), 4, (features) => out.push(...features));
     return out;
   } catch {
     return undefined;
   }
+}
+
+/** The sort values read (`readFeatures`), or undefined if the read failed. */
+async function read(how: "counted" | "paged", fetch: WfsFetch): Promise<number[] | undefined> {
+  const got = await readFeatures(how, fetch);
+  return got?.map((f) => f.properties?.IDENTIFIER as number);
 }
 
 const values = fc.array(fc.integer({ min: 0, max: 400 }), { maxLength: 40 });
@@ -104,7 +134,8 @@ const schedule = fc.array(
   fc.option(
     fc.oneof(
       fc.record({ add: fc.integer({ min: 0, max: 400 }) }),
-      fc.record({ remove: fc.nat(60) })
+      fc.record({ remove: fc.nat(60) }),
+      fc.record({ move: fc.nat(60), to: fc.integer({ min: 0, max: 400 }) })
     ),
     { freq: 3 }
   ),
@@ -113,7 +144,7 @@ const schedule = fc.array(
 const how = fc.constantFrom<"counted" | "paged">("counted", "paged");
 
 describe("a WFS layer that changes while it is read", () => {
-  test("loses no feature it held throughout the read, and reads none twice, or fails", async () => {
+  test("loses no feature it held throughout the read, its sort value unchanged, and reads none twice, or fails", async () => {
     await fc.assert(
       fc.asyncProperty(
         values,
@@ -122,17 +153,21 @@ describe("a WFS layer that changes while it is read", () => {
         how,
         async (initial, changes, perPage, path) => {
           const server = changing(initial, changes, perPage);
-          const got = await read(path, server.fetch);
+          const got = (await readFeatures(path, server.fetch))?.map((f) => String(f.id));
           if (got === undefined) {
             return true;
           }
           const seen = new Set(got);
-          const throughout = server.states.reduce((a, b) => a.filter((v) => b.includes(v)));
-          const ever = new Set(server.states.flat());
+          // Held by every request at one sort value: a moved feature is not held throughout.
+          const tag = (h: Held): string => `Sounding_P.${h.id}@${h.key}`;
+          const throughout = server.states
+            .map((state) => state.map(tag))
+            .reduce((a, b) => a.filter((t) => b.includes(t)));
+          const ever = new Set(server.states.flat().map((h) => `Sounding_P.${h.id}`));
           return (
             seen.size === got.length &&
-            throughout.every((v) => seen.has(v)) &&
-            got.every((v) => ever.has(v))
+            throughout.every((t) => seen.has(t.slice(0, t.lastIndexOf("@")))) &&
+            got.every((id) => ever.has(id))
           );
         }
       ),
