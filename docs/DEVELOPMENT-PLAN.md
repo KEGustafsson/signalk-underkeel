@@ -398,13 +398,14 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    layers, since the server sends one response at about 1 MB/s (a 25 km box at Nauvo: 30 s
    instead of 82 s). A count over 50 000 is refused before any page, and pages holding more or fewer
    features than the count, or one feature twice, fail the download. Each page after a layer's first
-   is asked from one index early and must begin with the feature read last at that index, no page
-   may report a count other than the hits count or hold a feature past it, and once the pages are
-   in, a page from the count's last index must hold that feature and no other (2026-12-10; the
-   reported count 2026-12-11): every feature the layer held throughout the download at one sort
-   value (`IDENTIFIER`, or the id or fairway number an FTIA layer is sorted by) is then in it once,
-   or the download fails, where before a feature added before a page already read could push the
-   last one out of the read while the pages still made the count. A feature added, removed or moved
+   is asked from one index early and must begin with the feature read last at that index, at the
+   same sort value, no page may report a count other than the hits count or hold a feature past it,
+   and once the pages are in, a page from the count's last index must hold that feature and no
+   other (2026-12-10; the reported count and the sort value 2026-12-11): every feature the layer
+   held throughout the download at one sort value (`IDENTIFIER`, or the id or fairway number an
+   FTIA layer is sorted by, each feature's own) is then in it once, or the download fails, where
+   before a feature added before a page already read could push the last one out of the read while
+   the pages still made the count. A feature added, removed or moved
    to another sort value during the download may or may not be in it, as in a download just before
    or after the change: WFS 2.0 gives no snapshot or revision to hold the requests to. Without a
    count from hits, pages are read one at a time, joined the same way, to a page with nothing past

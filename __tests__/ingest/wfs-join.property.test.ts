@@ -45,15 +45,16 @@ const feature = (v: number): WfsFeature => ({
 });
 
 /**
- * A layer sorted by IDENTIFIER, changed by the next of `changes` (null: none) before each
- * request is answered, at most `perPage` features to a page, each page reporting the layer's
+ * A layer sorted by IDENTIFIER, changed by the next of `changes` (null: none; a list: each of its
+ * changes in turn) before each request is answered, at most `perPage` features to a page, each
+ * page reporting the layer's
  * count unless `uncounted`; `states` holds the layer each request saw. A feature's id is not its
  * sort value: the initial features are numbered in order, an added one takes the next number,
  * and a moved one keeps its id. Sort values stay distinct: a change to a value held is skipped.
  */
 function changing(
   initial: readonly number[],
-  changes: readonly (Change | null)[],
+  changes: readonly (Change | readonly Change[] | null)[],
   perPage: number,
   uncounted = false
 ) {
@@ -64,20 +65,25 @@ function changing(
     .map((key) => ({ id: String(next++), key }));
   const states: Held[][] = [];
   let asked = 0;
-  const fetch: WfsFetch = (url) => {
-    const change = changes[asked++];
-    const free = (key: number): boolean => layer.every((h) => h.key !== key);
-    if (change && "add" in change) {
+  const free = (key: number): boolean => layer.every((h) => h.key !== key);
+  const apply = (change: Change): void => {
+    if ("add" in change) {
       if (free(change.add)) {
         layer = sorted([...layer, { id: String(next++), key: change.add }]);
       }
-    } else if (change && "move" in change) {
+    } else if ("move" in change) {
       const at = layer.length > 0 ? change.move % layer.length : -1;
       if (at >= 0 && free(change.to)) {
         layer = sorted(layer.map((h, i) => (i === at ? { id: h.id, key: change.to } : h)));
       }
-    } else if (change && layer.length > 0) {
+    } else if (layer.length > 0) {
       layer = layer.filter((_, i) => i !== change.remove % layer.length);
+    }
+  };
+  const fetch: WfsFetch = (url) => {
+    const due = changes[asked++] ?? [];
+    for (const change of Array.isArray(due) ? due : [due]) {
+      apply(change);
     }
     states.push(layer);
     const q = new URL(url).searchParams;
@@ -129,16 +135,14 @@ async function read(how: "counted" | "paged", fetch: WfsFetch): Promise<number[]
 }
 
 const values = fc.array(fc.integer({ min: 0, max: 400 }), { maxLength: 40 });
-/** What changes before each request: mostly nothing. */
+const change: fc.Arbitrary<Change> = fc.oneof(
+  fc.record({ add: fc.integer({ min: 0, max: 400 }) }),
+  fc.record({ remove: fc.nat(60) }),
+  fc.record({ move: fc.nat(60), to: fc.integer({ min: 0, max: 400 }) })
+);
+/** What changes before each request: mostly nothing, else one change or several together. */
 const schedule = fc.array(
-  fc.option(
-    fc.oneof(
-      fc.record({ add: fc.integer({ min: 0, max: 400 }) }),
-      fc.record({ remove: fc.nat(60) }),
-      fc.record({ move: fc.nat(60), to: fc.integer({ min: 0, max: 400 }) })
-    ),
-    { freq: 3 }
-  ),
+  fc.option(fc.oneof(change, fc.array(change, { minLength: 2, maxLength: 3 })), { freq: 3 }),
   { maxLength: 20 }
 );
 const how = fc.constantFrom<"counted" | "paged">("counted", "paged");
@@ -204,6 +208,19 @@ describe("a WFS layer that changes while it is read", () => {
     await expect(read("paged", paged.fetch)).resolves.toBeUndefined();
   });
 
+  test("a page that joins on a feature moved to another sort value fails the read, on both paths", async () => {
+    // [10, 20] is read; then 10 is removed, 20 moves to 35, its id kept, and 50 is added, so the
+    // layer is [30, 35, 40, 50] and the page from index 1 begins with the moved feature. Joined
+    // by its id alone, the pages [35, 40] and [40, 50] would follow, the read would make the
+    // count of 4, and 30, never changed, would be lost.
+    const batch: Change[] = [{ remove: 0 }, { move: 0, to: 35 }, { add: 50 }];
+    // Counted: the hits request, then the two runs' first pages, from index 0 and from index 1.
+    const counted = changing([10, 20, 30, 40], [null, null, batch], 2);
+    await expect(read("counted", counted.fetch)).resolves.toBeUndefined();
+    const paged = changing([10, 20, 30, 40], [null, batch], 2);
+    await expect(read("paged", paged.fetch)).resolves.toBeUndefined();
+  });
+
   test("a page that holds a feature past the count fails the read, whenever it is read", async () => {
     // Counted 2; a third feature arrives before the run's page, which sends all three and
     // reports no count of its own.
@@ -214,24 +231,37 @@ describe("a WFS layer that changes while it is read", () => {
   });
 
   test("a feature on two pages that join is an error a later read can get past, not a refusal", async () => {
-    // Read page by page: [10, 11], then 10 is updated to sort last, so the page from index 1 is
-    // [11, 10]: it joins, and holds 10 again.
-    const pages = [[10, 11], [11, 10], [10]];
-    let asked = 0;
-    const fetch: WfsFetch = (url) => {
-      const q = new URL(url).searchParams;
-      const text =
-        q.get("resultType") === "hits"
-          ? "<wfs:FeatureCollection/>"
-          : JSON.stringify({
-              type: "FeatureCollection",
-              features: (pages[asked++] ?? []).map(feature)
-            });
-      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
-    };
-    const failed = fetchLayer(request(fetch));
-    await expect(failed).rejects.toThrow("the same feature on more than one page");
-    await expect(failed).rejects.not.toBeInstanceOf(WfsRefusal);
+    // Read page by page: [10, 11], then 10 is updated to sort last (to 12, its id kept), so the
+    // page from index 1 is [11, 12]: it joins, and holds feature 10 again. Ids are strings or
+    // numbers.
+    const pages: [number, number][][] = [
+      [
+        [10, 10],
+        [11, 11]
+      ],
+      [
+        [11, 11],
+        [10, 12]
+      ],
+      [[10, 12]]
+    ];
+    for (const id of [(n: number) => `Sounding_P.${n}`, (n: number) => n]) {
+      let asked = 0;
+      const fetch: WfsFetch = (url) => {
+        const q = new URL(url).searchParams;
+        const text =
+          q.get("resultType") === "hits"
+            ? "<wfs:FeatureCollection/>"
+            : JSON.stringify({
+                type: "FeatureCollection",
+                features: (pages[asked++] ?? []).map(([n, key]) => ({ ...feature(key), id: id(n) }))
+              });
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+      };
+      const failed = fetchLayer(request(fetch));
+      await expect(failed).rejects.toThrow("the same feature on more than one page");
+      await expect(failed).rejects.not.toBeInstanceOf(WfsRefusal);
+    }
   });
 });
 

@@ -35,6 +35,9 @@ function query(r: LayerRequest, extra: Record<string, string>): string {
   return `${r.base}?${q.toString()}`;
 }
 
+/** The property a layer's pages are sorted by (`LayerRequest.sortBy`). */
+const sortKey = (r: Pick<LayerRequest, "sortBy">): string => r.sortBy ?? "IDENTIFIER";
+
 /**
  * Pages are sorted by IDENTIFIER (`sortBy`), so concurrent requests for different start indexes
  * split one ordering: without a sort the server may order each request differently.
@@ -42,7 +45,7 @@ function query(r: LayerRequest, extra: Record<string, string>): string {
 const pageUrl = (r: LayerRequest, start: number, count: number): string =>
   query(r, {
     outputFormat: "application/json",
-    sortBy: r.sortBy ?? "IDENTIFIER",
+    sortBy: sortKey(r),
     count: String(count),
     startIndex: String(start)
   });
@@ -114,8 +117,9 @@ class PageBudget {
 
 /**
  * Pages that do not join (`meets`): features were added or removed before an index between two
- * reads of it, or the server does not keep its order or does not page by startIndex. Not a
- * refusal: a read of the whole layer again can succeed.
+ * reads of it, the feature at it moved to another sort value, or the server does not keep its
+ * order or does not page by startIndex. Not a refusal: a read of the whole layer again can
+ * succeed.
  */
 const unjoined = (typeName: string): Error =>
   new Error(
@@ -140,34 +144,50 @@ function onePerPage(typeName: string): (features: readonly WfsFeature[]) => void
   const seen = new Set<string>();
   return (features) => {
     for (const f of features) {
-      if (typeof f.id === "string") {
-        if (seen.has(f.id)) {
+      const id = idOf(f);
+      if (id !== undefined) {
+        if (seen.has(id)) {
           throw repeated(typeName);
         }
-        seen.add(f.id);
+        seen.add(id);
       }
     }
   };
 }
 
-/** A feature's identity where two pages meet: its id, else the feature as sent. */
-function identity(f: WfsFeature): string {
-  return typeof f.id === "string" || typeof f.id === "number"
-    ? `id ${String(f.id)}`
-    : JSON.stringify(f);
+/** A feature's id, a string or a number, as a string; undefined when it has none. */
+const idOf = (f: WfsFeature): string | undefined =>
+  typeof f.id === "string" || typeof f.id === "number" ? String(f.id) : undefined;
+
+/**
+ * A feature's identity where two pages meet: its id and the value of the property the pages are
+ * sorted by, else the feature as sent.
+ */
+function identity(f: WfsFeature, sortBy: string): string {
+  const id = idOf(f);
+  return id === undefined
+    ? JSON.stringify(f)
+    : `id ${id} at ${JSON.stringify(f.properties?.[sortBy] ?? null)}`;
 }
 
 /**
  * Throws unless `after`, the first feature of a page asked from one index early, is `before`,
- * the feature read last at that index (`unjoined`).
+ * the feature read last at that index, at the same sort value (`unjoined`). A feature that moved
+ * to another sort value between the two reads does not join them: the page asked after the move
+ * begins at its new place and may skip a feature between its old place and its new one.
  */
 function meets(
-  typeName: string,
+  r: Pick<LayerRequest, "typeName" | "sortBy">,
   before: WfsFeature | undefined,
   after: WfsFeature | undefined
 ): void {
-  if (before === undefined || after === undefined || identity(after) !== identity(before)) {
-    throw unjoined(typeName);
+  const key = sortKey(r);
+  if (
+    before === undefined ||
+    after === undefined ||
+    identity(after, key) !== identity(before, key)
+  ) {
+    throw unjoined(r.typeName);
   }
 }
 
@@ -181,18 +201,19 @@ function meets(
  * The pages are joined so that no feature is lost to a change of the layer during the read,
  * which the count alone does not show (a feature added before a page already read pushes the
  * last one past the count): every page but the layer's first is asked from one index early and
- * must begin with the feature read last at that index (`meets`), no page may report a count
- * other than the hits count or hold a feature past it, and once the runs are in, a page asked
- * from the count's last index must hold that feature and nothing after it. With a server that
- * sends two or more features to a page that asks for them, every feature the layer held from the
- * hits request to the end of the read at one sort value (its `sortBy` property) is then in it
- * once, or the read fails. A feature added, removed or moved to another sort value during the
- * read may or may not be in it, as in a read just before or after the change: a change within
- * pages already read, such as one feature replaced by another, leaves every later page as it
- * would have been, and WFS 2.0 gives no snapshot or revision to hold the requests to. The layers
- * read here sort by an identifier (Traficom's IDENTIFIER, an FTIA layer's id or fairway number),
- * so a feature moves only when its identifier changes. The requests are held to the features
- * they bring (`PageBudget`).
+ * must begin with the feature read last at that index, at the same sort value (`meets`), no page
+ * may report a count other than the hits count or hold a feature past it, and once the runs are
+ * in, a page asked from the count's last index must hold that feature and nothing after it. With
+ * a server that sends two or more features to a page that asks for them, and no two features of
+ * the layer at one sort value (its `sortBy` property), every feature the layer held from the hits
+ * request to the end of the read at one sort value is then in it once, or the read fails. A
+ * feature added, removed or moved to another sort value during the read may or may not be in it,
+ * as in a read just before or after the change: a change within pages already read, such as one
+ * feature replaced by another, leaves every later page as it would have been, and WFS 2.0 gives
+ * no snapshot or revision to hold the requests to. The layers read here sort by an identifier
+ * that is each feature's own (Traficom's IDENTIFIER, an FTIA layer's id or fairway number), so a
+ * feature moves only when its identifier changes. The requests are held to the features they
+ * bring (`PageBudget`).
  */
 export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
   const matched = await countMatched(r);
@@ -225,7 +246,7 @@ export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
           // The run before this one reads that feature: the two are joined once both are in.
           head = fresh[0];
         } else {
-          meets(r.typeName, before, fresh[0]);
+          meets(r, before, fresh[0]);
         }
         fresh = fresh.slice(1);
         if (fresh.length === 0 && page.features.length === 1 && !paired) {
@@ -256,14 +277,14 @@ export async function fetchLayer(r: LayerRequest): Promise<WfsFeature[]> {
   let at = 0;
   for (const part of parts) {
     if (at > 0) {
-      meets(r.typeName, out[at - 1], part.head);
+      meets(r, out[at - 1], part.head);
     }
     at += part.features.length;
   }
   if (matched > 0) {
     // After the runs, so no page read before it can hold a feature it did not see.
     const tail = await pages.read(matched - 1, WFS_LIMITS.minPageCount);
-    meets(r.typeName, out[matched - 1], tail.features[0]);
+    meets(r, out[matched - 1], tail.features[0]);
   }
   onePerPage(r.typeName)(out);
   return out;
@@ -334,8 +355,8 @@ class Joined {
   private last?: WfsFeature;
   private readonly check: (features: readonly WfsFeature[]) => void;
 
-  constructor(private readonly typeName: string) {
-    this.check = onePerPage(typeName);
+  constructor(private readonly r: Pick<LayerRequest, "typeName" | "sortBy">) {
+    this.check = onePerPage(r.typeName);
   }
 
   /** The index the next page is asked from: 0, then that of the feature read last. */
@@ -347,18 +368,18 @@ class Joined {
   add(page: WfsFeature[]): WfsFeature[] {
     let fresh = page;
     if (this.last !== undefined) {
-      meets(this.typeName, this.last, page[0]);
+      meets(this.r, this.last, page[0]);
       fresh = page.slice(1);
       if (fresh.length === 0 && this.total === 1) {
         // Asked only once the index past a lone first feature held one (`alone`).
-        throw onlyRepeat(this.typeName);
+        throw onlyRepeat(this.r.typeName);
       }
     }
     if (fresh.length > 0) {
       this.check(fresh);
       this.total += fresh.length;
       if (this.total > WFS_LIMITS.maxFeatures) {
-        throw tooMany(this.typeName);
+        throw tooMany(this.r.typeName);
       }
       this.last = fresh[fresh.length - 1];
     }
@@ -373,7 +394,7 @@ class Joined {
  * removal between the reads cannot hide the feature that moved into its place.
  */
 async function alone(
-  typeName: string,
+  r: Pick<LayerRequest, "typeName" | "sortBy">,
   only: WfsFeature,
   take: (start: number) => Promise<Page>
 ): Promise<boolean> {
@@ -381,7 +402,7 @@ async function alone(
     return false;
   }
   const again = (await take(0)).features;
-  meets(typeName, only, again[0]);
+  meets(r, only, again[0]);
   // A feature past it now arrived after the index past it was read: read on.
   return again.length === 1;
 }
@@ -403,7 +424,7 @@ async function eachPage(
   read: (start: number, count: number) => Promise<Page>,
   onPage: (features: WfsFeature[]) => void
 ): Promise<number> {
-  const joined = new Joined(r.typeName);
+  const joined = new Joined(r);
   const budget = new PageBudget(r.typeName);
   let matched: number | undefined;
   const take = async (start: number): Promise<Page> => {
@@ -419,7 +440,7 @@ async function eachPage(
       onPage(fresh);
     }
     const only = opening && fresh.length === 1 ? fresh[0] : undefined;
-    if (fresh.length === 0 || (only !== undefined && (await alone(r.typeName, only, take)))) {
+    if (fresh.length === 0 || (only !== undefined && (await alone(r, only, take)))) {
       if (matched !== undefined && joined.total !== matched) {
         throw new Error(`${r.typeName}: ${joined.total} features read, ${matched} matched`);
       }
