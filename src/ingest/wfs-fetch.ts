@@ -18,6 +18,16 @@ export const WFS_LIMITS = {
    */
   minPageCount: 100,
   /**
+   * A layer's page requests stay within `pageSlack` plus one for every this many new features
+   * read (`PageBudget` in `wfs-pages.ts`). A read from a server that sends 10 or fewer features a
+   * page is then refused by its 10th request, unless the layer ends before, instead of taking
+   * about one request a feature (two features a page, 50 000 features would take 50 000
+   * requests), while a server that sends more than this to a page is read whole.
+   */
+  minNewPerPage: 50,
+  /** The page requests of one layer allowed besides one for every minNewPerPage features. */
+  pageSlack: 8,
+  /**
    * Page requests in flight at once over the whole download. The server sends one response
    * at about 1 MB/s: the 461 depth areas of a 10 km box off Helsinki (5.5 MB) took 7.5 s as
    * one page and 3.5 s as four concurrent pages.

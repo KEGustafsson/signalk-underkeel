@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import type { WfsFeature, WfsFetch } from "../../src/ingest/wfs-fetch";
-import { limiter, WFS_LIMITS } from "../../src/ingest/wfs-fetch";
+import { limiter, WFS_LIMITS, WfsRefusal } from "../../src/ingest/wfs-fetch";
 import { fetchLayer, forEachPage } from "../../src/ingest/wfs-pages";
 
 /**
@@ -10,13 +10,20 @@ import { fetchLayer, forEachPage } from "../../src/ingest/wfs-pages";
  * already read pushes the last one past it, and the pages still add up to the count.
  */
 
-// Small pages and runs, so a layer of a few dozen features takes several of each.
-const limits = WFS_LIMITS as { pageSize: number; minPageCount: number; concurrency: number };
+// Small pages and runs, so a layer of a few dozen features takes several of each; the request
+// budget, which pages this small would exhaust, is tested in wfs.test.ts.
+const limits = WFS_LIMITS as {
+  pageSize: number;
+  minPageCount: number;
+  concurrency: number;
+  minNewPerPage: number;
+};
 const SAVED = { ...limits };
 beforeAll(() => {
   limits.pageSize = 5;
   limits.minPageCount = 2;
   limits.concurrency = 3;
+  limits.minNewPerPage = 1;
 });
 afterAll(() => Object.assign(limits, SAVED));
 
@@ -31,13 +38,14 @@ const feature = (v: number): WfsFeature => ({
 
 /**
  * A layer sorted by IDENTIFIER, changed by the next of `changes` (null: none) before each
- * request is answered, at most `perPage` features to a page; `states` holds the layer each
- * request saw.
+ * request is answered, at most `perPage` features to a page, each page reporting the layer's
+ * count unless `uncounted`; `states` holds the layer each request saw.
  */
 function changing(
   initial: readonly number[],
   changes: readonly (Change | null)[],
-  perPage: number
+  perPage: number,
+  uncounted = false
 ) {
   let layer = [...new Set(initial)].sort((a, b) => a - b);
   const states: number[][] = [];
@@ -56,7 +64,7 @@ function changing(
         ? `<wfs:FeatureCollection numberMatched="${layer.length}"/>`
         : JSON.stringify({
             type: "FeatureCollection",
-            numberMatched: layer.length,
+            numberMatched: uncounted ? undefined : layer.length,
             features: layer
               .slice(Number(q.get("startIndex")))
               .slice(0, Math.min(perPage, Number(q.get("count"))))
@@ -162,11 +170,33 @@ describe("a WFS layer that changes while it is read", () => {
   });
 
   test("a page that holds a feature past the count fails the read, whenever it is read", async () => {
-    // Counted 2; a third feature arrives before the run's page, which sends all three.
-    const grown = changing([10, 11], [null, { add: 12 }], 7);
+    // Counted 2; a third feature arrives before the run's page, which sends all three and
+    // reports no count of its own.
+    const grown = changing([10, 11], [null, { add: 12 }], 7, true);
     await expect(fetchLayer(request(grown.fetch))).rejects.toThrow(
       "more features than the 2 counted"
     );
+  });
+
+  test("a feature on two pages that join is an error a later read can get past, not a refusal", async () => {
+    // Read page by page: [10, 11], then 10 is updated to sort last, so the page from index 1 is
+    // [11, 10]: it joins, and holds 10 again.
+    const pages = [[10, 11], [11, 10], [10]];
+    let asked = 0;
+    const fetch: WfsFetch = (url) => {
+      const q = new URL(url).searchParams;
+      const text =
+        q.get("resultType") === "hits"
+          ? "<wfs:FeatureCollection/>"
+          : JSON.stringify({
+              type: "FeatureCollection",
+              features: (pages[asked++] ?? []).map(feature)
+            });
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+    };
+    const failed = fetchLayer(request(fetch));
+    await expect(failed).rejects.toThrow("the same feature on more than one page");
+    await expect(failed).rejects.not.toBeInstanceOf(WfsRefusal);
   });
 });
 
@@ -195,6 +225,30 @@ describe("a lone first feature", () => {
 });
 
 describe("the count a read is held to", () => {
+  test("is the hits count on every page of a counted read", async () => {
+    // Hits counts 2, and the pages hold the same two features, reporting `reported`.
+    const server =
+      (reported: number): WfsFetch =>
+      (url) => {
+        const q = new URL(url).searchParams;
+        const start = Number(q.get("startIndex"));
+        const text =
+          q.get("resultType") === "hits"
+            ? `<wfs:FeatureCollection numberMatched="2"/>`
+            : JSON.stringify({
+                type: "FeatureCollection",
+                numberMatched: reported,
+                features: [10, 11].slice(start, start + Number(q.get("count"))).map(feature)
+              });
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+      };
+    await expect(fetchLayer(request(server(3)))).rejects.toThrow(
+      "a page reports 3 features, 2 counted"
+    );
+    // The page from index 1 that ends the read holds one feature and reports 2: read whole.
+    await expect(fetchLayer(request(server(2)))).resolves.toHaveLength(2);
+  });
+
   test("is the last one a page reported, not the first", async () => {
     // [10, 11] counting 2, [11, 12] counting 3, and [12] with no count.
     const counts: Record<string, number | undefined> = { "0": 2, "1": 3 };

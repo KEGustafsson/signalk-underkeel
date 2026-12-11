@@ -4,7 +4,7 @@ import os from "os";
 import path from "path";
 import { haversine } from "../../src/foundation/geo";
 import { readCellDirectory } from "../../src/ingest/cell-reader";
-import { limiter } from "../../src/ingest/wfs-fetch";
+import { limiter, WfsRefusal } from "../../src/ingest/wfs-fetch";
 import type { WfsFeature } from "../../src/ingest/wfs-fetch";
 import { fetchLayer, forEachPage } from "../../src/ingest/wfs-pages";
 import type { WfsFetch } from "../../src/ingest/wfs";
@@ -262,15 +262,18 @@ describe("Traficom WFS ingest", () => {
       bbox: [21.95, 59.95, 22.05, 60.05] as [number, number, number, number],
       now: new Date()
     };
-    // Two features from wherever a page starts: every page joins the one before it.
+    // 60 features from wherever a page starts: every page joins the one before it.
     let asked = 0;
     const endless: WfsFetch = (url) => {
       asked++;
       const start = Number(new URL(url).searchParams.get("startIndex"));
-      const at = (i: number) => ({ ...sounding, id: `Sounding_P.${i}` });
-      return Promise.resolve(reply([at(start), at(start + 1)]));
+      return Promise.resolve(
+        reply(
+          Array.from({ length: 60 }, (_, i) => ({ ...sounding, id: `Sounding_P.${start + i}` }))
+        )
+      );
     };
-    // Each page adds one feature: the feature cap bounds the requests.
+    // Each page adds 59 features: the feature cap ends the read.
     const limits = WFS_LIMITS as { maxFeatures: number };
     const cap = limits.maxFeatures;
     limits.maxFeatures = 300;
@@ -281,15 +284,59 @@ describe("Traficom WFS ingest", () => {
     } finally {
       limits.maxFeatures = cap;
     }
-    // Three layers, each refused once it passes 300 features.
-    expect(asked).toBeGreaterThan(300);
-    expect(asked).toBeLessThanOrEqual(3 * 302);
+    // Three layers, each refused once it passes 300 features: a hits request and 6 pages.
+    expect(asked).toBeLessThanOrEqual(3 * 7);
     // The same two features to every page, without ids: the second page does not join the first.
     const ignoring: WfsFetch = () =>
       Promise.resolve(reply([sounding, { ...sounding, properties: { IDENTIFIER: "FI 5" } }]));
     await expect(
       downloadWfsCell({ ...d, fetch: ignoring, dir: path.join(TMP, "ignoring") })
     ).rejects.toThrow("the pages do not join");
+  });
+
+  test("a layer's page requests are held to the features they bring, on both paths", async () => {
+    // A layer of 2 000 features, at most `perPage` from wherever a page starts.
+    const n = 2000;
+    const server = (perPage: number) => {
+      const log = { asked: 0 };
+      const fetch: WfsFetch = (url) => {
+        const q = new URL(url).searchParams;
+        if (q.get("resultType") === "hits") {
+          const text = `<wfs:FeatureCollection numberMatched="${n}"/>`;
+          return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) });
+        }
+        log.asked++;
+        const start = Number(q.get("startIndex"));
+        const size = Math.max(0, Math.min(perPage, Number(q.get("count")), n - start));
+        return Promise.resolve(
+          reply(Array.from({ length: size }, (_, i) => ({ ...sounding, id: `S.${start + i}` })))
+        );
+      };
+      return { fetch, log };
+    };
+    const request = (fetch: WfsFetch) => ({
+      fetch,
+      base: "https://wfs.test/wfs",
+      typeName: "rajoitettu:Sounding_P",
+      bbox: [21.95, 59.95, 22.05, 60.05] as [number, number, number, number],
+      limit: limiter(WFS_LIMITS.concurrency)
+    });
+    const paged = (fetch: WfsFetch) => forEachPage(request(fetch), 100, () => undefined);
+    // One more than minNewPerPage a page: both paths read the whole layer.
+    const enough = WFS_LIMITS.minNewPerPage + 1;
+    await expect(fetchLayer(request(server(enough).fetch))).resolves.toHaveLength(n);
+    await expect(paged(server(enough).fetch)).resolves.toBe(n);
+    // Two a page, one new each: refused within pageSlack requests, not one request a feature.
+    const counted = (fetch: WfsFetch) => fetchLayer(request(fetch));
+    for (const read of [counted, paged]) {
+      const few = server(2);
+      const failed: Promise<unknown> = read(few.fetch);
+      await expect(failed).rejects.toBeInstanceOf(WfsRefusal);
+      await expect(failed).rejects.toThrow(
+        `the server sends ${WFS_LIMITS.minNewPerPage} or fewer features a page`
+      );
+      expect(few.log.asked).toBeLessThanOrEqual(WFS_LIMITS.pageSlack + WFS_LIMITS.concurrency);
+    }
   });
 
   test("with retry, a layer the WFS breaks off is tried again; without, the download fails", async () => {
@@ -764,6 +811,15 @@ describe("Traficom WFS ingest", () => {
 });
 
 describe("a layer read page by page, with no count from hits", () => {
+  // Pages of 1 to 8 features: the request budget (tested above) is not what these read to.
+  const limits = WFS_LIMITS as { minNewPerPage: number };
+  const minNew = limits.minNewPerPage;
+  beforeAll(() => {
+    limits.minNewPerPage = 1;
+  });
+  afterAll(() => {
+    limits.minNewPerPage = minNew;
+  });
   /**
    * A server of `n` features that answers at most `perPage` to a page, numberMatched `count`
    * on the requests `reports` picks (cycled); `reported` records whether a page it served
