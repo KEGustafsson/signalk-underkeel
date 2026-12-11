@@ -6,9 +6,10 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Changed
 
-- A WFS server that sends one feature to a page that asks for more is no longer read: its
-  downloads fail, since each page after the first now repeats the feature read before it (below)
-  and has no room for another. One that sends 50 or fewer is read only while a layer's page
+- A WFS layer of two or more features is no longer read from a server that sends one feature to
+  a page that asks for more: its download fails, since each page after the first now repeats the
+  feature read before it (below) and has no room for another. A layer of one feature is still
+  read. A server that sends 50 or fewer features a page is read only while a layer's page
   requests stay within 8 plus one for every 50 features read; past that its downloads fail
   instead of asking a page for every few features (at two a page, a layer of 50 000 features
   would take 50 000 requests).

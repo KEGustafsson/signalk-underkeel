@@ -277,7 +277,7 @@ describe("a lone first feature", () => {
     }
   });
 
-  test("a server that sends one feature a page fails the read on both paths, not reads one", async () => {
+  test("a server that sends one feature a page fails a read of two on both paths, and reads a layer of one", async () => {
     for (const path of ["counted", "paged"] as const) {
       const two = changing([10, 11], [], 1);
       await expect(
@@ -285,6 +285,7 @@ describe("a lone first feature", () => {
           ? fetchLayer(request(two.fetch))
           : forEachPage(request(two.fetch), 4, () => undefined)
       ).rejects.toThrow("the server sends one feature a page");
+      await expect(read(path, changing([10], [], 1).fetch)).resolves.toEqual([10]);
     }
   });
 });

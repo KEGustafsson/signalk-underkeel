@@ -127,9 +127,9 @@ const unjoined = (typeName: string): Error =>
   );
 
 /**
- * A page that holds only the feature it repeats while more lie past it: a server that sends one
- * feature a page cannot be read, since each page after the first repeats the feature read last
- * and has no room for another; or the layer changed.
+ * A page that holds only the feature it repeats while more lie past it: from a server that sends
+ * one feature a page, a layer of two or more features cannot be read, since each page after the
+ * first repeats the feature read last and has no room for another; or the layer changed.
  */
 const onlyRepeat = (typeName: string): Error =>
   new Error(

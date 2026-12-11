@@ -413,15 +413,16 @@ coverage past the box get a `reason`. The build process posts its phase and coun
    any feature past it, and a feature removed before a page already read could let the next page
    skip one. Such a failure is an error, not a refusal (a feature on two pages was a refusal before
    2026-12-11), since the cause is not certain: a server that ignores startIndex or pages wrongly,
-   or a change of the layer, which a later try can get past. A server that sends one feature to a
-   page that asks for more cannot be read this way, since each page after the first has room only
-   for the feature it repeats: its downloads fail, where before they were read. A layer's page
-   requests stay within 8 plus one for every 50 features read (2026-12-11), so a read from a server
-   that sends a few features a page fails within about 10 requests, unless the layer ends before,
-   instead of taking about a request a feature; one that sends more than 50 a page is read whole.
-   The survey's paging is the same function (`eachPage`). Each page is read as a stream: more than
-   64 MB, or 30 s without a byte, fails the download, which then waits 5 minutes as after any
-   failure, and the previous index stays. The living chart is
+   or a change of the layer, which a later try can get past. From a server that sends one feature to
+   a page that asks for more, a layer of two or more features cannot be read this way, since each
+   page after the first has room only for the feature it repeats: its download fails, where before
+   it was read, while a layer of one feature is still read. A layer's page requests stay within 8
+   plus one for every 50 features read (2026-12-11), so a read from a server that sends a few
+   features a page fails within about 10 requests, unless the layer ends before, instead of taking
+   about a request a feature; one that sends more than 50 a page is read whole. The survey's paging
+   is the same function (`eachPage`). Each page is read as a stream: more than 64 MB, or 30 s
+   without a byte, fails the download, which then waits 5 minutes as after any failure, and the
+   previous index stays. The living chart is
    moved onto the new index in slices of 1 000 cells, each its own turn of the event loop, and
    the index is swapped in during the turn that finishes the move, so no query sees the new
    index without the living chart's adjustments (invariant 5). When only the WFS cell differs
