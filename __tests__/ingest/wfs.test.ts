@@ -4,7 +4,7 @@ import os from "os";
 import path from "path";
 import { haversine } from "../../src/foundation/geo";
 import { readCellDirectory } from "../../src/ingest/cell-reader";
-import { limiter, WfsRefusal } from "../../src/ingest/wfs-fetch";
+import { limiter, retried, WfsRefusal } from "../../src/ingest/wfs-fetch";
 import type { WfsFeature } from "../../src/ingest/wfs-fetch";
 import { fetchLayer, forEachPage } from "../../src/ingest/wfs-pages";
 import type { WfsFetch } from "../../src/ingest/wfs";
@@ -295,10 +295,10 @@ describe("Traficom WFS ingest", () => {
   });
 
   test("a layer's page requests are held to the features they bring, on both paths", async () => {
-    // A layer of 2 000 features, at most `perPage` from wherever a page starts.
+    // A layer of 2 000 features, at most `log.perPage` from wherever a page starts.
     const n = 2000;
     const server = (perPage: number) => {
-      const log = { asked: 0 };
+      const log = { asked: 0, perPage };
       const fetch: WfsFetch = (url) => {
         const q = new URL(url).searchParams;
         if (q.get("resultType") === "hits") {
@@ -307,7 +307,7 @@ describe("Traficom WFS ingest", () => {
         }
         log.asked++;
         const start = Number(q.get("startIndex"));
-        const size = Math.max(0, Math.min(perPage, Number(q.get("count")), n - start));
+        const size = Math.max(0, Math.min(log.perPage, Number(q.get("count")), n - start));
         return Promise.resolve(
           reply(Array.from({ length: size }, (_, i) => ({ ...sounding, id: `S.${start + i}` })))
         );
@@ -326,16 +326,33 @@ describe("Traficom WFS ingest", () => {
     const enough = WFS_LIMITS.minNewPerPage + 1;
     await expect(fetchLayer(request(server(enough).fetch))).resolves.toHaveLength(n);
     await expect(paged(server(enough).fetch)).resolves.toBe(n);
-    // Two a page, one new each: refused within pageSlack requests, not one request a feature.
+    // Two a page, one new each: failed within pageSlack requests, not one request a feature.
     const counted = (fetch: WfsFetch) => fetchLayer(request(fetch));
     for (const read of [counted, paged]) {
       const few = server(2);
       const failed: Promise<unknown> = read(few.fetch);
-      await expect(failed).rejects.toBeInstanceOf(WfsRefusal);
       await expect(failed).rejects.toThrow(
         `the server sends ${WFS_LIMITS.minNewPerPage} or fewer features a page`
       );
       expect(few.log.asked).toBeLessThanOrEqual(WFS_LIMITS.pageSlack + WFS_LIMITS.concurrency);
+      // Not a refusal: once the server sends full pages again, a try again reads the layer.
+      await expect(failed).rejects.not.toBeInstanceOf(WfsRefusal);
+      const limits = WFS_LIMITS as { retryPauseMs: number };
+      const pause = limits.retryPauseMs;
+      limits.retryPauseMs = 0;
+      try {
+        let tries = 0;
+        const again = await retried<unknown>(() => {
+          if (++tries === 2) {
+            few.log.perPage = enough;
+          }
+          return read(few.fetch);
+        });
+        expect(tries).toBe(2);
+        expect(Array.isArray(again) ? again.length : again).toBe(n);
+      } finally {
+        limits.retryPauseMs = pause;
+      }
     }
   });
 

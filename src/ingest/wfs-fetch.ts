@@ -20,7 +20,7 @@ export const WFS_LIMITS = {
   /**
    * A layer's page requests stay within `pageSlack` plus one for every this many new features
    * read (`PageBudget` in `wfs-pages.ts`). A read from a server that sends 10 or fewer features a
-   * page is then refused by its 10th request, unless the layer ends before, instead of taking
+   * page then fails by its 10th request, unless the layer ends before, instead of taking
    * about one request a feature (two features a page, 50 000 features would take 50 000
    * requests), while a server that sends more than this to a page is read whole.
    */

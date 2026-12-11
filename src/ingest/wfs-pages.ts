@@ -85,15 +85,18 @@ const repeated = (typeName: string): Error =>
     `${typeName}: the same feature on more than one page; the layer changed while it was read, or the server pages wrongly`
   );
 
-/** A layer's page requests past its `PageBudget`: the server sends too few features a page. */
+/**
+ * A layer's page requests past its `PageBudget`: the server sends too few features a page. Not a
+ * refusal: a server that sends small pages for a while can be read whole again later.
+ */
 const fewPerPage = (typeName: string, asked: number, read: number): Error =>
-  new WfsRefusal(
+  new Error(
     `${typeName}: ${asked} page requests for ${read} features; the server sends ${WFS_LIMITS.minNewPerPage} or fewer features a page`
   );
 
 /**
  * The page requests of one layer, held to the features they bring: a request past `pageSlack`
- * plus one for every `minNewPerPage` new features read is refused (`fewPerPage`).
+ * plus one for every `minNewPerPage` new features read fails the read (`fewPerPage`).
  */
 class PageBudget {
   private asked = 0;
@@ -426,10 +429,10 @@ async function eachPage(
  * Every feature of one layer in the box, page by page in IDENTIFIER order, each page given to
  * `onPage` and dropped before the next is asked for, so a box of tens of thousands of large
  * areas takes one page's memory. One request at a time: the WFS stalls concurrent ones at
- * times. A page that fails is asked for again (`retried`). More than maxFeatures features, or
- * too few features a page (`PageBudget`), is a refusal; pages that do not join, a feature on two
- * pages, or features that do not make the reported count, fail the read, which no try of one
- * page mends (`eachPage`). Resolves with the features read.
+ * times. A page that fails is asked for again (`retried`). More than maxFeatures features is a
+ * refusal; pages that do not join, a feature on two pages, too few features a page
+ * (`PageBudget`), or features that do not make the reported count, fail the read, which no try
+ * of one page mends (`eachPage`). Resolves with the features read.
  */
 export function forEachPage(
   r: LayerRequest,
