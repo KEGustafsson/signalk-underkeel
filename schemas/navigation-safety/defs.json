@@ -159,8 +159,85 @@
             "hazard": { "$ref": "#/$defs/hazard" }
           }
         },
-        "explanation": { "$ref": "#/$defs/explanation" }
+        "explanation": { "$ref": "#/$defs/explanation" },
+        "navWarnings": {
+          "description": "Keys of the navigational warnings in force over the leg's corridor while the boat is on it; present when the route's warnings were checked.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
       }
+    },
+    "routeWarning": {
+      "description": "A navigational warning met on the route, in the words and with the provenance it came with.",
+      "type": "object",
+      "required": [
+        "key",
+        "authority",
+        "identifier",
+        "kind",
+        "text",
+        "located",
+        "provenance",
+        "reports"
+      ],
+      "properties": {
+        "key": { "type": "string" },
+        "authority": { "type": "string" },
+        "identifier": { "type": "string" },
+        "kind": { "type": "string" },
+        "hazard": { "type": "string" },
+        "hazardDetail": { "type": "string" },
+        "text": { "description": "The warning's own text by language.", "type": "object" },
+        "validFrom": { "$ref": "#/$defs/isoTime" },
+        "validUntil": { "$ref": "#/$defs/isoTime" },
+        "located": { "type": "boolean" },
+        "unlocatedReason": { "type": "string" },
+        "provenance": { "type": "array", "items": { "enum": ["source", "parsed", "unknown"] } },
+        "reports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["sourceId", "link", "attribution"],
+            "properties": {
+              "sourceId": { "type": "string" },
+              "link": { "type": "string" },
+              "attribution": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "warningSource": {
+      "type": "object",
+      "required": ["sourceId", "name", "state"],
+      "properties": {
+        "sourceId": { "type": "string" },
+        "name": { "type": "string" },
+        "state": { "type": "string" },
+        "reason": { "type": "string" },
+        "lastCompleteRead": { "$ref": "#/$defs/isoTime" }
+      }
+    },
+    "routeWarnings": {
+      "description": "Navigational warnings on the route. They never change a leg's status. Unchecked says why; checked lists the sources serving the route's waters, current or not, and no warning listed is not clear water.",
+      "anyOf": [
+        {
+          "type": "object",
+          "required": ["checked", "warnings", "sources", "notice"],
+          "properties": {
+            "checked": { "const": true },
+            "warnings": { "type": "array", "items": { "$ref": "#/$defs/routeWarning" } },
+            "sources": { "type": "array", "items": { "$ref": "#/$defs/warningSource" } },
+            "notice": { "type": "string" },
+            "reason": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["checked", "reason"],
+          "properties": { "checked": { "const": false }, "reason": { "type": "string" } }
+        }
+      ]
     },
     "errors": {
       "type": "object",

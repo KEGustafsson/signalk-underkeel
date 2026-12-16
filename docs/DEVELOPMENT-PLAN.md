@@ -1620,6 +1620,13 @@ the full forecast horizon), re-checking only the legs whose water level changed.
 intervals in which every leg passes. In Finnish waters this matters during low-water episodes
 with high pressure and easterly winds; in tidal waters it becomes a full tide-gate planner.
 
+**Navigational warnings.** When signalk-navwarnings runs in the same server, each leg is also
+asked for the warnings in force over its corridor between its arrival times
+(`docs/rfcs/navigational-warnings.md`, `src/nav-warnings.ts`). The response lists them in
+`navWarnings` with the sources serving the route's waters and their state, and each leg names
+the keys of its own. A warning never changes a leg's status. Without the service, or when a
+query fails, `navWarnings` is `{ checked: false, reason }`.
+
 **As built (M2).** A leg is checked in pieces of about max(1 km, 4r), r the corridor half-width,
 taken at equal fractions of the rhumb line, the line a Mercator chart plotter draws between the
 waypoints, so the corridor follows the leg as drawn and the last piece ends on its end point.

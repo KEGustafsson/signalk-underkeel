@@ -13,6 +13,8 @@ import { departureWindow } from "./engine/departure-window";
 import type { RouteCheckInput, RouteCheckResult } from "./engine/route-check";
 import { checkRouteYielding } from "./engine/route-check";
 import { explainOutsideBox } from "./engine/chart-box";
+import type { NavWarningsServiceV1 } from "./nav-warnings";
+import { navWarningsService, withNavWarnings } from "./nav-warnings";
 import { DEFAULT_REPAIR, repairRoute } from "./engine/route-repair";
 import type { LonLat } from "./foundation/geo";
 import type { Bbox } from "./ingest/wfs";
@@ -80,6 +82,11 @@ export interface RouteServiceDeps {
    * when it cannot take a job, the work runs on the server's thread.
    */
   thread?: () => RequestThread | undefined;
+  /**
+   * signalk-navwarnings' warnings service, looked up for each check, since that plugin can start
+   * and stop at any time. Absent, it is looked up on `globalThis`.
+   */
+  navWarnings?: () => NavWarningsServiceV1 | undefined;
 }
 
 /**
@@ -259,7 +266,10 @@ export async function routeCheck(
     }
     const result =
       off?.value ?? (await checkRouteYielding(p.index, p.input, deps.now(), pauseFor(signal)));
-    return { status: 200, body: explainOutsideBox(result, p.box, halfWidth) };
+    const explained = explainOutsideBox(result, p.box, halfWidth);
+    const service = (deps.navWarnings ?? navWarningsService)();
+    const body = await withNavWarnings(explained, halfWidth, service, pauseFor(signal));
+    return { status: 200, body };
   });
 }
 
