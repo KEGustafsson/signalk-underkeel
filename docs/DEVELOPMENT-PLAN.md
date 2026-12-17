@@ -1090,6 +1090,38 @@ and `h = 0` would then assume more water than was last observed.
   datum. The check runs over the whole catalogue, so one mean-water cell anywhere in an
   otherwise low-water index degrades the level everywhere; per-cell levels are the follow-up
   above.
+- **S-104 water level** (decision, 2026-12-17; issue #124). A source `s104` reads an IHO S-104
+  level in the server from the plugin that offers the PropertyValue `tidalCurrentsS100`
+  (signalk-tidal-currents), with a call proposed there: `s104Levels(points, start, end)`, the
+  same resolver as its `/s104` file, answered as a time series per point, each with its source,
+  the source's S-100 vertical datum, dataDynamicity and, where it states one, its uncertainty.
+  The plugin needs levels at a few points (the vessel, legs' ends, a planned region's lattice),
+  never a grid, so it reads no HDF5 and adds no runtime dependency. The answer is another
+  plugin's data and is checked (`parseS104Answer`); anything off its shape is no level.
+  - **Datum.** A sample carries the S-100 vertical datum code it is above; S-100's codes are
+    S-57's VERDAT codes. Its provider's reference is `"datum"`: the level applies to a cell group
+    only when the group's depths are on that same datum, and any group on another datum, on more
+    than one or on none leaves no level, so the engine falls back, marked, naming both datums.
+    This is stricter than an unmapped datum under `fmi`, which takes the level with σ 0.5 m: a
+    level above mean sea level on depths on LAT is metres out in tidal water (4.0 m at Brest), and
+    no σ prices that in. It weakens no invariant: a datum mismatch only ever gives the fallback.
+  - **σ.** The source's own where it states one, else 0.15 m for a forecast plus 0.02 m per hour
+    since it was issued (since it was asked when it states no issue), capped at 1 m, and 0.3 m
+    for an astronomical prediction, which leaves out surge. A setting raises it
+    (`waterLevel.s104Sigma`, the least σ a level takes); none lowers it. Not yet calibrated.
+  - **Reach and refresh.** A level asked for a point applies within 10 km of it (FMI's is 30 km;
+    tide levels change faster in estuaries). The vessel's point is asked again on the refresh
+    interval, when the vessel is 5 km from it, or when the answer is near stale (30 minutes, as
+    every source). A forecast issued more than 36 h ago is stale however recently it was asked
+    for; a prediction is not aged. A planned region asks the centres of a lattice 0.1° high
+    (about 11 km; no position more than about 8 km from a centre), at most 400 points, in one
+    request; unlike FMI no point is left out, so a point with no level leaves the region on the
+    fallback. Levels above two datums in one region give it no level.
+  - **Not yet.** The call is a proposal: an offer without `s104Levels` serves no level, and the
+    status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
+    `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges
+    and a datum separation (MSL→LAT) on underkeel's side are follow-ups; signalk-router-data
+    publishes the separation upstream (#28), and its sources are S-104-eligible only with it.
 - Decision (no automatic water-level source): there is no `auto` source, and `none` stays the
   default. A default `auto` would send the vessel position to FMI without the user opting in
   (FMI open data is CC BY 4.0, and neither the README nor the About text attributes it yet),

@@ -3,6 +3,7 @@ import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { ageOf } from "../foundation/time";
 import type { DatumUse, LevelSeries } from "../ingest/datum";
+import { depthDatum } from "../ingest/datum";
 import type { ProviderState } from "./level-plan";
 import type { WaterLevel } from "./uncertainty";
 
@@ -18,6 +19,11 @@ export interface LevelSample {
   h: number;
   sigma: number;
   source: string;
+  /**
+   * The S-100 vertical datum code (S-57 VERDAT) `h` is above, for a provider whose reference is
+   * "datum".
+   */
+  datum?: number;
 }
 
 export interface ProviderHealth {
@@ -41,8 +47,10 @@ export interface WaterLevelProvider {
   /**
    * "chart": samples are already above chart datum (manual, Signal K tide).
    * "series": samples are above a named series and need each cell's datum.
+   * "datum": samples state the vertical datum they are above (S-104), and apply only to cells
+   * on that same datum: any other cell has no level (decision, 2026-12-17).
    */
-  readonly reference: "chart" | "series";
+  readonly reference: "chart" | "series" | "datum";
   /**
    * True when the levels are indexed by wall time (a forecast, a tide feed), so a wrong system
    * clock gives the level of another time; `WaterLevelService` then holds them back.
@@ -364,6 +372,9 @@ function sampleAt(
     const s = read(p, position, t, "mw", bound);
     return s ? { ...s } : noValue(p, position, t);
   }
+  if (p.reference === "datum") {
+    return onDatum(p, uses, position, t, bound);
+  }
   // Cells on different datums share one level: take the lowest and the
   // widest σ, which per invariant 2 can only raise P(UKC < 0).
   let out: WaterLevel | undefined;
@@ -388,6 +399,42 @@ function sampleAt(
     out.note = `vertical datum unknown for ${unknown.join(", ")}`;
   }
   return out;
+}
+
+/**
+ * The level of a provider whose samples state their vertical datum (S-104), for every cell group
+ * in `uses`: it applies only where the group's depths are on that same datum. Any group on
+ * another datum, or on none, leaves no level, so the engine falls back, marked, naming both
+ * datums. A level on mean sea level added to depths on LAT claims metres of water that are not
+ * there; no σ prices that in (decision, 2026-12-17). Groups on the datum share the lowest level
+ * with the widest σ.
+ */
+function onDatum(
+  p: WaterLevelProvider,
+  uses: readonly DatumUse[],
+  position: LonLat | undefined,
+  t: number,
+  bound: LevelBound
+): WaterLevel | string {
+  const s = read(p, position, t, "mw", bound);
+  if (!s) {
+    return noValue(p, position, t);
+  }
+  if (s.datum === undefined) {
+    return `water level from ${p.id} states no vertical datum`;
+  }
+  if (uses.length === 0) {
+    return "no chart cells to relate the water level to";
+  }
+  for (const use of uses) {
+    const datum = depthDatum(use);
+    if (datum !== s.datum) {
+      const cells = use.cells.slice(0, 3).join(", ") + (use.cells.length > 3 ? ", …" : "");
+      const why = typeof datum === "string" ? datum : `its depths are on VERDAT ${datum}`;
+      return `water level from ${p.id} is above VERDAT ${s.datum}, not usable for ${cells}: ${why}`;
+    }
+  }
+  return { h: s.h, sigma: s.sigma, source: s.source };
 }
 
 /**

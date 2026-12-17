@@ -25,7 +25,7 @@ const ADVISORY =
 const FOLLOWS_STYLE = "Empty follows the warning style.";
 
 const SOURCE_DESCRIPTION =
-  "none: chart datum with σ 0.3 m. On charts whose datum is not low water (Finnish VERDAT 3, 19 and 26) the level is marked as a guess and the look-ahead is never normal; choose fmi there. manual: the height below; signalk-tide: environment.tide.heightNow, heightLow, timeLow, heightHigh and timeHigh; fmi: Finnish Meteorological Institute forecast and tide gauges (needs internet)";
+  "none: chart datum with σ 0.3 m. On charts whose datum is not low water (Finnish VERDAT 3, 19 and 26) the level is marked as a guess and the look-ahead is never normal; choose fmi there. manual: the height below; signalk-tide: environment.tide.heightNow, heightLow, timeLow, heightHigh and timeHigh; fmi: Finnish Meteorological Institute forecast and tide gauges (needs internet); s104: IHO S-104 water level from signalk-tidal-currents, used only on charts whose vertical datum is the level's own (LAT, MLLW, …)";
 
 /** A boolean field `key` that adds `fields` to its object while true. */
 function whenOn(key: string, fields: Json): Json {
@@ -102,6 +102,17 @@ const FMI_FIELDS = {
   }
 };
 
+const S104_FIELDS = {
+  updateInterval: { type: "number", title: "S-104 refresh interval (s)", default: 600 },
+  s104Sigma: {
+    type: "number",
+    title: "Least S-104 level uncertainty 1σ (m)",
+    description:
+      "A level never takes a smaller σ than this. Without one from the source a forecast takes 0.15 m, growing 0.02 m per hour ahead, and an astronomical prediction 0.3 m.",
+    default: 0
+  }
+};
+
 function waterLevel(sourceHint: string | undefined): Json {
   const source = (name: string, fields: Json = {}) => ({
     properties: { source: { const: name }, ...fields }
@@ -113,7 +124,7 @@ function waterLevel(sourceHint: string | undefined): Json {
       source: {
         type: "string",
         title: "Source",
-        enum: ["none", "manual", "signalk-tide", "fmi"],
+        enum: ["none", "manual", "signalk-tide", "fmi", "s104"],
         default: "none",
         description: sourceHint ? `${sourceHint} ${SOURCE_DESCRIPTION}` : SOURCE_DESCRIPTION
       }
@@ -124,7 +135,8 @@ function waterLevel(sourceHint: string | undefined): Json {
           source("none"),
           source("manual", { height: MANUAL_HEIGHT, sigma: HEIGHT_SIGMA }),
           source("signalk-tide", { sigma: { ...HEIGHT_SIGMA } }),
-          source("fmi", FMI_FIELDS)
+          source("fmi", FMI_FIELDS),
+          source("s104", S104_FIELDS)
         ]
       }
     }

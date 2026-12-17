@@ -443,6 +443,11 @@ function waterStep() {
       { class: "cards", role: "radiogroup", "aria-label": "Water level source" },
       sourceCard("fmi", "FMI forecast", "Finnish Meteorological Institute forecast tied to the nearest tide gauge. Sends the vessel position to FMI; needs internet."),
       sourceCard(
+        "s104",
+        "S-104 water level",
+        "IHO S-104 forecast or tide prediction from signalk-tidal-currents. Used only on charts on the level's own vertical datum (LAT, MLLW, …); elsewhere chart datum, ± 0.3 m."
+      ),
+      sourceCard(
         "signalk-tide",
         "Signal K tide",
         "environment.tide.heightNow from another plugin or instrument.",

@@ -74,6 +74,7 @@ function usedIn(path: RangedPath, c: ReturnType<typeof parseConfig>): number | u
     "waterLevel.height": () => c.waterLevel.height,
     "waterLevel.sigma": () => c.waterLevel.sigma,
     "waterLevel.updateInterval": () => c.waterLevel.updateInterval,
+    "waterLevel.s104Sigma": () => c.waterLevel.s104Sigma,
     "waterLevel.datums.sigma": () => c.waterLevel.datums.find((d) => d.verdat === 26)?.sigma,
     "lookahead.distance": () => c.lookahead.distance,
     "lookahead.minHorizon": () => c.lookahead.minHorizon,

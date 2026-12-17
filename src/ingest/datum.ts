@@ -84,3 +84,15 @@ export function datumUses(
   }
   return [...byKey.values()];
 }
+
+/**
+ * The S-57 VERDAT code a cell group's depths are on, or why it has none one level can be
+ * related to: its depths are on more than one datum, or it states none.
+ */
+export function depthDatum(use: DatumUse): number | string {
+  if (use.datumAreas) {
+    const codes = [use.verdat, ...use.datumAreas].join(", ");
+    return `its depths are on more than one vertical datum (VERDAT ${codes})`;
+  }
+  return use.verdat ?? "it states no vertical datum";
+}

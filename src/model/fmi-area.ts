@@ -23,10 +23,10 @@ const RAD = Math.PI / 180;
 /** The most points a region is asked at: one over it reads no forecast, and falls back. */
 export const MAX_AREA_POINTS = 48;
 
-/** The width of the cells in the row holding `lat`, degrees of longitude: about a row's height. */
-function cellWidth(row: number): number {
-  const centre = (row + 0.5) * ROW_DEG;
-  return ROW_DEG / Math.max(0.05, Math.cos(centre * RAD));
+/** The width of the cells in row `row`, degrees of longitude: about a row's height. */
+function cellWidth(row: number, rowDeg: number): number {
+  const centre = (row + 0.5) * rowDeg;
+  return rowDeg / Math.max(0.05, Math.cos(centre * RAD));
 }
 
 /**
@@ -34,23 +34,28 @@ function cellWidth(row: number): number {
  * about 33 km on a side, that `region` meets. No position in a cell is more than 24 km from its
  * centre, inside the 30 km a forecast is held to reach (`FORECAST_REACH_METRES`), and two
  * regions over the same water ask the same points. Undefined for a region over MAX_AREA_POINTS
- * cells, or one that is not a box.
+ * cells, or one that is not a box. `rowDeg` and `maxPoints` give another lattice: S-104 asks
+ * one about 11 km on a side, whose points all go in one request (`S104_LATTICE`).
  */
-export function areaPoints(region: Box): LonLat[] | undefined {
+export function areaPoints(
+  region: Box,
+  rowDeg = ROW_DEG,
+  maxPoints = MAX_AREA_POINTS
+): LonLat[] | undefined {
   const [west, south, east, north] = region;
   if (![west, south, east, north].every(Number.isFinite) || west > east || south > north) {
     return undefined;
   }
   const out: LonLat[] = [];
-  const top = Math.floor(Math.min(north, 89.9) / ROW_DEG);
-  for (let row = Math.floor(Math.max(south, -89.9) / ROW_DEG); row <= top; row++) {
-    const width = cellWidth(row);
+  const top = Math.floor(Math.min(north, 89.9) / rowDeg);
+  for (let row = Math.floor(Math.max(south, -89.9) / rowDeg); row <= top; row++) {
+    const width = cellWidth(row, rowDeg);
     const last = Math.floor(east / width);
     for (let col = Math.floor(west / width); col <= last; col++) {
-      if (out.length >= MAX_AREA_POINTS) {
+      if (out.length >= maxPoints) {
         return undefined;
       }
-      out.push([(col + 0.5) * width, (row + 0.5) * ROW_DEG]);
+      out.push([(col + 0.5) * width, (row + 0.5) * rowDeg]);
     }
   }
   return out;
@@ -68,12 +73,14 @@ export const pointKey = (p: LonLat): string => `${p[0].toFixed(5)},${p[1].toFixe
 export function regionProvider(
   points: readonly WaterLevelProvider[],
   pick: "low" | "high",
-  why = "no forecast for the planned region"
+  why = "no forecast for the planned region",
+  id = "fmi",
+  reference: WaterLevelProvider["reference"] = "series"
 ): WaterLevelProvider {
   return {
-    id: "fmi",
+    id,
     timed: true,
-    reference: "series",
+    reference,
     levelAt(_position: LonLat | undefined, t: number, series: LevelSeries) {
       let out: LevelSample | undefined;
       for (const p of points) {
@@ -87,6 +94,9 @@ export function regionProvider(
         }
         if (!out) {
           out = { ...s };
+        } else if (s.datum !== out.datum) {
+          // Levels above two datums give no one level for the region.
+          return undefined;
         } else {
           const better = pick === "low" ? s.h < out.h : s.h > out.h;
           out = { ...(better ? s : out), sigma: Math.max(out.sigma, s.sigma) };
@@ -120,7 +130,7 @@ export function regionProvider(
     state(): RegionState | undefined {
       const states = points.map((p) => p.state?.());
       return states.every((s) => s !== undefined)
-        ? { kind: "region", points: states as ProviderState[], pick, why }
+        ? { kind: "region", points: states as ProviderState[], pick, why, id, reference }
         : undefined;
     }
   };
@@ -132,4 +142,7 @@ export interface RegionState {
   points: ProviderState[];
   pick: "low" | "high";
   why: string;
+  /** The points' provider id and reference; absent, FMI's. */
+  id?: string;
+  reference?: WaterLevelProvider["reference"];
 }

@@ -78,6 +78,7 @@ describe("plugin configuration", () => {
       height: 0,
       sigma: 0.1,
       updateInterval: 600,
+      s104Sigma: 0,
       datums: [...DEFAULT_DATUMS]
     });
     expect(parseConfig({ waterLevel: { source: "tide-tables" } }).waterLevel.source).toBe("none");

@@ -1,0 +1,357 @@
+import type { LonLat } from "../foundation/geo";
+import { haversine } from "../foundation/geo";
+import { ageOf } from "../foundation/time";
+import type { LevelReach, LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
+
+/**
+ * IHO S-104 water level (plan §4.5, decision 2026-12-17): the level and its time series at a
+ * point, from a plugin that serves S-104 in-process. The level is above an S-100 vertical datum,
+ * whose codes are S-57's VERDAT codes (3 mean sea level, 12 MLLW, 23 LAT), and is applied only to
+ * cells on that same datum (`water-level.ts`, `reference: "datum"`): a level on mean sea level
+ * added to depths on LAT would claim metres of water that are not there.
+ *
+ * This module holds and answers from data; the offer it comes from is followed elsewhere
+ * (`s104-offer.ts`), so the 1 Hz loop never waits on another plugin.
+ */
+
+/** S-100 dataDynamicity of a forecast (a hydrodynamic model run). */
+export const DYNAMICITY_FORECAST = 5;
+/** S-100 dataDynamicity of an astronomical prediction: the tide alone, no surge. */
+export const DYNAMICITY_PREDICTION = 2;
+
+/**
+ * σ when the source states none, metres: a forecast grows with the hours since it was issued; an
+ * astronomical prediction leaves out the weather's part of the level, so it is never better than
+ * 0.3 m. Not yet calibrated against gauges (plan §4.5 follow-up).
+ */
+export const S104_SIGMA = {
+  forecast: 0.15,
+  perLeadHour: 0.02,
+  prediction: 0.3,
+  /** A level with a σ beyond this says next to nothing about the water. */
+  max: 1
+} as const;
+
+/**
+ * A level asked for one point answers this far from it. Tide levels change over short distances
+ * in estuaries and narrows, so this is a third of FMI's 30 km; the vessel's point is asked again
+ * once it is half this far away.
+ */
+export const S104_REACH_METRES = 10000;
+
+/** A forecast issued longer ago than this is stale, however recently it was asked for. */
+export const MAX_FORECAST_AGE_MS = 36 * 3600 * 1000;
+
+/** What a source says of itself. */
+export interface S104SourceInfo {
+  id: string;
+  /** S-100 dataDynamicity: 5 forecast, 2 astronomical prediction; others are taken as forecasts. */
+  dataDynamicity: number;
+  /** S-100 vertical datum code the heights are above; undefined when it states none. */
+  datum: number | undefined;
+  /** The source's own 1σ of a height, metres, when it states one. */
+  uncertainty?: number;
+}
+
+/** One point's series: [epoch ms, metres above `source.datum`, null for no value]. */
+export interface S104Series {
+  at: LonLat;
+  source: S104SourceInfo;
+  values: [number, number | null][];
+}
+
+/** One answer for the points asked, in their order: a series, or why the point has none. */
+export interface S104Answer {
+  fetchedAt: number;
+  /** When the forecast was issued, epoch ms; undefined when the answer does not say. */
+  issued?: number;
+  /** Changes whenever the data behind the answer does. */
+  etag?: string;
+  points: (S104Series | string)[];
+}
+
+/** Asks the levels at `points` over [start, end] (epoch ms). */
+export type S104Client = (
+  points: readonly LonLat[],
+  start: number,
+  end: number
+) => Promise<S104Answer>;
+
+const record = (v: unknown): Record<string, unknown> | undefined =>
+  typeof v === "object" && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : undefined;
+
+const finiteNumber = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
+function timeOf(v: unknown): number | undefined {
+  const t = typeof v === "string" ? Date.parse(v) : NaN;
+  return Number.isFinite(t) ? t : undefined;
+}
+
+function sourceOf(v: unknown): S104SourceInfo | undefined {
+  const s = record(v);
+  if (!s || typeof s.id !== "string") {
+    return undefined;
+  }
+  const datum = finiteNumber(s.s100VerticalDatum);
+  const uncertainty = finiteNumber(s.uncertainty);
+  return {
+    id: s.id,
+    dataDynamicity: finiteNumber(s.dataDynamicity) ?? DYNAMICITY_FORECAST,
+    datum: datum !== undefined && Number.isInteger(datum) ? datum : undefined,
+    ...(uncertainty !== undefined && uncertainty >= 0 && { uncertainty })
+  };
+}
+
+/** A point's values in time order; undefined when the times and heights do not pair up. */
+function valuesOf(times: unknown, heights: unknown): [number, number | null][] | undefined {
+  if (!Array.isArray(times) || !Array.isArray(heights) || times.length !== heights.length) {
+    return undefined;
+  }
+  const out: [number, number | null][] = [];
+  for (let i = 0; i < times.length; i++) {
+    const t = timeOf(times[i]);
+    const h = heights[i] === null ? null : finiteNumber(heights[i]);
+    if (t === undefined || h === undefined) {
+      return undefined;
+    }
+    out.push([t, h]);
+  }
+  out.sort((a, b) => a[0] - b[0]);
+  return out;
+}
+
+/**
+ * The answer `raw` of another plugin to the points `asked`, checked: it is that plugin's data, so
+ * anything that does not have the shape asked for is no level, never a guess. A string says why
+ * the whole answer is unusable.
+ */
+export function parseS104Answer(
+  raw: unknown,
+  asked: readonly LonLat[],
+  fetchedAt: number
+): S104Answer | string {
+  const a = record(raw);
+  if (!a || !Array.isArray(a.points) || !Array.isArray(a.sources)) {
+    return "the S-104 answer has no points and sources";
+  }
+  if (a.points.length !== asked.length) {
+    return `the S-104 answer has ${a.points.length} points for ${asked.length} asked`;
+  }
+  const sources = new Map<string, S104SourceInfo>();
+  for (const s of a.sources) {
+    const info = sourceOf(s);
+    if (info) {
+      sources.set(info.id, info);
+    }
+  }
+  const issued = timeOf(a.issued);
+  const points = a.points.map((p, i): S104Series | string => {
+    const o = record(p);
+    const id = o?.source;
+    if (!o || id === null || id === undefined) {
+      return "no S-104 source covers the point";
+    }
+    const source = typeof id === "string" ? sources.get(id) : undefined;
+    if (!source) {
+      return `the S-104 answer names source ${String(id)} without describing it`;
+    }
+    const values = valuesOf(o.times, o.heights);
+    if (!values) {
+      return `the S-104 series of source ${source.id} does not pair times with heights`;
+    }
+    return { at: asked[i] as LonLat, source, values };
+  });
+  return {
+    fetchedAt,
+    ...(issued !== undefined && { issued }),
+    ...(typeof a.etag === "string" && { etag: a.etag }),
+    points
+  };
+}
+
+/** The value at `t`, linear between two values; undefined outside them or next to a gap. */
+function interpolate(values: readonly [number, number | null][], t: number): number | undefined {
+  let lo = 0;
+  let hi = values.length - 1;
+  const first = values[lo];
+  const last = values[hi];
+  if (!first || !last || t < first[0] || t > last[0]) {
+    return undefined;
+  }
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if ((values[mid] as [number, number | null])[0] <= t) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const [t0, h0] = values[lo] as [number, number | null];
+  const [t1, h1] = values[hi] as [number, number | null];
+  if (t === t0 && h0 !== null) {
+    return h0;
+  }
+  if (t === t1 && h1 !== null) {
+    return h1;
+  }
+  if (h0 === null || h1 === null || t1 === t0) {
+    return undefined;
+  }
+  return h0 + ((h1 - h0) * (t - t0)) / (t1 - t0);
+}
+
+/** What an `S104Provider` holds (`ProviderState`). */
+export interface S104State {
+  kind: "s104";
+  minSigma: number;
+  held?: { fetchedAt: number; issued?: number; series: S104Series };
+  error?: string;
+  fetches: number;
+}
+
+/**
+ * The S-104 level at one point. `take` gives it the answer for its point; until one arrives, and
+ * once the answer is over 30 minutes old (`STALE_AFTER_MS`), the engine falls back, marked.
+ * `minSigma` is the least σ a level takes, raised in the settings, never lowered.
+ */
+export class S104Provider implements WaterLevelProvider {
+  readonly id = "s104";
+  readonly reference = "datum";
+  readonly timed = true;
+  private held?: S104State["held"];
+  private error?: string;
+  private fetches = 0;
+
+  constructor(private readonly minSigma = 0) {}
+
+  static of(state: S104State): S104Provider {
+    const p = new S104Provider(state.minSigma);
+    p.held = state.held;
+    p.error = state.error;
+    p.fetches = state.fetches;
+    return p;
+  }
+
+  /** The series held, shared, not copied: it is not written after it is set. */
+  state(): S104State {
+    return {
+      kind: "s104",
+      minSigma: this.minSigma,
+      ...(this.held && { held: this.held }),
+      ...(this.error !== undefined && { error: this.error }),
+      fetches: this.fetches
+    };
+  }
+
+  /** Where the held series was asked for, if any. */
+  position(): LonLat | undefined {
+    return this.held?.series.at;
+  }
+
+  /**
+   * Takes this point's part of `answer`: a series, or why there is none. A point with none keeps
+   * the series held before, which grows stale on its own, and says why.
+   */
+  take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
+    if (typeof point === "string") {
+      this.error = point;
+      return;
+    }
+    this.held = {
+      fetchedAt: answer.fetchedAt,
+      ...(answer.issued !== undefined && { issued: answer.issued }),
+      series: point
+    };
+    this.error = undefined;
+    this.fetches++;
+  }
+
+  /** Records why an ask failed; the series held before stays until it is stale. */
+  fail(message: string): void {
+    this.error = message;
+  }
+
+  levelAt(position: LonLat | undefined, t: number): LevelSample | undefined {
+    const held = this.held;
+    if (!held || (position && haversine(position, held.series.at) > S104_REACH_METRES)) {
+      return undefined;
+    }
+    const h = interpolate(held.series.values, t);
+    const { source } = held.series;
+    if (h === undefined || source.datum === undefined) {
+      return undefined;
+    }
+    return {
+      h,
+      sigma: this.sigmaAt(t),
+      source: `s104:${source.id}`,
+      datum: source.datum
+    };
+  }
+
+  /**
+   * The source's own σ where it states one, else the default for its kind; never under
+   * `minSigma`. A forecast's lead counts from its issue, else from when it was asked.
+   */
+  private sigmaAt(t: number): number {
+    const held = this.held as NonNullable<S104State["held"]>;
+    const { source } = held.series;
+    let sigma: number;
+    if (source.uncertainty !== undefined) {
+      sigma = source.uncertainty;
+    } else if (source.dataDynamicity === DYNAMICITY_PREDICTION) {
+      sigma = S104_SIGMA.prediction;
+    } else {
+      const lead = Math.max(0, t - (held.issued ?? held.fetchedAt)) / 3600000;
+      sigma = Math.min(
+        S104_SIGMA.max,
+        Math.hypot(S104_SIGMA.forecast, S104_SIGMA.perLeadHour * lead)
+      );
+    }
+    return Math.max(sigma, this.minSigma);
+  }
+
+  reach(): LevelReach | undefined {
+    return this.held && { centre: this.held.series.at, metres: S104_REACH_METRES };
+  }
+
+  revision(): number {
+    return this.fetches;
+  }
+
+  knots(start: number, end: number): number[] {
+    return (this.held?.series.values ?? []).map(([t]) => t).filter((t) => t >= start && t <= end);
+  }
+
+  health(now: number): ProviderHealth {
+    const held = this.held;
+    if (!held) {
+      return { ok: false, message: this.error ?? "no S-104 level asked for yet" };
+    }
+    const { source } = held.series;
+    if (source.datum === undefined) {
+      return { ok: false, message: `S-104 source ${source.id} states no vertical datum` };
+    }
+    const age = held.issued === undefined ? 0 : ageOf(held.issued, now);
+    if (source.dataDynamicity !== DYNAMICITY_PREDICTION && age > MAX_FORECAST_AGE_MS) {
+      const when =
+        age === Infinity ? "after the system clock" : `${Math.round(age / 3600000)} h ago`;
+      return {
+        ok: false,
+        lastUpdate: held.fetchedAt,
+        message: `S-104 forecast of ${source.id} was issued ${when}`
+      };
+    }
+    return { ok: true, lastUpdate: held.fetchedAt, ...(this.error && { message: this.error }) };
+  }
+}
+
+/**
+ * The lattice a planned region asks S-104 at (`areaPoints`): rows 0.1° (11 km) high, so no
+ * position in a cell is more than about 8 km from its centre, inside `S104_REACH_METRES`. Its
+ * points all go in one request, so a region may ask many more of them than of FMI.
+ */
+export const S104_LATTICE = { rowDeg: 0.1, maxPoints: 400 } as const;

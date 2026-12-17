@@ -1,0 +1,294 @@
+import fc from "fast-check";
+import type { CellInfo } from "../../src/ingest/cells";
+import { datumUses } from "../../src/ingest/datum";
+import type { LonLat } from "../../src/foundation/geo";
+import { project } from "../../src/foundation/geo";
+import { providerOf } from "../../src/model/level-plan";
+import type { S104Series } from "../../src/model/s104";
+import {
+  DYNAMICITY_PREDICTION,
+  MAX_FORECAST_AGE_MS,
+  parseS104Answer,
+  S104_REACH_METRES,
+  S104_SIGMA,
+  S104Provider
+} from "../../src/model/s104";
+import {
+  CHART_DATUM_SIGMA,
+  highestWaterLevel,
+  lowestWaterLevel,
+  resolveWaterLevel,
+  STALE_AFTER_MS
+} from "../../src/model/water-level";
+
+/**
+ * The S-104 water level (plan §4.5, decision 2026-12-17): a series per point above an S-100
+ * vertical datum, applied only to cells whose depths are on that same datum.
+ */
+
+const NOW = Date.parse("2026-12-17T12:00:00Z");
+const HOUR = 3600 * 1000;
+const BREST: LonLat = [-4.49, 48.38];
+const LAT = 23;
+const MSL = 3;
+
+function cell(name: string, sdat?: number, areas?: number[]): CellInfo {
+  return {
+    name,
+    edition: 1,
+    update: 0,
+    band: 5,
+    soundingDatum: sdat,
+    ...(areas && { datumAreas: areas })
+  } as CellInfo;
+}
+
+const onLat = datumUses([cell("FR5LAT01", LAT)]);
+const onMsl = datumUses([cell("XX5MSL01", MSL)]);
+
+/** A series of `h(k)` metres at hours k = -1 … 48 from NOW, above `datum`. */
+function series(
+  h: (k: number) => number | null = (k) => 2 + k * 0.1,
+  opts: { datum?: number; dynamicity?: number; uncertainty?: number; at?: LonLat } = {}
+): S104Series {
+  const values: [number, number | null][] = [];
+  for (let k = -1; k <= 48; k++) {
+    values.push([NOW + k * HOUR, h(k)]);
+  }
+  return {
+    at: opts.at ?? BREST,
+    source: {
+      id: "ibi",
+      dataDynamicity: opts.dynamicity ?? 5,
+      datum: "datum" in opts ? opts.datum : LAT,
+      ...(opts.uncertainty !== undefined && { uncertainty: opts.uncertainty })
+    },
+    values
+  };
+}
+
+function provider(s: S104Series = series(), minSigma = 0, issued = NOW): S104Provider {
+  const p = new S104Provider(minSigma);
+  p.take(s, { fetchedAt: NOW, issued });
+  return p;
+}
+
+describe("an S-104 answer from another plugin", () => {
+  const raw = {
+    etag: '"e1"',
+    issued: "2026-12-17T06:00:00Z",
+    sources: [{ id: "ibi", dataDynamicity: 5, s100VerticalDatum: 23, uncertainty: 0.2 }],
+    points: [
+      {
+        at: BREST,
+        source: "ibi",
+        times: ["2026-12-17T13:00:00Z", "2026-12-17T12:00:00Z"],
+        heights: [2.5, null]
+      },
+      { at: [0, 0], source: null, times: [], heights: [] }
+    ]
+  };
+
+  test("pairs each point with its source and its values in time order", () => {
+    const a = parseS104Answer(raw, [BREST, [0, 0]], NOW);
+    expect(a).toEqual({
+      fetchedAt: NOW,
+      issued: Date.parse("2026-12-17T06:00:00Z"),
+      etag: '"e1"',
+      points: [
+        {
+          at: BREST,
+          source: { id: "ibi", dataDynamicity: 5, datum: LAT, uncertainty: 0.2 },
+          values: [
+            [NOW, null],
+            [NOW + HOUR, 2.5]
+          ]
+        },
+        "no S-104 source covers the point"
+      ]
+    });
+  });
+
+  test("is refused whole when it does not answer every point asked", () => {
+    expect(parseS104Answer(raw, [BREST], NOW)).toMatch(/2 points for 1 asked/);
+    expect(parseS104Answer({ points: [] }, [], NOW)).toMatch(/no points and sources/);
+    expect(parseS104Answer(null, [], NOW)).toMatch(/no points and sources/);
+  });
+
+  test("gives no series for a point whose times and heights do not pair up", () => {
+    const bad = (p: unknown) =>
+      (parseS104Answer({ ...raw, points: [p] }, [BREST], NOW) as { points: unknown[] }).points[0];
+    expect(bad({ source: "ibi", times: ["2026-12-17T12:00:00Z"], heights: [] })).toMatch(
+      /does not pair/
+    );
+    expect(bad({ source: "ibi", times: ["not a time"], heights: [1] })).toMatch(/does not pair/);
+    expect(bad({ source: "ibi", times: ["2026-12-17T12:00:00Z"], heights: ["1"] })).toMatch(
+      /does not pair/
+    );
+    expect(bad({ source: "other", times: [], heights: [] })).toMatch(/without describing it/);
+  });
+
+  test("keeps a source that states no vertical datum, which then serves no level", () => {
+    const a = parseS104Answer(
+      { ...raw, sources: [{ id: "ibi", dataDynamicity: 5, s100VerticalDatum: null }] },
+      [BREST, [0, 0]],
+      NOW
+    ) as { points: S104Series[] };
+    const p = new S104Provider();
+    p.take(a.points[0] as S104Series, { fetchedAt: NOW });
+    expect(p.health(NOW)).toEqual({
+      ok: false,
+      message: "S-104 source ibi states no vertical datum"
+    });
+  });
+});
+
+describe("the S-104 level at a point", () => {
+  test("is linear between the values and states its datum", () => {
+    const s = provider().levelAt(BREST, NOW + 1.5 * HOUR);
+    expect(s?.h).toBeCloseTo(2.15, 10);
+    expect(s).toMatchObject({ source: "s104:ibi", datum: LAT });
+  });
+
+  test("has none next to a gap, outside the series or past its reach", () => {
+    const p = provider(series((k) => (k === 3 ? null : 1)));
+    expect(p.levelAt(BREST, NOW + 2.5 * HOUR)).toBeUndefined();
+    expect(p.levelAt(BREST, NOW + 3 * HOUR)).toBeUndefined();
+    expect(p.levelAt(BREST, NOW + 4 * HOUR)?.h).toBe(1);
+    expect(p.levelAt(BREST, NOW + 49 * HOUR)).toBeUndefined();
+    const far = project(BREST, 90, S104_REACH_METRES + 100);
+    const near = project(BREST, 90, S104_REACH_METRES - 100);
+    expect(p.levelAt(far, NOW)).toBeUndefined();
+    expect(p.levelAt(near, NOW)?.h).toBe(1);
+  });
+
+  test("takes the source's own σ, else the default for its kind, never under the setting", () => {
+    expect(provider().levelAt(BREST, NOW)?.sigma).toBeCloseTo(S104_SIGMA.forecast, 10);
+    expect(provider().levelAt(BREST, NOW + 10 * HOUR)?.sigma).toBeCloseTo(
+      Math.hypot(S104_SIGMA.forecast, 10 * S104_SIGMA.perLeadHour),
+      10
+    );
+    const prediction = series(undefined, { dynamicity: DYNAMICITY_PREDICTION });
+    expect(provider(prediction).levelAt(BREST, NOW + 40 * HOUR)?.sigma).toBe(S104_SIGMA.prediction);
+    const stated = series(undefined, { uncertainty: 0.07 });
+    expect(provider(stated).levelAt(BREST, NOW)?.sigma).toBe(0.07);
+    expect(provider(stated, 0.25).levelAt(BREST, NOW)?.sigma).toBe(0.25);
+  });
+
+  test("a larger least σ never gives a smaller σ (invariant 2)", () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: 0, max: 2, noNaN: true }),
+        fc.double({ min: 0, max: 2, noNaN: true }),
+        fc.integer({ min: -1, max: 48 }),
+        (a, b, k) => {
+          const [lo, hi] = a <= b ? [a, b] : [b, a];
+          const t = NOW + k * HOUR;
+          const sLo = provider(series(), lo).levelAt(BREST, t)?.sigma ?? NaN;
+          const sHi = provider(series(), hi).levelAt(BREST, t)?.sigma ?? NaN;
+          return sHi >= sLo && sHi >= hi;
+        }
+      )
+    );
+  });
+
+  test("is not usable before an answer, and a forecast issued too long ago is stale", () => {
+    const none = new S104Provider();
+    none.fail("no plugin offers tidalCurrentsS100");
+    expect(none.health(NOW)).toEqual({ ok: false, message: "no plugin offers tidalCurrentsS100" });
+    const old = provider(series(), 0, NOW - MAX_FORECAST_AGE_MS - HOUR);
+    expect(old.health(NOW)).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/37 h ago/)
+    });
+    const ahead = provider(series(), 0, NOW + HOUR);
+    expect(ahead.health(NOW).message).toMatch(/after the system clock/);
+    const prediction = series(undefined, { dynamicity: DYNAMICITY_PREDICTION });
+    expect(provider(prediction, 0, NOW - 10 * MAX_FORECAST_AGE_MS).health(NOW).ok).toBe(true);
+  });
+
+  test("keeps what it held through a failed ask, saying why, until it is stale", () => {
+    const p = provider();
+    p.fail("S-104 request failed: no answer in 15 s");
+    p.take("no S-104 source covers the point", { fetchedAt: NOW + HOUR });
+    expect(p.health(NOW)).toEqual({
+      ok: true,
+      lastUpdate: NOW,
+      message: "no S-104 source covers the point"
+    });
+    expect(resolveWaterLevel(p, onLat, BREST, NOW, NOW).degraded).toBeUndefined();
+    const later = NOW + STALE_AFTER_MS + 60000;
+    expect(resolveWaterLevel(p, onLat, BREST, later, later).degraded).toMatch(/min old/);
+  });
+
+  test("answers the same from its state on another thread", () => {
+    const p = provider(series(), 0.12);
+    const copy = providerOf(p.state());
+    for (const k of [-1, 0, 5.5, 30]) {
+      const t = NOW + k * HOUR;
+      expect(copy.levelAt(BREST, t, "mw")).toEqual(p.levelAt(BREST, t));
+    }
+    expect(copy.health(NOW)).toEqual(p.health(NOW));
+    expect(copy.knots?.(NOW, NOW + 2 * HOUR)).toEqual([NOW, NOW + HOUR, NOW + 2 * HOUR]);
+  });
+});
+
+describe("an S-104 level and the charts' datums (decision 2026-12-17)", () => {
+  test("applies to cells whose depths are on the level's own datum", () => {
+    const wl = resolveWaterLevel(provider(), onLat, BREST, NOW + HOUR, NOW);
+    expect(wl).toEqual({ h: 2.1, sigma: expect.any(Number), source: "s104:ibi" });
+    expect(wl.degraded).toBeUndefined();
+  });
+
+  test("gives no level to cells on another datum: the fallback, naming both", () => {
+    const wl = resolveWaterLevel(provider(), onMsl, BREST, NOW + HOUR, NOW);
+    expect(wl.h).toBeLessThanOrEqual(0);
+    expect(wl.sigma).toBe(CHART_DATUM_SIGMA);
+    expect(wl.degraded).toMatch(
+      /above VERDAT 23, not usable for XX5MSL01: its depths are on VERDAT 3/
+    );
+  });
+
+  test("gives none where one group of cells is off the datum, or on several, or on none", () => {
+    const mixed = datumUses([cell("FR5LAT01", LAT), cell("XX5MSL01", MSL)]);
+    expect(resolveWaterLevel(provider(), mixed, BREST, NOW, NOW).degraded).toMatch(/VERDAT 3/);
+    const areas = datumUses([cell("FR5AREA1", LAT, [MSL])]);
+    expect(resolveWaterLevel(provider(), areas, BREST, NOW, NOW).degraded).toMatch(
+      /more than one vertical datum/
+    );
+    const none = datumUses([cell("XX5NONE1")]);
+    expect(resolveWaterLevel(provider(), none, BREST, NOW, NOW).degraded).toMatch(
+      /states no vertical datum/
+    );
+    expect(resolveWaterLevel(provider(), [], BREST, NOW, NOW).degraded).toMatch(/no chart cells/);
+  });
+
+  test("over an interval takes the lowest for depth and the highest for overhead", () => {
+    const p = provider(series((k) => 2 + Math.sin(k)));
+    const low = lowestWaterLevel(p, onLat, BREST, NOW, NOW + 6 * HOUR, NOW);
+    const high = highestWaterLevel(p, onLat, BREST, NOW, NOW + 6 * HOUR, NOW);
+    const hs = [0, 1, 2, 3, 4, 5, 6].map((k) => 2 + Math.sin(k));
+    expect(low.h).toBeCloseTo(Math.min(...hs), 10);
+    expect(high.h).toBeCloseTo(Math.max(...hs), 10);
+    expect(highestWaterLevel(p, onMsl, BREST, NOW, NOW + HOUR, NOW).degraded).toMatch(/VERDAT 3/);
+  });
+
+  test("a level on a datum no cell is on is never applied, whatever its height", () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: -5, max: 15, noNaN: true }),
+        fc.integer({ min: 1, max: 50 }).filter((d) => d !== MSL),
+        (h, datum) => {
+          const wl = resolveWaterLevel(
+            provider(series(() => h, { datum })),
+            onMsl,
+            BREST,
+            NOW,
+            NOW
+          );
+          return wl.degraded !== undefined && wl.h <= 0;
+        }
+      )
+    );
+  });
+});

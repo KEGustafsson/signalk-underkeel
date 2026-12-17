@@ -12,6 +12,8 @@ import type { LevelSource } from "./model/level-over";
 import { highestOver, lowestOver } from "./model/level-over";
 import type { LevelPlan } from "./model/level-plan";
 import type { AreaLevels } from "./model/level-regimes";
+import type { S104Client } from "./model/s104";
+import { S104_LATTICE, S104_REACH_METRES, S104Provider } from "./model/s104";
 import type { WaterLevel } from "./model/uncertainty";
 import type { ProviderHealth, WaterLevelProvider } from "./model/water-level";
 import { ageOf, monotonic } from "./foundation/time";
@@ -23,6 +25,7 @@ import {
   SignalKTideProvider,
   STALE_AFTER_MS
 } from "./model/water-level";
+import { s104Client } from "./s104-offer";
 import type { ChartIndex } from "./spatial/chart-index";
 
 /**
@@ -40,6 +43,12 @@ const FMI_RETRY_MS = 60000;
  * failed request never lets it go stale.
  */
 const FMI_REFRESH_BEFORE_STALE_MS = 5 * 60 * 1000;
+
+/** The vessel's S-104 point is asked again once the vessel is this far from it. */
+const S104_REFETCH_METRES = S104_REACH_METRES / 2;
+/** How far before and after now an S-104 series is asked for. */
+const S104_BEFORE_MS = 3600 * 1000;
+const S104_AHEAD_MS = 48 * 3600 * 1000;
 
 /** Forecast points kept between plans; the one asked longest ago goes first. */
 const MAX_AREA_FORECASTS = 96;
@@ -82,6 +91,8 @@ function createProvider(config: PluginConfig, fetch: FetchLike): WaterLevelProvi
       return new SignalKTideProvider(w.sigma);
     case "fmi":
       return new FmiProvider(fetch);
+    case "s104":
+      return new S104Provider(w.s104Sigma);
     case "none":
       return undefined;
   }
@@ -104,6 +115,10 @@ export class WaterLevelService {
    * timed source's levels are held back for it (`heldBack`).
    */
   clockOff?: () => string | undefined;
+  /** The S-104 client, or why there is none (`s104-offer.ts`); replaced in tests. */
+  s104: () => S104Client | string = s104Client;
+  /** The vessel's S-104 ask in flight, if any. */
+  private s104Asking?: Promise<void>;
 
   /** `mono` times fetch and retry intervals: a clock that never steps. */
   constructor(
@@ -139,6 +154,10 @@ export class WaterLevelService {
    */
   refresh(position: LonLat | undefined, now: number): void {
     const p = this.provider;
+    if (p instanceof S104Provider && position) {
+      this.refreshS104(p, position, now);
+      return;
+    }
     if (!(p instanceof FmiProvider) || !position) {
       return;
     }
@@ -154,6 +173,59 @@ export class WaterLevelService {
     ) {
       this.lastFetch = mono;
       void p.update(position, now);
+    }
+  }
+
+  /**
+   * Asks the S-104 level at the vessel when it is due, as FMI is (`refresh`): on the interval,
+   * when the vessel is half the level's reach from where it was asked, or when the answer is near
+   * stale. One ask at a time.
+   */
+  private refreshS104(p: S104Provider, position: LonLat, now: number): void {
+    if (this.s104Asking || this.stopped) {
+      return;
+    }
+    const at = p.position();
+    const moved = at === undefined || haversine(at, position) > S104_REFETCH_METRES;
+    const age = ageOf(p.health(now).lastUpdate ?? -Infinity, now);
+    const ageing = age >= STALE_AFTER_MS - FMI_REFRESH_BEFORE_STALE_MS;
+    const mono = this.mono();
+    const since = mono - this.lastFetch;
+    if (
+      since >= this.config.waterLevel.updateInterval * 1000 ||
+      ((moved || ageing) && since >= FMI_RETRY_MS)
+    ) {
+      this.lastFetch = mono;
+      this.s104Asking = this.askS104([p], [position], now).finally(() => {
+        this.s104Asking = undefined;
+      });
+    }
+  }
+
+  /**
+   * Asks the S-104 levels at `points` in one request and gives each provider its point's part.
+   * With no client, or a failed ask, each provider keeps what it held and says why. Never
+   * rejects.
+   */
+  private async askS104(
+    providers: readonly S104Provider[],
+    points: readonly LonLat[],
+    now: number
+  ): Promise<void> {
+    const client = this.s104();
+    if (typeof client === "string") {
+      providers.forEach((p) => p.fail(client));
+      return;
+    }
+    try {
+      const answer = await client(points, now - S104_BEFORE_MS, now + S104_AHEAD_MS);
+      if (this.stopped) {
+        return;
+      }
+      providers.forEach((p, i) => p.take(answer.points[i] ?? "no answer for the point", answer));
+    } catch (e: unknown) {
+      const why = `S-104 request failed: ${e instanceof Error ? e.message : String(e)}`;
+      providers.forEach((p) => p.fail(why));
     }
   }
 
@@ -191,6 +263,9 @@ export class WaterLevelService {
    * position: its levels serve the region as they are.
    */
   async area(region: Region, now: number): Promise<RegionLevels | undefined> {
+    if (this.provider instanceof S104Provider) {
+      return this.regionLevels(...(await this.s104Region(region, now)));
+    }
     if (!(this.provider instanceof FmiProvider)) {
       return undefined;
     }
@@ -201,8 +276,35 @@ export class WaterLevelService {
       points === undefined
         ? "the planned region is too large for the water-level forecast"
         : "FMI has no sea-level forecast for the planned region";
-    const low = regionProvider(held, "low", why);
-    const high = regionProvider(held, "high", why);
+    return this.regionLevels(regionProvider(held, "low", why), regionProvider(held, "high", why));
+  }
+
+  /**
+   * The S-104 region providers of `region`: its lattice's points (`S104_LATTICE`) asked in one
+   * request, each its own source. Unlike FMI no point is left out: a point with no S-104 level
+   * leaves the region with none, so it falls back, marked, with the point's reason.
+   */
+  private async s104Region(
+    region: Region,
+    now: number
+  ): Promise<[WaterLevelProvider, WaterLevelProvider]> {
+    const points = areaPoints(region, S104_LATTICE.rowDeg, S104_LATTICE.maxPoints);
+    const sources = (points ?? []).map(() => new S104Provider(this.config.waterLevel.s104Sigma));
+    if (points && !this.stopped) {
+      await this.askS104(sources, points, now);
+    }
+    const why =
+      points === undefined
+        ? "the planned region is too large for the S-104 water level"
+        : "no S-104 water level for the planned region";
+    return [
+      regionProvider(sources, "low", why, "s104", "datum"),
+      regionProvider(sources, "high", why, "s104", "datum")
+    ];
+  }
+
+  /** The levels of a planned region from its low and high providers. */
+  private regionLevels(low: WaterLevelProvider, high: WaterLevelProvider): RegionLevels {
     const intervals = new IntervalLevels();
     const uses = (cells?: readonly CellInfo[]): DatumUse[] => this.usesOf(cells);
     const live = (p: WaterLevelProvider): WaterLevelProvider => this.held(p);

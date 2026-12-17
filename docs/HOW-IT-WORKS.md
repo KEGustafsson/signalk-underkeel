@@ -64,7 +64,7 @@ flowchart LR
   ENC[S-57 ENC cells<br/>.000 and updates] --> IDX[(Chart index<br/>built once,<br/>saved to disk)]
   NAV[Signal K navigation<br/>position, COG, SOG,<br/>heading, wave height] --> LA
   VES[Vessel<br/>draft, length, beam] --> Q
-  WL[Water level<br/>none, manual,<br/>Signal K tide, FMI] --> Q
+  WL[Water level<br/>none, manual,<br/>Signal K tide, FMI, S-104] --> Q
   IDX --> Q
   subgraph Q[Questions asked of the index]
     LA[Look-ahead<br/>every second]
@@ -569,12 +569,13 @@ It holds until SOG stays above 0.5 m/s for 10 s.
 
 ## 8. Water level
 
-| Source         | What it reads                                                                                                                                                                                                                                                        | σ                                                         |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `none`         | chart datum (0 m); a guess (at least `alert`, legs at best `unverified`) on a chart whose datum is not low water, and the reason names the source to set, below                                                                                                      | 0.3 m                                                     |
-| `manual`       | the height you enter above chart datum                                                                                                                                                                                                                               | the σ you enter                                           |
-| `signalk-tide` | `environment.tide.heightNow`; from 5 min after the reading the lower of it and `heightLow`, until 6 h past `timeLow` (or the `heightLow` reading); for bridges and cables the higher of it and `heightHigh`, until 6 h past `timeHigh` (or the `heightHigh` reading) | the σ you enter                                           |
-| `fmi`          | Finnish Meteorological Institute sea-level forecast, anchored to the nearest gauge                                                                                                                                                                                   | grows with lead time and gauge distance, plus the datum σ |
+| Source         | What it reads                                                                                                                                                                                                                                                        | σ                                                                     |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `none`         | chart datum (0 m); a guess (at least `alert`, legs at best `unverified`) on a chart whose datum is not low water, and the reason names the source to set, below                                                                                                      | 0.3 m                                                                 |
+| `manual`       | the height you enter above chart datum                                                                                                                                                                                                                               | the σ you enter                                                       |
+| `signalk-tide` | `environment.tide.heightNow`; from 5 min after the reading the lower of it and `heightLow`, until 6 h past `timeLow` (or the `heightLow` reading); for bridges and cables the higher of it and `heightHigh`, until 6 h past `timeHigh` (or the `heightHigh` reading) | the σ you enter                                                       |
+| `fmi`          | Finnish Meteorological Institute sea-level forecast, anchored to the nearest gauge                                                                                                                                                                                   | grows with lead time and gauge distance, plus the datum σ             |
+| `s104`         | IHO S-104 level from signalk-tidal-currents (`tidalCurrentsS100`), only on charts on the level's own vertical datum; chart datum, marked, on any other                                                                                                               | the source's, else 0.15 m + 0.02 m/h (forecast) or 0.3 m (prediction) |
 
 ```mermaid
 flowchart TD

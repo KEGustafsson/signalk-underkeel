@@ -14,7 +14,7 @@ describe("water-level source setting", () => {
 
   test("is titled Source under Water level, defaults to none and offers no automatic choice", () => {
     expect(source).toMatchObject({ title: "Source", default: "none" });
-    expect(source?.enum).toEqual(["none", "manual", "signalk-tide", "fmi"]);
+    expect(source?.enum).toEqual(["none", "manual", "signalk-tide", "fmi", "s104"]);
     expect(parseConfig({}).waterLevel.source).toBe("none");
   });
 
