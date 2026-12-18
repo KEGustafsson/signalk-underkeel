@@ -452,14 +452,11 @@ async function preparedIn(
     box.release();
     return ABORTED;
   }
-  if (box.live?.() === false) {
-    box.release();
-    return { ok: false, status: 503, error: RELEASED };
-  }
   const now = levelled();
-  if (now.index === undefined) {
+  const lost = box.live?.() === false ? RELEASED : now.index ? undefined : now.indexReason;
+  if (lost !== undefined || !now.index) {
     box.release();
-    return { ok: false, status: 503, error: now.indexReason ?? "no chart index loaded" };
+    return { ok: false, status: 503, error: lost ?? "no chart index loaded" };
   }
   return { ok: true, value: preparedOver(base, levelled, box.coverage, box.release) };
 }
