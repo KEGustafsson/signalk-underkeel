@@ -7,6 +7,7 @@ import {
   legArea,
   NAV_WARNINGS_SERVICE,
   navWarningsService,
+  QUERY_BUDGET_MS,
   routeWarning,
   withNavWarnings
 } from "../src/nav-warnings";
@@ -225,6 +226,38 @@ describe("warnings on a route check", () => {
     const r = await withNavWarnings(CHECK, 32, service, NOW);
     expect(r.navWarnings).toEqual({ checked: false, reason: expect.stringMatching(reason) });
     expect(r.legs).toEqual(CHECK.legs);
+  });
+
+  test("queries past the budget leave the warnings not checked, and ask no further leg", async () => {
+    const { service, asked } = fakeService([[warning("A")], [warning("B")]]);
+    let t = 0;
+    const slow = (): number => (t += QUERY_BUDGET_MS + 1);
+    const r = await withNavWarnings(CHECK, 32, service, NOW, slow);
+    expect(asked).toHaveLength(1);
+    expect(r.navWarnings).toEqual({
+      checked: false,
+      reason: `signalk-navwarnings took over ${QUERY_BUDGET_MS / 1000} s for this route`
+    });
+    expect(r.legs).toEqual(CHECK.legs);
+    t = 0;
+    const quick = (): number => (t += QUERY_BUDGET_MS / 4);
+    const fresh = fakeService([[warning("A")], [warning("B")]]).service;
+    expect((await withNavWarnings(CHECK, 32, fresh, NOW, quick)).navWarnings.checked).toBe(true);
+  });
+
+  test("a source one leg reports current and a later one failing is listed failing", async () => {
+    const failing = { ...TRAFICOM, state: "failing", reason: "timeout" };
+    let leg = 0;
+    const service: NavWarningsServiceV1 = {
+      version: 1,
+      query: () => ({ warnings: [], coverage: [leg++ === 0 ? TRAFICOM : failing], notice: NOTICE })
+    };
+    const r = await withNavWarnings(CHECK, 32, service, NOW);
+    expect(r.navWarnings).toMatchObject({
+      checked: true,
+      sources: [{ sourceId: "traficom", state: "failing", reason: "timeout" }],
+      reason: "no warning source serving these waters is current"
+    });
   });
 
   test("an aborted check ends there, not as unchecked warnings", async () => {

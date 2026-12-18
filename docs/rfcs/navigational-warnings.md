@@ -32,7 +32,12 @@ lists the warnings whose position it does not know in full when a source that re
 serves water the area reaches. Such a warning may lie anywhere in those waters.
 
 The queries run on the server's thread, after the depth check, and yield between legs as the
-depth check does, so a long route does not hold the server.
+depth check does, so a long route does not hold the server. The service is in the same process
+and answers synchronously, so a query already running cannot be cut short, and the worker that
+runs the depth check does not run it. The check therefore bounds its own share: once its
+queries have taken 2 s in all it asks no further leg and reports the warnings not checked, with
+the reason. A slow service then holds the server for at most one query past that. How long one
+query takes is signalk-navwarnings' to keep short.
 
 ## Response
 
@@ -45,7 +50,9 @@ fields.
   how its shapes were got (`source` as the service gave them, `parsed` from its text, `unknown`
   when the service names another way) and the link to read it at each source.
   The sources are the warning sources whose service area meets the route, with their state
-  (`current`, `stale`, `failing` or `off`) and the reason when not current. The service's notice
+  (`current`, `stale`, `failing` or `off`) and the reason when not current. A source one leg
+  reports current and a later leg reports otherwise is listed with the later state, so a source
+  that failed during the check is not shown as current. The service's notice
   says the warnings do not replace the official broadcast. A reason says when no source serving
   the route's waters is current.
 - **Not checked:** a reason only, when signalk-navwarnings is not running, a query failed or its

@@ -13,8 +13,9 @@ All notable changes to signalk-underkeel are documented here.
   warning sources serving the route's waters with their state; each leg's `navWarnings` names
   the keys of its warnings. A warning never changes a leg's status
   (`docs/rfcs/navigational-warnings.md`). Without that plugin, or when its answer cannot be
-  read, the response says the warnings were not checked and why. The schemas
-  (`route-check-response.json`, `defs.json`) describe the new fields.
+  read, or when its queries for one route take over 2 s in all, the response says the warnings
+  were not checked and why. The schemas (`route-check-response.json`, `defs.json`) describe the
+  new fields.
 
 ## [0.16.0] - 2026-12-11
 

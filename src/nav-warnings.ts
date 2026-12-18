@@ -304,13 +304,32 @@ function describe(e: unknown): string {
 
 const NOT_CURRENT = "no warning source serving these waters is current";
 
+/**
+ * The most time one check spends in the service's queries, in milliseconds. A query runs on
+ * the server's thread and cannot be cut short; past this no further leg is asked, and the
+ * warnings are not checked, so a slow service holds the server for one query more at most.
+ */
+export const QUERY_BUDGET_MS = 2000;
+
+/** A source as the route lists it: one leg reporting it not current outweighs one that does. */
+function addSource(sources: Map<string, WarningSource>, s: WarningSource): void {
+  const seen = sources.get(s.sourceId);
+  if (seen === undefined || (seen.state === "current" && s.state !== "current")) {
+    sources.set(s.sourceId, s);
+  }
+}
+
+function notChecked(result: RouteCheckResult, reason: string): CheckWithWarnings {
+  return { ...result, navWarnings: { checked: false, reason } };
+}
+
 /** The route's warnings from the answers of its legs, in the order the legs meet them. */
 function routeWarnings(answers: LegAnswer[]): RouteWarnings {
   const warnings = new Map<string, RouteWarning>();
   const sources = new Map<string, WarningSource>();
   for (const a of answers) {
     a.warnings.forEach((w) => warnings.has(w.key) || warnings.set(w.key, w));
-    a.sources.forEach((s) => sources.has(s.sourceId) || sources.set(s.sourceId, s));
+    a.sources.forEach((s) => addSource(sources, s));
   }
   const served = [...sources.values()];
   return {
@@ -325,35 +344,36 @@ function routeWarnings(answers: LegAnswer[]): RouteWarnings {
 /**
  * `result` with the warnings in force over each leg's corridor while the boat is on it.
  * `pause` runs between legs, so a long route does not hold the server's thread. Without the
- * service, or when a query fails, the result says the warnings were not checked and why;
- * no leg's status changes either way.
+ * service, when a query fails or when the queries pass `QUERY_BUDGET_MS` (by `clock`), the
+ * result says the warnings were not checked and why; no leg's status changes either way.
  */
 export async function withNavWarnings(
   result: RouteCheckResult,
   halfWidth: number,
   service: NavWarningsServiceV1 | undefined,
-  pause: () => Promise<void>
+  pause: () => Promise<void>,
+  clock: () => number = () => performance.now()
 ): Promise<CheckWithWarnings> {
   if (!service) {
-    return {
-      ...result,
-      navWarnings: { checked: false, reason: `${PROVIDER} is not running in this server` }
-    };
+    return notChecked(result, `${PROVIDER} is not running in this server`);
   }
   const answers: LegAnswer[] = [];
+  let spent = 0;
   for (const leg of result.legs) {
     // An aborted request rejects here and ends the check, as it ends the depth check.
     await pause();
+    if (spent > QUERY_BUDGET_MS) {
+      return notChecked(result, `${PROVIDER} took over ${QUERY_BUDGET_MS / 1000} s for this route`);
+    }
+    const started = clock();
     try {
       const area = legArea(leg.from, leg.to, halfWidth);
       const answer = service.query(area, new Date(leg.eta.start), new Date(leg.eta.end));
       answers.push(readAnswer(answer, boxOf(area, leg.from)));
     } catch (e) {
-      return {
-        ...result,
-        navWarnings: { checked: false, reason: `warnings not checked: ${describe(e)}` }
-      };
+      return notChecked(result, `warnings not checked: ${describe(e)}`);
     }
+    spent += clock() - started;
   }
   return {
     ...result,
