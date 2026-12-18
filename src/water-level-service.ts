@@ -213,7 +213,8 @@ export class WaterLevelService {
   private async askS104(
     providers: readonly S104Provider[],
     points: readonly LonLat[],
-    now: number
+    now: number,
+    signal?: AbortSignal
   ): Promise<void> {
     const client = this.s104();
     if (typeof client === "string") {
@@ -221,7 +222,7 @@ export class WaterLevelService {
       return;
     }
     try {
-      const answer = await client(points, now - S104_BEFORE_MS, now + S104_AHEAD_MS);
+      const answer = await client(points, now - S104_BEFORE_MS, now + S104_AHEAD_MS, signal);
       if (this.stopped) {
         return;
       }
@@ -265,9 +266,9 @@ export class WaterLevelService {
    * each within the request's timeout. Undefined for a source whose level does not depend on
    * position: its levels serve the region as they are.
    */
-  async area(region: Region, now: number): Promise<RegionLevels | undefined> {
+  async area(region: Region, now: number, signal?: AbortSignal): Promise<RegionLevels | undefined> {
     if (this.provider instanceof S104Provider) {
-      return this.regionLevels(...(await this.s104Region(region, now)));
+      return this.regionLevels(...(await this.s104Region(region, now, signal)));
     }
     if (!(this.provider instanceof FmiProvider)) {
       return undefined;
@@ -289,12 +290,13 @@ export class WaterLevelService {
    */
   private async s104Region(
     region: Region,
-    now: number
+    now: number,
+    signal?: AbortSignal
   ): Promise<[WaterLevelProvider, WaterLevelProvider]> {
     const points = areaPoints(region, S104_LATTICE.rowDeg, S104_LATTICE.maxPoints);
     const sources = (points ?? []).map(() => new S104Provider(this.config.waterLevel.s104Sigma));
     if (points && !this.stopped) {
-      await this.askS104(sources, points, now);
+      await this.askS104(sources, points, now, signal);
     }
     const why =
       points === undefined

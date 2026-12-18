@@ -70,11 +70,12 @@ export interface S104Answer {
   points: (S104Series | string)[];
 }
 
-/** Asks the levels at `points` over [start, end] (epoch ms). */
+/** Asks the levels at `points` over [start, end] (epoch ms); none once `signal` aborts. */
 export type S104Client = (
   points: readonly LonLat[],
   start: number,
-  end: number
+  end: number,
+  signal?: AbortSignal
 ) => Promise<S104Answer>;
 
 const record = (v: unknown): Record<string, unknown> | undefined =>
@@ -376,6 +377,10 @@ export class S104Provider implements WaterLevelProvider {
 
   reach(): LevelReach | undefined {
     return this.held && { centre: this.held.series.at, metres: S104_REACH_METRES };
+  }
+
+  datum(): number | undefined {
+    return this.held?.series.source.datum;
   }
 
   revision(): number {

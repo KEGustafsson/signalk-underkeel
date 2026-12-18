@@ -118,6 +118,14 @@ export function regionProvider(
           message: `a point of the planned region: ${lost.message ?? "no data"}`
         };
       }
+      // Levels above two datums give no one level for the region (`levelAt`): say so.
+      const datums = [...new Set(points.map((p) => p.datum?.()))].filter((d) => d !== undefined);
+      if (datums.length > 1) {
+        return {
+          ok: false,
+          message: `the planned region's levels are above more than one vertical datum (VERDAT ${datums.sort((a, b) => a - b).join(", ")})`
+        };
+      }
       // As old as its oldest forecast (one dated after the clock is the oldest, `ageOf`): the
       // region's level is stale once any of them is.
       const updates = points.map((p) => p.health(now).lastUpdate ?? -Infinity);

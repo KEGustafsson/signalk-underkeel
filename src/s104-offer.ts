@@ -42,6 +42,8 @@ const running = new WeakMap<object, Running>();
  */
 let generation = 0;
 
+const STOPPED = "the S-104 request was stopped before its call was made";
+
 /** The part of the offer read here. */
 interface S104Offer {
   apiVersion?: unknown;
@@ -114,11 +116,17 @@ async function callAlone(
   const deadline = mono() + ASK_TIMEOUT_MS;
   for (;;) {
     if (!live()) {
-      throw new Error("the plugin stopped before the S-104 call was made");
+      throw new Error(STOPPED);
     }
     const r = running.get(offer);
     if (!r || mono() - r.began >= ASK_ABANDON_MS) {
-      const result = Promise.resolve().then(call);
+      // Stopped in the same turn as the ask, the call is not made either.
+      const result = Promise.resolve().then(() => {
+        if (!live()) {
+          throw new Error(STOPPED);
+        }
+        return call();
+      });
       const mine: Running = {
         began: mono(),
         settled: result.then(
@@ -151,7 +159,7 @@ async function callAlone(
 /**
  * The client over the first offer that has `s104Levels`, or why there is none. Its answers are
  * checked (`parseS104Answer`); one that is not usable rejects with the reason. One call runs on an
- * offer at a time (`callAlone`), and none after `watchS104` stops. `now` is the wall clock the answer is dated by, `mono` the clock
+ * offer at a time (`callAlone`), and none after `watchS104` stops or the ask's `signal` aborts. `now` is the wall clock the answer is dated by, `mono` the clock
  * a call's age is measured on.
  */
 export function clientOf(
@@ -171,7 +179,12 @@ export function clientOf(
   }
   const ask = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
   const made = generation;
-  return async (points: readonly LonLat[], start: number, end: number): Promise<S104Answer> => {
+  return async (
+    points: readonly LonLat[],
+    start: number,
+    end: number,
+    signal?: AbortSignal
+  ): Promise<S104Answer> => {
     const raw = await callAlone(
       offer,
       () =>
@@ -182,7 +195,7 @@ export function clientOf(
           new Date(end).toISOString()
         ),
       mono,
-      () => generation === made
+      () => generation === made && signal?.aborted !== true
     );
     const answer = parseS104Answer(raw, points, now());
     if (typeof answer === "string") {

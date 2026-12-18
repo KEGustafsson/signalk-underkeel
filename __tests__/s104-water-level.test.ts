@@ -144,8 +144,42 @@ describe("the tidalCurrentsS100 offer", () => {
     watchS104({ onPropertyValues: () => () => undefined })();
     settle[0]?.({ sources: [], points: [{ source: null }] });
     await expect(running).resolves.toBeDefined();
-    await expect(waiting).rejects.toThrow(/stopped before the S-104 call was made/);
+    await expect(waiting).rejects.toThrow(/stopped before its call was made/);
     expect(settle).toHaveLength(1);
+  });
+
+  test("makes no call when stopped in the same turn as the ask, or its signal aborts", async () => {
+    const calls: unknown[] = [];
+    const answer = { sources: [], points: [{ source: null }] };
+    const quick = { s104Levels: () => (calls.push(1), Promise.resolve(answer)) };
+    const client = clientOf(
+      [quick],
+      () => NOW,
+      () => 0
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const asked = client([BREST], NOW, NOW);
+    watchS104({ onPropertyValues: () => () => undefined })();
+    await expect(asked).rejects.toThrow(/stopped before its call was made/);
+    expect(calls).toHaveLength(0);
+
+    const again = clientOf(
+      [quick],
+      () => NOW,
+      () => 0
+    );
+    if (typeof again === "string") {
+      throw new Error(again);
+    }
+    const abort = new AbortController();
+    const cancelled = again([BREST], NOW, NOW, abort.signal);
+    abort.abort();
+    await expect(cancelled).rejects.toThrow(/stopped before its call was made/);
+    expect(calls).toHaveLength(0);
+    await expect(again([BREST], NOW, NOW)).resolves.toBeDefined();
+    expect(calls).toHaveLength(1);
   });
 
   test("makes one call at a time on an offer: an ask waits for the running call", async () => {
@@ -283,6 +317,38 @@ describe("the S-104 water-level source", () => {
     expect(lons.length).toBeGreaterThan(0);
     expect(lons.every((lon) => lon >= -180 && lon < 180)).toBe(true);
     expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
+  });
+
+  test("says so when a region's points are above two datums", async () => {
+    const two = {
+      s104Levels(points: [number, number][]) {
+        const times = [new Date(NOW - HOUR).toISOString(), new Date(NOW + 2 * HOUR).toISOString()];
+        return Promise.resolve({
+          sources: [
+            { id: "msl", dataDynamicity: 5, s100VerticalDatum: 3 },
+            { id: "lat", dataDynamicity: 5, s100VerticalDatum: LAT }
+          ],
+          points: points.map((p) => ({
+            source: p[0] < -4.6 ? "msl" : "lat",
+            times,
+            heights: [2, 2]
+          }))
+        });
+      }
+    };
+    const levels = await service(two).area([-4.7, 48.25, -4.4, 48.45], NOW);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(
+      /above more than one vertical datum \(VERDAT 3, 23\)/
+    );
+  });
+
+  test("asks nothing for a region whose preparation was cancelled", async () => {
+    const o = offer();
+    const abort = new AbortController();
+    abort.abort();
+    const levels = await service(o.value).area([-4.7, 48.25, -4.4, 48.45], NOW, abort.signal);
+    expect(o.calls).toHaveLength(0);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(/stopped before its call/);
   });
 
   test("refuses a region too large for its lattice", async () => {

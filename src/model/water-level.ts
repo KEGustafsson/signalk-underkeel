@@ -81,6 +81,8 @@ export interface WaterLevelProvider {
    * varies otherwise must bound a box's interior too.
    */
   reach?(): LevelReach | undefined;
+  /** The vertical datum code its levels are above, for `reference` "datum"; undefined if none. */
+  datum?(): number | undefined;
   /**
    * A count that changes whenever levelAt or health may answer otherwise, apart from data
    * growing stale: with it, the level over an interval is found once and kept until it changes

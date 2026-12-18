@@ -441,7 +441,7 @@ async function preparedIn(
   box: { cells?: readonly CellInfo[]; coverage: Bbox | undefined; release: () => void },
   signal: AbortSignal
 ): Promise<PrepareResult> {
-  const levelled = await inRegion(over, region, box.cells);
+  const levelled = await inRegion(over, region, box.cells, signal);
   if (signal.aborted) {
     box.release();
     return ABORTED;

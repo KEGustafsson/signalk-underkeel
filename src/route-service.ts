@@ -60,10 +60,12 @@ export interface RouteServiceDeps {
    * related to `cells`' datums (the index in use's without them), once the source holds them:
    * a planned route takes the level of the water it crosses, not the vessel's
    * (`WaterLevelService.area`). Undefined from a source whose level is the same everywhere.
+   * `signal` aborted, no request still waiting to be made is made.
    */
   areaLevels?: (
     region: Bbox,
-    cells?: readonly CellInfo[]
+    cells?: readonly CellInfo[],
+    signal?: AbortSignal
   ) => Promise<
     | { waterLevel: RouteServiceDeps["waterLevel"]; highWater: RouteServiceDeps["waterLevel"] }
     | undefined
