@@ -139,22 +139,60 @@ function placeContradicts(stated: unknown, at: LonLat): string | undefined {
     : undefined;
 }
 
-function sourceOf(v: unknown): S104SourceInfo | undefined {
-  const s = record(v);
-  if (!s || typeof s.id !== "string") {
-    return undefined;
-  }
+/**
+ * What a source says of itself, or why it cannot be read: a stated uncertainty or
+ * dataDynamicity that is not a number of its kind is no reason to take the default, which may
+ * claim a smaller σ than the source meant.
+ */
+function sourceOf(s: Record<string, unknown>, id: string): S104SourceInfo | string {
   const datum = finiteNumber(s.s100VerticalDatum);
   const uncertainty = finiteNumber(s.uncertainty);
+  const dynamicity = finiteNumber(s.dataDynamicity);
+  if (stated(s.uncertainty) && !(uncertainty !== undefined && uncertainty >= 0)) {
+    return `the S-104 answer states an uncertainty of source ${id} that is not a length`;
+  }
+  if (stated(s.dataDynamicity) && !(dynamicity !== undefined && Number.isInteger(dynamicity))) {
+    return `the S-104 answer states a dataDynamicity of source ${id} that is not a code`;
+  }
   return {
-    id: s.id,
-    dataDynamicity: finiteNumber(s.dataDynamicity) ?? DYNAMICITY_FORECAST,
+    id,
+    dataDynamicity: dynamicity ?? DYNAMICITY_FORECAST,
     datum: datum !== undefined && Number.isInteger(datum) ? datum : undefined,
-    ...(uncertainty !== undefined && uncertainty >= 0 && { uncertainty })
+    ...(uncertainty !== undefined && { uncertainty })
   };
 }
 
-/** A point's values in time order; undefined when the times and heights do not pair up. */
+/**
+ * The sources an answer describes, by id: each one's description, or why its points have no
+ * level. A source described twice has no one datum to trust.
+ */
+function sourcesOf(list: readonly unknown[]): Map<string, S104SourceInfo | string> {
+  const out = new Map<string, S104SourceInfo | string>();
+  for (const v of list) {
+    const s = record(v);
+    if (s && typeof s.id === "string") {
+      const id = s.id;
+      out.set(
+        id,
+        out.has(id) ? `the S-104 answer describes source ${id} more than once` : sourceOf(s, id)
+      );
+    }
+  }
+  return out;
+}
+
+/**
+ * The most distinct times one answer may hold over all its points. A planned region's level is
+ * taken at every time any of its points has (`regionProvider`), each over every point, so this
+ * bounds that work at 400 points (`S104_LATTICE`); a 49 h window at this many is a value every
+ * 3 minutes.
+ */
+export const S104_MAX_TIMES = 1000;
+
+/**
+ * A point's values in time order; undefined when the times and heights do not pair up, or two
+ * fall at one time.
+ */
 function valuesOf(times: unknown, heights: unknown): [number, number | null][] | undefined {
   if (!Array.isArray(times) || !Array.isArray(heights) || times.length !== heights.length) {
     return undefined;
@@ -169,7 +207,10 @@ function valuesOf(times: unknown, heights: unknown): [number, number | null][] |
     out.push([t, h]);
   }
   out.sort((a, b) => a[0] - b[0]);
-  return out;
+  // Two values at one time leave the level there undecided, a gap's included.
+  return out.every((v, i) => i === 0 || v[0] !== (out[i - 1] as [number, number | null])[0])
+    ? out
+    : undefined;
 }
 
 /**
@@ -193,18 +234,7 @@ export function parseS104Answer(
   if (stated(a.issued) && issued === undefined) {
     return `the S-104 answer's issue time ${JSON.stringify(a.issued)} is not a time`;
   }
-  // A source described twice has no one datum to trust, so the points naming it have no level.
-  const sources = new Map<string, S104SourceInfo>();
-  const twice = new Set<string>();
-  for (const s of a.sources) {
-    const info = sourceOf(s);
-    if (info) {
-      if (sources.has(info.id)) {
-        twice.add(info.id);
-      }
-      sources.set(info.id, info);
-    }
-  }
+  const sources = sourcesOf(a.sources);
   const points = a.points.map((p, i): S104Series | string => {
     const o = record(p);
     const id = o?.source;
@@ -215,19 +245,25 @@ export function parseS104Answer(
     if (misplaced) {
       return misplaced;
     }
-    if (typeof id === "string" && twice.has(id)) {
-      return `the S-104 answer describes source ${id} more than once`;
-    }
     const source = typeof id === "string" ? sources.get(id) : undefined;
+    if (typeof source === "string") {
+      return source;
+    }
     if (!source) {
       return `the S-104 answer names source ${String(id)} without describing it`;
     }
     const values = valuesOf(o.times, o.heights);
     if (!values) {
-      return `the S-104 series of source ${source.id} does not pair times with heights`;
+      return `the S-104 series of source ${source.id} does not pair one height with each time`;
     }
     return { at: asked[i] as LonLat, source, values };
   });
+  const times = new Set(
+    points.flatMap((p) => (typeof p === "string" ? [] : p.values.map((v) => v[0])))
+  );
+  if (times.size > S104_MAX_TIMES) {
+    return `the S-104 answer holds ${times.size} distinct times, over ${S104_MAX_TIMES}`;
+  }
   return {
     fetchedAt,
     ...(issued !== undefined && { issued }),
@@ -289,7 +325,7 @@ export class S104Provider implements WaterLevelProvider {
   private error?: string;
   private fetches = 0;
 
-  constructor(private readonly minSigma = 0) {}
+  constructor(private readonly minSigma: number = 0) {}
 
   static of(state: S104State): S104Provider {
     const p = new S104Provider(state.minSigma);

@@ -143,8 +143,8 @@ describe("the tidalCurrentsS100 offer", () => {
     const waiting = client([BREST], NOW, NOW);
     watchS104({ onPropertyValues: () => () => undefined })();
     settle[0]?.({ sources: [], points: [{ source: null }] });
-    await expect(running).resolves.toBeDefined();
-    await expect(waiting).rejects.toThrow(/stopped before its call was made/);
+    await expect(running).rejects.toThrow(/S-104 request was stopped/);
+    await expect(waiting).rejects.toThrow(/S-104 request was stopped/);
     expect(settle).toHaveLength(1);
   });
 
@@ -162,7 +162,7 @@ describe("the tidalCurrentsS100 offer", () => {
     }
     const asked = client([BREST], NOW, NOW);
     watchS104({ onPropertyValues: () => () => undefined })();
-    await expect(asked).rejects.toThrow(/stopped before its call was made/);
+    await expect(asked).rejects.toThrow(/S-104 request was stopped/);
     expect(calls).toHaveLength(0);
 
     const again = clientOf(
@@ -176,10 +176,60 @@ describe("the tidalCurrentsS100 offer", () => {
     const abort = new AbortController();
     const cancelled = again([BREST], NOW, NOW, abort.signal);
     abort.abort();
-    await expect(cancelled).rejects.toThrow(/stopped before its call was made/);
+    await expect(cancelled).rejects.toThrow(/S-104 request was stopped/);
     expect(calls).toHaveLength(0);
     await expect(again([BREST], NOW, NOW)).resolves.toBeDefined();
     expect(calls).toHaveLength(1);
+  });
+
+  test("takes no call or answer from an offer replaced while it was asked", async () => {
+    let cb: ((h: ({ setter?: string; value: unknown } | undefined)[]) => void) | undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    const settle: ((v: unknown) => void)[] = [];
+    const hung = { s104Levels: () => new Promise((resolve) => settle.push(resolve)) };
+    try {
+      cb?.([{ setter: "tc", value: hung }]);
+      const client = s104Client();
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      const asked = client([BREST], NOW, NOW);
+      await new Promise((r) => setImmediate(r));
+      const queued = client([BREST], NOW, NOW);
+      cb?.([{ setter: "tc", value: offer().value }]);
+      settle[0]?.({ sources: [], points: [{ source: null }] });
+      await expect(asked).rejects.toThrow(/offer was replaced while it was asked/);
+      await expect(queued).rejects.toThrow(/offer was replaced/);
+      expect(settle).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  test("ends the asks' waits and their timers at once when it stops", async () => {
+    const hung = { s104Levels: () => new Promise(() => undefined) };
+    let cb: ((h: ({ setter?: string; value: unknown } | undefined)[]) => void) | undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    cb?.([{ setter: "tc", value: hung }]);
+    jest.useFakeTimers();
+    try {
+      const client = s104Client();
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      const running = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      const waiting = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(jest.getTimerCount()).toBe(2);
+      stop();
+      await expect(running).rejects.toThrow(/S-104 request was stopped/);
+      await expect(waiting).rejects.toThrow(/S-104 request was stopped/);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      stop();
+      jest.useRealTimers();
+    }
   });
 
   test("makes one call at a time on an offer: an ask waits for the running call", async () => {
@@ -348,7 +398,18 @@ describe("the S-104 water-level source", () => {
     abort.abort();
     const levels = await service(o.value).area([-4.7, 48.25, -4.4, 48.45], NOW, abort.signal);
     expect(o.calls).toHaveLength(0);
-    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(/stopped before its call/);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(/S-104 request was stopped/);
+  });
+
+  test("holds back a prepared region's levels once the service stops", async () => {
+    const s = service(offer().value);
+    const levels = await s.area([-4.7, 48.25, -4.4, 48.45], NOW);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
+    s.stop();
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(
+      /stopped or changed since the plan/
+    );
+    expect(levels?.highest(NOW, NOW + HOUR, NOW).degraded).toMatch(/prepare it again/);
   });
 
   test("refuses a region too large for its lattice", async () => {

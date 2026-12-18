@@ -1102,7 +1102,11 @@ and `h = 0` would then assume more water than was last observed.
   refuses the whole answer, so a stale forecast cannot pass as one with no issue time; a source
   described twice gives its points no level, as its datum is not known; and a point whose stated
   place is more than 1 km from the point asked has none (a provider may answer from its nearest
-  grid node; the series stays at the point asked, inside the reach's margin).
+  grid node; the series stays at the point asked, inside the reach's margin). A source stating
+  an uncertainty or a dataDynamicity that is not a number of its kind gives its points no level
+  rather than the default σ; a series with two values at one time has none; an answer holding
+  more than 1 000 distinct times is refused whole, which bounds a planned region's work (each
+  time is read over all its points).
   - **Datum.** A sample carries the S-100 vertical datum code it is above; S-100's codes are
     S-57's VERDAT codes. Its provider's reference is `"datum"`: the level applies to a cell group
     only when the group's depths are on that same datum, and any group on another datum, on more
@@ -1118,16 +1122,22 @@ and `h = 0` would then assume more water than was last observed.
     tide levels change faster in estuaries). The vessel's point is asked again on the refresh
     interval, when the vessel is 5 km from it, or when the answer is near stale (30 minutes, as
     every source). A forecast issued more than 36 h ago is stale however recently it was asked
-    for; a prediction is not aged. A planned region asks the centres of a lattice 0.1° high
+    for; a prediction is not aged. A failed ask keeps the series held, as FMI keeps its
+    forecast, and the status says why: a level fetched under 30 minutes ago is still that
+    source's level, and once it is older it is stale and the engine falls back, marked. A planned region asks the centres of a lattice 0.1° high
     (about 11 km; no position more than about 8 km from a centre), at most 400 points, in one
     request; unlike FMI no point is left out, so a point with no level leaves the region on the
     fallback. Levels above two datums in one region give it no level. One call runs on an offer
     at a time, the vessel's and planned regions' alike: an ask waits up to 15 s for the call
     running there, then up to 15 s for its own answer. The call takes no abort signal, so one
     that timed out still counts until it settles or 5 minutes after it began, on the monotonic
-    clock. An ask still waiting when the plugin stops, or when its planning request is
-    cancelled, makes no call. Lattice longitudes past 180° are asked within ±180°. A region whose
-    points are above two datums has no level, and its fallback says so, naming them.
+    clock. An ask still waiting when the plugin stops, when its planning request is cancelled,
+    or when the other plugin has replaced its offer, makes no call, and an answer arriving after
+    any of these is not taken; stopping ends the asks' waits at once. Lattice longitudes past 180° are asked within ±180°. A region whose
+    points are above two datums has no level, and its fallback says so, naming them. A plan
+    prepared before the water-level service stopped (its source changed or the plugin
+    restarted) reads its levels no more: it is on the fallback, marked, until prepared again.
+    This holds for FMI's planned regions too.
   - **Not yet.** The call is a proposal: an offer without `s104Levels` serves no level, and the
     status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
     `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges

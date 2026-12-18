@@ -42,7 +42,8 @@ const running = new WeakMap<object, Running>();
  */
 let generation = 0;
 
-const STOPPED = "the S-104 request was stopped before its call was made";
+const STOPPED = "the S-104 request was stopped";
+const REPLACED = "the S-104 offer was replaced while it was asked";
 
 /** The part of the offer read here. */
 interface S104Offer {
@@ -67,6 +68,21 @@ export interface PropertyValues {
 /** The offers taken last, one per setter. */
 let offers: S104Offer[] = [];
 
+/** Whether `watchS104` follows the offers now; tests make clients over offers of their own. */
+let watched = false;
+
+/**
+ * Ends the local waits of asks under way (`withTimeout`): `watchS104`'s stop clears their timers
+ * at once. A call already made in the other plugin still counts as running (`running`).
+ */
+const waits = new Set<() => void>();
+
+/**
+ * Whether `offer` is still the one followed: a call is not made to, nor an answer taken from, an
+ * offer its plugin has replaced since the ask began.
+ */
+const followed = (offer: S104Offer): boolean => !watched || offers.includes(offer);
+
 const isOffer = (v: unknown): v is S104Offer => typeof v === "object" && v !== null;
 
 /**
@@ -86,19 +102,32 @@ export function watchS104(app: PropertyValues): () => void {
     }
     offers = [...latest.values()].filter(isOffer);
   });
+  watched = true;
   return () => {
     unsubscribe();
     offers = [];
+    watched = false;
     generation++;
+    waits.forEach((end) => end());
+    waits.clear();
   };
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let end = (): void => undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`no answer in ${ms / 1000} s`)), ms);
+    end = () => {
+      clearTimeout(timer);
+      reject(new Error(STOPPED));
+    };
   });
-  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+  waits.add(end);
+  return Promise.race([p, late]).finally(() => {
+    clearTimeout(timer);
+    waits.delete(end);
+  });
 }
 
 /**
@@ -111,19 +140,21 @@ async function callAlone(
   offer: object,
   call: () => Promise<unknown>,
   mono: () => number,
-  live: () => boolean
+  refused: () => string | undefined
 ): Promise<unknown> {
   const deadline = mono() + ASK_TIMEOUT_MS;
   for (;;) {
-    if (!live()) {
-      throw new Error(STOPPED);
+    const no = refused();
+    if (no !== undefined) {
+      throw new Error(no);
     }
     const r = running.get(offer);
     if (!r || mono() - r.began >= ASK_ABANDON_MS) {
       // Stopped in the same turn as the ask, the call is not made either.
       const result = Promise.resolve().then(() => {
-        if (!live()) {
-          throw new Error(STOPPED);
+        const late = refused();
+        if (late !== undefined) {
+          throw new Error(late);
         }
         return call();
       });
@@ -148,6 +179,10 @@ async function callAlone(
       () => false
     );
     if (!done) {
+      const no = refused();
+      if (no !== undefined) {
+        throw new Error(no);
+      }
       const ago = Math.round((mono() - r.began) / 1000);
       throw new Error(
         `the call made ${ago} s ago has not settled; asking again once it has, or ${ASK_ABANDON_MS / 60000} min after it began`
@@ -159,8 +194,9 @@ async function callAlone(
 /**
  * The client over the first offer that has `s104Levels`, or why there is none. Its answers are
  * checked (`parseS104Answer`); one that is not usable rejects with the reason. One call runs on an
- * offer at a time (`callAlone`), and none after `watchS104` stops or the ask's `signal` aborts. `now` is the wall clock the answer is dated by, `mono` the clock
- * a call's age is measured on.
+ * offer at a time (`callAlone`). None is made, and no answer taken, once `watchS104` stops, the
+ * ask's `signal` aborts or the offer is replaced. `now` is the wall clock the answer is dated by,
+ * `mono` the clock a call's age is measured on.
  */
 export function clientOf(
   current: readonly unknown[],
@@ -185,6 +221,12 @@ export function clientOf(
     end: number,
     signal?: AbortSignal
   ): Promise<S104Answer> => {
+    const refused = (): string | undefined =>
+      generation !== made || signal?.aborted === true
+        ? STOPPED
+        : followed(offer)
+          ? undefined
+          : REPLACED;
     const raw = await callAlone(
       offer,
       () =>
@@ -195,8 +237,12 @@ export function clientOf(
           new Date(end).toISOString()
         ),
       mono,
-      () => generation === made && signal?.aborted !== true
+      refused
     );
+    const late = refused();
+    if (late !== undefined) {
+      throw new Error(late);
+    }
     const answer = parseS104Answer(raw, points, now());
     if (typeof answer === "string") {
       throw new Error(answer);
@@ -205,7 +251,6 @@ export function clientOf(
   };
 }
 
-/** The client over the offers followed now (`watchS104`), or why there is none. */
 export function s104Client(): S104Client | string {
   return clientOf(offers);
 }

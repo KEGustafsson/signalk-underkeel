@@ -6,10 +6,12 @@ import { project } from "../../src/foundation/geo";
 import { providerOf } from "../../src/model/level-plan";
 import type { S104Series } from "../../src/model/s104";
 import {
+  DYNAMICITY_FORECAST,
   DYNAMICITY_PREDICTION,
   MAX_FORECAST_AGE_MS,
   parseS104Answer,
   S104_AT_TOLERANCE_METRES,
+  S104_MAX_TIMES,
   S104_REACH_METRES,
   S104_SIGMA,
   S104Provider
@@ -175,6 +177,45 @@ describe("an S-104 answer from another plugin", () => {
     );
     expect(at([200, 0])).toMatch(/not \[lon, lat\]/);
     expect(at("here")).toMatch(/not \[lon, lat\]/);
+  });
+
+  test("gives no series for a source whose stated fields are not numbers of their kind", () => {
+    const with_ = (fields: Record<string, unknown>) =>
+      (
+        parseS104Answer(
+          { ...raw, sources: [{ id: "ibi", s100VerticalDatum: 23, ...fields }] },
+          [BREST, [0, 0]],
+          NOW
+        ) as { points: unknown[] }
+      ).points[0];
+    expect(with_({ uncertainty: "0.8" })).toMatch(/uncertainty of source ibi that is not a length/);
+    expect(with_({ uncertainty: -1 })).toMatch(/not a length/);
+    expect(with_({ dataDynamicity: "2" })).toMatch(
+      /dataDynamicity of source ibi that is not a code/
+    );
+    expect(with_({ dataDynamicity: 2.5 })).toMatch(/not a code/);
+    expect(with_({ uncertainty: null, dataDynamicity: null })).toMatchObject({
+      source: { id: "ibi", dataDynamicity: DYNAMICITY_FORECAST, datum: LAT }
+    });
+  });
+
+  test("gives no series with two values at one time, and refuses too many times", () => {
+    const p = {
+      source: "ibi",
+      times: ["2026-12-17T12:00:00Z", "2026-12-17T13:00:00Z", "2026-12-17T13:00:00Z"],
+      heights: [1, null, 2]
+    };
+    const a = parseS104Answer({ ...raw, points: [p] }, [BREST], NOW) as { points: unknown[] };
+    expect(a.points[0]).toMatch(/does not pair one height with each time/);
+    const times = Array.from({ length: S104_MAX_TIMES + 1 }, (_, k) =>
+      new Date(NOW + k * 60000).toISOString()
+    );
+    const many = { source: "ibi", times, heights: times.map(() => 1) };
+    expect(parseS104Answer({ ...raw, points: [many] }, [BREST], NOW)).toBe(
+      `the S-104 answer holds ${S104_MAX_TIMES + 1} distinct times, over ${S104_MAX_TIMES}`
+    );
+    const enough = { ...many, times: times.slice(1), heights: many.heights.slice(1) };
+    expect(typeof parseS104Answer({ ...raw, points: [enough] }, [BREST], NOW)).toBe("object");
   });
 
   test("is refused whole when it states an issue time that is not a time", () => {

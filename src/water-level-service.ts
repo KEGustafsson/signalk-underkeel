@@ -53,6 +53,10 @@ const S104_AHEAD_MS = 48 * 3600 * 1000;
 /** Forecast points kept between plans; the one asked longest ago goes first. */
 const MAX_AREA_FORECASTS = 96;
 
+/** Why a plan prepared before the service stopped reads no more of its levels. */
+const STOPPED_PLAN =
+  "the water-level source was stopped or changed since the plan was prepared; prepare it again";
+
 /** [west, south, east, north], degrees. */
 type Region = readonly [number, number, number, number];
 
@@ -308,11 +312,16 @@ export class WaterLevelService {
     ];
   }
 
-  /** The levels of a planned region from its low and high providers. */
+  /**
+   * A plan prepared before this service stopped (its source changed, or the plugin restarted)
+   * reads no more of the levels it took: the source in use now may be another, so they are held
+   * back and the plan is on the fallback, marked, until it is prepared again.
+   */
   private regionLevels(low: WaterLevelProvider, high: WaterLevelProvider): RegionLevels {
     const intervals = new IntervalLevels();
     const uses = (cells?: readonly CellInfo[]): DatumUse[] => this.usesOf(cells);
-    const live = (p: WaterLevelProvider): WaterLevelProvider => this.held(p);
+    const live = (p: WaterLevelProvider): WaterLevelProvider =>
+      this.stopped ? heldBack(p, STOPPED_PLAN) : this.held(p);
     return {
       over: (start, end, at, cells) =>
         intervals.lowest(live(low), uses(cells), undefined, start, end, at),
