@@ -25,11 +25,13 @@ All notable changes to signalk-underkeel are documented here.
   with both datums named. σ is the source's own, else 0.15 m for a forecast plus 0.02 m an hour
   after its issue (after it was asked when it states no issue), at most 1 m, and 0.3 m for an
   astronomical prediction, never under the new _Least S-104 level uncertainty_ setting. It needs signalk-tidal-currents to offer `s104Levels`; until then the source says so
-  and the level is chart datum, marked. An answer that refuses the vessel's point drops the level held before, so
-  the level is chart datum, marked, with the reason; a request that fails keeps it until it is 30
-  minutes old. A planning handle prepared on a source with no levels by area (manual, Signal K
-  tide, none) is at chart datum, marked, once that source is stopped or changed, until it is
-  prepared again.
+  and the level is chart datum, marked. An answer that refuses the vessel's point is not served the level held before:
+  the level falls back, marked, with the reason, never above the last level the source gave; a
+  request that fails keeps it until it is 30 minutes old. The vessel's request goes before a
+  planned region's waiting on the same offer. A planning handle prepared on a source with no
+  levels by area (manual, Signal K tide, none) is at chart datum, marked, once that source is
+  stopped or changed, until it is prepared again; a planning box released while a region's
+  levels are fetched refuses the prepare.
 
 ## [0.16.0] - 2026-12-11
 
