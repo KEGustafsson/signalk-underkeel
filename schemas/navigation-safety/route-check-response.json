@@ -9,6 +9,7 @@
     "charts": { "type": "array", "items": { "$ref": "defs.json#/$defs/cellEdition" } },
     "waterLevelSource": { "type": "string" },
     "waterLevelDegraded": { "type": "string" },
-    "legs": { "type": "array", "items": { "$ref": "defs.json#/$defs/leg" } }
+    "legs": { "type": "array", "items": { "$ref": "defs.json#/$defs/leg" } },
+    "navWarnings": { "$ref": "defs.json#/$defs/routeWarnings" }
   }
 }

@@ -2,6 +2,21 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Added
+
+- A route check lists the navigational warnings that
+  [signalk-navwarnings](https://github.com/KEGustafsson/signalk-navwarnings) gives for each leg's
+  corridor between its arrival times, when that plugin runs in the same server: `navWarnings` in
+  the response holds each warning in its own words with its provenance and source links, and the
+  warning sources serving the route's waters with their state; each leg's `navWarnings` names
+  the keys of its warnings. A warning never changes a leg's status
+  (`docs/rfcs/navigational-warnings.md`). Without that plugin, or when its answer cannot be
+  read, or when its queries for one route use up their time budget with legs still to ask, the
+  response says the warnings were not checked and why. The schemas
+  (`route-check-response.json`, `defs.json`) describe the new fields.
+
 ## [0.16.0] - 2026-12-11
 
 ### Changed
