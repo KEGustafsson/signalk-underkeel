@@ -241,12 +241,12 @@ describe("warnings on a route check", () => {
   test("queries past the budget leave the warnings not checked, and ask no further leg", async () => {
     const { service, asked } = fakeService([[warning("A")], [warning("B")]]);
     let t = 0;
-    const slow = (): number => (t += QUERY_BUDGET_MS + 1);
+    const slow = (): number => (t += QUERY_BUDGET_MS);
     const r = await withNavWarnings(CHECK, 32, service, NOW, slow);
     expect(asked).toHaveLength(1);
     expect(r.navWarnings).toEqual({
       checked: false,
-      reason: `signalk-navwarnings took over ${QUERY_BUDGET_MS / 1000} s for this route`
+      reason: `signalk-navwarnings took ${QUERY_BUDGET_MS / 1000} s or more for this route`
     });
     expect(r.legs).toEqual(CHECK.legs);
     t = 0;

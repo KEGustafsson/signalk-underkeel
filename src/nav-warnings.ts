@@ -372,8 +372,11 @@ export async function withNavWarnings(
   for (const leg of result.legs) {
     // An aborted request rejects here and ends the check, as it ends the depth check.
     await pause();
-    if (spent > QUERY_BUDGET_MS) {
-      return notChecked(result, `${PROVIDER} took over ${QUERY_BUDGET_MS / 1000} s for this route`);
+    if (spent >= QUERY_BUDGET_MS) {
+      return notChecked(
+        result,
+        `${PROVIDER} took ${QUERY_BUDGET_MS / 1000} s or more for this route`
+      );
     }
     const started = clock();
     try {
