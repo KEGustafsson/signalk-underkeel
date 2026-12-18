@@ -1128,9 +1128,7 @@ and `h = 0` would then assume more water than was last observed.
     and the engine falls back, marked. An answer that refuses the vessel's point (no source
     covers it, or its part cannot be read) is no longer served the series held (decision,
     2026-12-18, invariant 3): the source's latest word is that it has no level there, so the
-    engine falls back, marked, with the point's reason, as for a point FMI refuses. The series
-    stays only as the fallback's floor, the level it served when the first refusal came, so the
-    fallback is never above the last level served, on a falling tide too. A plan prepared from a
+    engine falls back, marked, with the point's reason, as for a point FMI refuses. The series stays only as the fallback's floor, its lowest level from its fetch to the first refusal, so the fallback is never above a level it served, on a falling tide or across a gap too. An answer is bounded before it is read, since it is read on the server's thread: a source per point at most, 1000 times per point, and no more than 1000 distinct times, each read once. A plan prepared from a
     source with no levels by area follows the source's own levels only while that source runs;
     once it is replaced the plan falls back, marked, as one with levels by area does. A planned region asks the centres of a lattice 0.1° high
     (about 11 km; no position more than about 8 km from a centre), at most 400 points, in one

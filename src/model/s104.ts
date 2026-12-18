@@ -1,7 +1,10 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { ageOf } from "../foundation/time";
+import { oversized, record, S104_MAX_TIMES, timeOf, timeReader } from "./s104-read";
 import type { LevelReach, LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
+
+export { S104_MAX_TIMES } from "./s104-read";
 
 /**
  * IHO S-104 water level (plan §4.5, decision 2026-12-17): the level and its time series at a
@@ -82,35 +85,10 @@ export type S104Client = (
   first?: boolean
 ) => Promise<S104Answer>;
 
-const record = (v: unknown): Record<string, unknown> | undefined =>
-  typeof v === "object" && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : undefined;
-
 const finiteNumber = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
 
 const stated = (v: unknown): boolean => v !== undefined && v !== null;
-
-/** An ISO 8601 UTC or offset time: `Date.parse` alone takes 30 February as 2 March. */
-const ISO_TIME =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
-
-/** The epoch ms of an ISO 8601 time; undefined for anything else, a date that is none included. */
-function timeOf(v: unknown): number | undefined {
-  const m = typeof v === "string" ? ISO_TIME.exec(v) : null;
-  if (!m) {
-    return undefined;
-  }
-  const n = (i: number): number => Number(m[i] ?? 0);
-  const [year, month, day] = [n(1), n(2), n(3)];
-  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  if (month < 1 || month > 12 || day < 1 || day > days || n(4) > 23 || n(5) > 59 || n(6) > 59) {
-    return undefined;
-  }
-  const t = Date.parse(m[0]);
-  return Number.isFinite(t) ? t : undefined;
-}
 
 /**
  * How far the place an answer states for a point may be from the point asked: a provider may
@@ -185,21 +163,17 @@ function sourcesOf(list: readonly unknown[]): Map<string, S104SourceInfo | strin
   return out;
 }
 
-/**
- * The most distinct times one answer may hold over all its points. A planned region's level is
- * taken at every time any of its points has (`regionProvider`), each over every point, so this
- * bounds that work at 400 points (`S104_LATTICE`); a 49 h window at this many is a value every
- * 3 minutes.
- */
-export const S104_MAX_TIMES = 1000;
-
-function valuesOf(times: unknown, heights: unknown): [number, number | null][] | undefined {
+function valuesOf(
+  times: unknown,
+  heights: unknown,
+  time: (v: unknown) => number | undefined
+): [number, number | null][] | undefined {
   if (!Array.isArray(times) || !Array.isArray(heights) || times.length !== heights.length) {
     return undefined;
   }
   const out: [number, number | null][] = [];
   for (let i = 0; i < times.length; i++) {
-    const t = timeOf(times[i]);
+    const t = time(times[i]);
     const h = heights[i] === null ? null : finiteNumber(heights[i]);
     if (t === undefined || h === undefined) {
       return undefined;
@@ -216,7 +190,9 @@ function valuesOf(times: unknown, heights: unknown): [number, number | null][] |
 /**
  * The answer `raw` of another plugin to the points `asked`, checked: it is that plugin's data, so
  * anything that does not have the shape asked for is no level, never a guess. A string says why
- * the whole answer is unusable.
+ * the whole answer is unusable. It is read on the server's thread, so its size is bounded before
+ * its content is read: a source per point at most, `S104_MAX_TIMES` times per point, and each
+ * distinct time read once, the answer refused as soon as there are more than `S104_MAX_TIMES`.
  */
 export function parseS104Answer(
   raw: unknown,
@@ -230,10 +206,15 @@ export function parseS104Answer(
   if (a.points.length !== asked.length) {
     return `the S-104 answer has ${a.points.length} points for ${asked.length} asked`;
   }
+  const large = oversized(a.sources, a.points, asked.length);
+  if (large) {
+    return large;
+  }
   const issued = timeOf(a.issued);
   if (stated(a.issued) && issued === undefined) {
     return `the S-104 answer's issue time ${JSON.stringify(a.issued)} is not a time`;
   }
+  const time = timeReader();
   const sources = sourcesOf(a.sources);
   const points = a.points.map((p, i): S104Series | string => {
     const o = record(p);
@@ -252,12 +233,15 @@ export function parseS104Answer(
     if (!source) {
       return `the S-104 answer names source ${String(id)} without describing it`;
     }
-    const values = valuesOf(o.times, o.heights);
+    const values = valuesOf(o.times, o.heights, time.read);
     if (!values) {
       return `the S-104 series of source ${source.id} does not pair one height with each time`;
     }
     return { at: asked[i] as LonLat, source, values };
   });
+  if (time.over) {
+    return `the S-104 answer holds over ${S104_MAX_TIMES} distinct times`;
+  }
   const times = new Set(
     points.flatMap((p) => (typeof p === "string" ? [] : p.values.map((v) => v[0])))
   );
@@ -270,6 +254,22 @@ export function parseS104Answer(
     ...(typeof a.etag === "string" && { etag: a.etag }),
     points
   };
+}
+
+/**
+ * The time in [from, to] the series is lowest at, among `from`, `to` and its values between; `from`
+ * when it has none there.
+ */
+function lowestAt(values: readonly [number, number | null][], from: number, to: number): number {
+  let best: [number, number] | undefined;
+  const times = [from, ...values.map(([t]) => t).filter((t) => t > from && t < to), to];
+  for (const t of times) {
+    const h = interpolate(values, t);
+    if (h !== undefined && (best === undefined || h < best[1])) {
+      best = [t, h];
+    }
+  }
+  return best?.[0] ?? from;
 }
 
 /** The value at `t`, linear between two values; undefined outside them or next to a gap. */
@@ -310,8 +310,8 @@ export interface S104State {
   held?: { fetchedAt: number; issued?: number; series: S104Series };
   error?: string;
   /**
-   * Why the latest answer refused the point, and when the first such answer came: the series held
-   * stays only as the fallback's floor, the level it served then.
+   * Why the latest answer refused the point, and the time the series held is read at for the
+   * fallback's floor: that of its lowest level from its fetch to the first refusal.
    */
   refused?: { reason: string; at: number };
   fetches: number;
@@ -364,8 +364,8 @@ export class S104Provider implements WaterLevelProvider {
    * refuses (no source covers it, or its part cannot be read) is no longer served the series held
    * before: the source's latest word is that it has no level there, so the level falls back,
    * marked, as a point FMI refuses does. The series stays as the fallback's floor
-   * (`lastLevel`): the level it served when the first refusal came, so a fallback is never above
-   * the last level served, on a falling tide too. An ask that fails is `fail`.
+   * (`lastLevel`): its lowest level from its fetch to the first refusal, so a fallback is never
+   * above a level it served, on a falling tide or across a gap too. An ask that fails is `fail`.
    */
   take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
     if (typeof point === "string") {
@@ -373,7 +373,12 @@ export class S104Provider implements WaterLevelProvider {
         if (this.refused === undefined) {
           this.fetches++;
         }
-        this.refused = { reason: point, at: this.refused?.at ?? answer.fetchedAt };
+        this.refused = {
+          reason: point,
+          at:
+            this.refused?.at ??
+            lowestAt(this.held.series.values, this.held.fetchedAt, answer.fetchedAt)
+        };
       }
       this.error = point;
       return;

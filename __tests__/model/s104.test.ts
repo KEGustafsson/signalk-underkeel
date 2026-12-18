@@ -212,10 +212,27 @@ describe("an S-104 answer from another plugin", () => {
     );
     const many = { source: "ibi", times, heights: times.map(() => 1) };
     expect(parseS104Answer({ ...raw, points: [many] }, [BREST], NOW)).toBe(
-      `the S-104 answer holds ${S104_MAX_TIMES + 1} distinct times, over ${S104_MAX_TIMES}`
+      `the S-104 answer holds ${S104_MAX_TIMES + 1} times for one point, over ${S104_MAX_TIMES}`
     );
     const enough = { ...many, times: times.slice(1), heights: many.heights.slice(1) };
     expect(typeof parseS104Answer({ ...raw, points: [enough] }, [BREST], NOW)).toBe("object");
+    // Two points of 600 times each, 1200 distinct between them.
+    const wide = Array.from({ length: 1200 }, (_, k) => new Date(NOW + k * 60000).toISOString());
+    const half = (from: number): { source: string; times: string[]; heights: number[] } => ({
+      source: "ibi",
+      times: wide.slice(from, from + 600),
+      heights: wide.slice(from, from + 600).map(() => 1)
+    });
+    expect(parseS104Answer({ ...raw, points: [half(0), half(600)] }, [BREST, BREST], NOW)).toBe(
+      `the S-104 answer holds over ${S104_MAX_TIMES} distinct times`
+    );
+  });
+
+  test("is refused whole when it describes more sources than points asked", () => {
+    const sources = [0, 1].map((k) => ({ id: `s${k}`, dataDynamicity: 5, s100VerticalDatum: 23 }));
+    expect(parseS104Answer({ ...raw, sources, points: [raw.points[0]] }, [BREST], NOW)).toBe(
+      "the S-104 answer describes 2 sources for 1 points"
+    );
   });
 
   test("is refused whole when it states an issue time that is not a time", () => {
@@ -339,6 +356,20 @@ describe("the S-104 level at a point", () => {
     expect(providerOf(p.state()).health(NOW)).toEqual(p.health(NOW));
     p.take(series(), { fetchedAt: refusedAt + 2 * HOUR });
     expect(p.health(refusedAt + 2 * HOUR).ok).toBe(true);
+  });
+
+  test("keeps the lowest level it served as the floor when the refusal falls in a gap", () => {
+    // -0.4 m when fetched, a gap an hour later, -0.6 m after it.
+    const p = provider(series((k) => (k === 1 ? null : k === 2 ? -0.6 : -0.4)));
+    p.take("no S-104 source covers the point", { fetchedAt: NOW + HOUR });
+    const wl = resolveWaterLevel(p, onLat, BREST, NOW + HOUR, NOW + HOUR);
+    expect(wl.degraded).toMatch(/no S-104 source covers the point/);
+    expect(wl.h).toBeCloseTo(-0.4);
+    const later = provider(series((k) => (k === 1 ? null : k === 2 ? -0.6 : -0.4)));
+    later.take("no S-104 source covers the point", { fetchedAt: NOW + 2 * HOUR });
+    expect(resolveWaterLevel(later, onLat, BREST, NOW + 2 * HOUR, NOW + 2 * HOUR).h).toBeCloseTo(
+      -0.6
+    );
   });
 
   test("answers the same from its state on another thread", () => {
