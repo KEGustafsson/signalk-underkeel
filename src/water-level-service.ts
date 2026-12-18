@@ -210,8 +210,9 @@ export class WaterLevelService {
 
   /**
    * Asks the S-104 levels at `points` in one request and gives each provider its point's part.
-   * With no client, or a failed ask, each provider keeps what it held and says why; a point the
-   * answer refuses drops what it held (`S104Provider.take`). Never
+   * With no client, or a failed ask, each provider keeps serving what it held and says why; a
+   * point the answer refuses is no longer served it, which stays only as the fallback's floor
+   * (`S104Provider.take`). Never
    * rejects.
    */
   private async askS104(

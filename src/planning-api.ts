@@ -431,8 +431,9 @@ const noop = (): void => undefined;
 
 /**
  * `over` prepared for `region`, held to the region's own water levels (`inRegion`); refused,
- * and its handle released, when the request was aborted, or the planning box released, while
- * they were fetched: the box itself goes only when no other prepared handle holds it.
+ * and its handle released, when the request was aborted, the planning box released, or the
+ * charts in use moved off the region while they were fetched: the box itself goes only when no
+ * other prepared handle holds it.
  */
 async function preparedIn(
   base: PlanningApiV1,
@@ -454,6 +455,11 @@ async function preparedIn(
   if (box.live?.() === false) {
     box.release();
     return { ok: false, status: 503, error: RELEASED };
+  }
+  const now = levelled();
+  if (now.index === undefined) {
+    box.release();
+    return { ok: false, status: 503, error: now.indexReason ?? "no chart index loaded" };
   }
   return { ok: true, value: preparedOver(base, levelled, box.coverage, box.release) };
 }

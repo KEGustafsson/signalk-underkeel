@@ -321,21 +321,24 @@ describe("the S-104 level at a point", () => {
   });
 
   test("falls back, marked, when an answer refuses the point, never above its last level", () => {
-    const p = provider(series(() => -0.4));
+    // Falling 0.8 m an hour: -0.2 m when fetched, -1.0 m when the refusal comes an hour later.
+    const p = provider(series((k) => -0.2 - 0.8 * k));
     const before = p.revision();
-    p.take("no S-104 source covers the point", { fetchedAt: NOW + 60000 });
-    expect(p.health(NOW + 60000)).toEqual({
+    const refusedAt = NOW + HOUR;
+    p.take("no S-104 source covers the point", { fetchedAt: refusedAt });
+    p.take("no S-104 source covers the point", { fetchedAt: refusedAt + HOUR });
+    expect(p.health(refusedAt + HOUR)).toEqual({
       ok: false,
-      lastUpdate: NOW,
+      lastUpdate: refusedAt,
       message: "no S-104 source covers the point"
     });
-    expect(p.revision()).toBeGreaterThan(before);
-    const wl = resolveWaterLevel(p, onLat, BREST, NOW, NOW);
+    expect(p.revision()).toBe(before + 1);
+    const wl = resolveWaterLevel(p, onLat, BREST, refusedAt + HOUR, refusedAt + HOUR);
     expect(wl.degraded).toMatch(/no S-104 source covers the point/);
-    expect(wl.h).toBeCloseTo(-0.4);
+    expect(wl.h).toBeCloseTo(-1.0);
     expect(providerOf(p.state()).health(NOW)).toEqual(p.health(NOW));
-    p.take(series(), { fetchedAt: NOW + 120000 });
-    expect(p.health(NOW + 120000).ok).toBe(true);
+    p.take(series(), { fetchedAt: refusedAt + 2 * HOUR });
+    expect(p.health(refusedAt + 2 * HOUR).ok).toBe(true);
   });
 
   test("answers the same from its state on another thread", () => {

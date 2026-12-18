@@ -319,6 +319,27 @@ describe("prepare", () => {
     });
   });
 
+  test("a prepare whose charts in use moved off the region during the level lookup is refused", async () => {
+    let box: Bbox | undefined;
+    let index = fixtureIndex();
+    const deps = (): RouteServiceDeps =>
+      routeDeps({
+        index,
+        chartBox: () => box,
+        areaLevels: () => {
+          box = FAR;
+          index = { ...index };
+          return Promise.resolve(undefined);
+        }
+      });
+    const api = planningApi(deps, "test");
+    expect(await api.prepare(REGION, NEVER)).toEqual({
+      ok: false,
+      status: 503,
+      error: "the chart box around the vessel no longer covers the region; prepare it again"
+    });
+  });
+
   test("a region kept after its index was replaced does not keep that index in memory", async () => {
     v8.setFlagsFromString("--expose-gc");
     const collect = vm.runInNewContext("gc") as () => void;

@@ -1126,9 +1126,11 @@ and `h = 0` would then assume more water than was last observed.
     read) keeps the series held, as FMI keeps its forecast, and the status says why: a level
     fetched under 30 minutes ago is still that source's level, and once it is older it is stale
     and the engine falls back, marked. An answer that refuses the vessel's point (no source
-    covers it, or its part cannot be read) drops the series held (decision, 2026-12-18,
-    invariant 3): the source's latest word is that it has no level there, so the engine falls
-    back, marked, with the point's reason, as for a point FMI refuses. A plan prepared from a
+    covers it, or its part cannot be read) is no longer served the series held (decision,
+    2026-12-18, invariant 3): the source's latest word is that it has no level there, so the
+    engine falls back, marked, with the point's reason, as for a point FMI refuses. The series
+    stays only as the fallback's floor, the level it served when the first refusal came, so the
+    fallback is never above the last level served, on a falling tide too. A plan prepared from a
     source with no levels by area follows the source's own levels only while that source runs;
     once it is replaced the plan falls back, marked, as one with levels by area does. A planned region asks the centres of a lattice 0.1° high
     (about 11 km; no position more than about 8 km from a centre), at most 400 points, in one
@@ -1137,7 +1139,7 @@ and `h = 0` would then assume more water than was last observed.
     at a time, the vessel's and planned regions' alike: an ask waits up to 15 s for the call
     running there, then up to 15 s for its own answer. The vessel's ask goes before any planned
     region's waiting, so plans prepared one after another cannot keep the vessel's level from its
-    refresh. A planning box released while its region's levels are fetched refuses the prepare.
+    refresh. A planning box released, or charts in use that moved off the region, while its region's levels are fetched refuse the prepare.
     The call takes no abort signal, so one
     that timed out still counts until it settles or 5 minutes after it began, on the monotonic
     clock. An ask still waiting when the plugin stops, when its planning request is cancelled,

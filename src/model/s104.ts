@@ -309,8 +309,11 @@ export interface S104State {
   minSigma: number;
   held?: { fetchedAt: number; issued?: number; series: S104Series };
   error?: string;
-  /** Why the latest answer refused the point; the series held stays only as the fallback's floor. */
-  refused?: string;
+  /**
+   * Why the latest answer refused the point, and when the first such answer came: the series held
+   * stays only as the fallback's floor, the level it served then.
+   */
+  refused?: { reason: string; at: number };
   fetches: number;
 }
 
@@ -325,7 +328,7 @@ export class S104Provider implements WaterLevelProvider {
   readonly timed = true;
   private held?: S104State["held"];
   private error?: string;
-  private refused?: string;
+  private refused?: S104State["refused"];
   private fetches = 0;
 
   constructor(private readonly minSigma: number = 0) {}
@@ -361,15 +364,17 @@ export class S104Provider implements WaterLevelProvider {
    * refuses (no source covers it, or its part cannot be read) is no longer served the series held
    * before: the source's latest word is that it has no level there, so the level falls back,
    * marked, as a point FMI refuses does. The series stays as the fallback's floor
-   * (`lastLevel`): a fallback is never above the last level the source gave. An ask that fails is
-   * `fail`.
+   * (`lastLevel`): the level it served when the first refusal came, so a fallback is never above
+   * the last level served, on a falling tide too. An ask that fails is `fail`.
    */
   take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
     if (typeof point === "string") {
-      if (this.held && this.refused === undefined) {
-        this.fetches++;
+      if (this.held) {
+        if (this.refused === undefined) {
+          this.fetches++;
+        }
+        this.refused = { reason: point, at: this.refused?.at ?? answer.fetchedAt };
       }
-      this.refused = this.held && point;
       this.error = point;
       return;
     }
@@ -447,7 +452,7 @@ export class S104Provider implements WaterLevelProvider {
       return { ok: false, message: this.error ?? "no S-104 level asked for yet" };
     }
     if (this.refused !== undefined) {
-      return { ok: false, lastUpdate: held.fetchedAt, message: this.refused };
+      return { ok: false, lastUpdate: this.refused.at, message: this.refused.reason };
     }
     const { source } = held.series;
     if (source.datum === undefined) {
