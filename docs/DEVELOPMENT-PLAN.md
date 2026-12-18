@@ -1122,9 +1122,15 @@ and `h = 0` would then assume more water than was last observed.
     tide levels change faster in estuaries). The vessel's point is asked again on the refresh
     interval, when the vessel is 5 km from it, or when the answer is near stale (30 minutes, as
     every source). A forecast issued more than 36 h ago is stale however recently it was asked
-    for; a prediction is not aged. A failed ask keeps the series held, as FMI keeps its
-    forecast, and the status says why: a level fetched under 30 minutes ago is still that
-    source's level, and once it is older it is stale and the engine falls back, marked. A planned region asks the centres of a lattice 0.1° high
+    for; a prediction is not aged. A failed ask (no client, no answer, an answer that cannot be
+    read) keeps the series held, as FMI keeps its forecast, and the status says why: a level
+    fetched under 30 minutes ago is still that source's level, and once it is older it is stale
+    and the engine falls back, marked. An answer that refuses the vessel's point (no source
+    covers it, or its part cannot be read) drops the series held (decision, 2026-12-18,
+    invariant 3): the source's latest word is that it has no level there, so the engine falls
+    back, marked, with the point's reason, as for a point FMI refuses. A plan prepared from a
+    source with no levels by area follows the source's own levels only while that source runs;
+    once it is replaced the plan falls back, marked, as one with levels by area does. A planned region asks the centres of a lattice 0.1° high
     (about 11 km; no position more than about 8 km from a centre), at most 400 points, in one
     request; unlike FMI no point is left out, so a point with no level leaves the region on the
     fallback. Levels above two datums in one region give it no level. One call runs on an offer

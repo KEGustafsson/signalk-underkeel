@@ -189,10 +189,6 @@ function sourcesOf(list: readonly unknown[]): Map<string, S104SourceInfo | strin
  */
 export const S104_MAX_TIMES = 1000;
 
-/**
- * A point's values in time order; undefined when the times and heights do not pair up, or two
- * fall at one time.
- */
 function valuesOf(times: unknown, heights: unknown): [number, number | null][] | undefined {
   if (!Array.isArray(times) || !Array.isArray(heights) || times.length !== heights.length) {
     return undefined;
@@ -352,11 +348,17 @@ export class S104Provider implements WaterLevelProvider {
   }
 
   /**
-   * Takes this point's part of `answer`: a series, or why there is none. A point with none keeps
-   * the series held before, which grows stale on its own, and says why.
+   * Takes this point's part of `answer`: a series, or why there is none. A point the answer
+   * refuses (no source covers it, or its part cannot be read) drops the series held before: the
+   * source's latest word is that it has no level there, so the level falls back, marked, as a
+   * point FMI refuses does. An ask that fails is `fail`.
    */
   take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
     if (typeof point === "string") {
+      if (this.held) {
+        this.held = undefined;
+        this.fetches++;
+      }
       this.error = point;
       return;
     }

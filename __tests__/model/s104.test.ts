@@ -310,15 +310,32 @@ describe("the S-104 level at a point", () => {
   test("keeps what it held through a failed ask, saying why, until it is stale", () => {
     const p = provider();
     p.fail("S-104 request failed: no answer in 15 s");
-    p.take("no S-104 source covers the point", { fetchedAt: NOW + HOUR });
     expect(p.health(NOW)).toEqual({
       ok: true,
       lastUpdate: NOW,
-      message: "no S-104 source covers the point"
+      message: "S-104 request failed: no answer in 15 s"
     });
     expect(resolveWaterLevel(p, onLat, BREST, NOW, NOW).degraded).toBeUndefined();
     const later = NOW + STALE_AFTER_MS + 60000;
     expect(resolveWaterLevel(p, onLat, BREST, later, later).degraded).toMatch(/min old/);
+  });
+
+  test("drops what it held when an answer refuses the point, and falls back, marked", () => {
+    const p = provider();
+    const before = p.revision();
+    p.take("no S-104 source covers the point", { fetchedAt: NOW + 60000 });
+    expect(p.health(NOW + 60000)).toEqual({
+      ok: false,
+      message: "no S-104 source covers the point"
+    });
+    expect(p.levelAt(BREST, NOW)).toBeUndefined();
+    expect(p.revision()).toBeGreaterThan(before);
+    expect(resolveWaterLevel(p, onLat, BREST, NOW, NOW).degraded).toMatch(
+      /no S-104 source covers the point/
+    );
+    // The next answer with a series is taken again.
+    p.take(series(), { fetchedAt: NOW + 120000 });
+    expect(p.health(NOW + 120000).ok).toBe(true);
   });
 
   test("answers the same from its state on another thread", () => {

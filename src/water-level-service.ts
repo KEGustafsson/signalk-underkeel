@@ -53,8 +53,7 @@ const S104_AHEAD_MS = 48 * 3600 * 1000;
 /** Forecast points kept between plans; the one asked longest ago goes first. */
 const MAX_AREA_FORECASTS = 96;
 
-/** Why a plan prepared before the service stopped reads no more of its levels. */
-const STOPPED_PLAN =
+export const STOPPED_PLAN =
   "the water-level source was stopped or changed since the plan was prepared; prepare it again";
 
 /** [west, south, east, north], degrees. */
@@ -211,7 +210,8 @@ export class WaterLevelService {
 
   /**
    * Asks the S-104 levels at `points` in one request and gives each provider its point's part.
-   * With no client, or a failed ask, each provider keeps what it held and says why. Never
+   * With no client, or a failed ask, each provider keeps what it held and says why; a point the
+   * answer refuses drops what it held (`S104Provider.take`). Never
    * rejects.
    */
   private async askS104(

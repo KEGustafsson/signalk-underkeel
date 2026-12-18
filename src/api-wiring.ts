@@ -116,6 +116,7 @@ export function routeDepsFor(
           s.monitor?.levels.highest(start, end, at, clock.now(), area, cells) ?? NO_HIGH_WATER,
         plan("high", cells)
       ),
+    levelSource: () => s.monitor?.levels,
     areaLevels: async (region, cells, signal) => {
       const levels = await s.monitor?.levels.area(region, clock.now(), signal);
       return (

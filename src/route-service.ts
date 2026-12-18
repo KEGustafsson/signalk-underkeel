@@ -65,6 +65,12 @@ export interface RouteServiceDeps {
    * With S-104, `signal` aborted, no request still waiting to be made is made; FMI's requests
    * are not stopped by it.
    */
+  /**
+   * The water-level service in use, as an identity: a plan that follows the source's own levels
+   * stops following them once it is replaced (`planning-levels.ts`). Absent, plans follow
+   * whatever source runs.
+   */
+  levelSource?: () => object | undefined;
   areaLevels?: (
     region: Bbox,
     cells?: readonly CellInfo[],
