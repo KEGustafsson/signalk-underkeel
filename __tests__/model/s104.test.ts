@@ -128,6 +128,28 @@ describe("an S-104 answer from another plugin", () => {
     expect(bad({ source: "other", times: [], heights: [] })).toMatch(/without describing it/);
   });
 
+  test("gives no series for a point whose source is described twice", () => {
+    const twice = {
+      ...raw,
+      sources: [
+        { id: "ibi", dataDynamicity: 5, s100VerticalDatum: 3 },
+        { id: "ibi", dataDynamicity: 5, s100VerticalDatum: 23 }
+      ]
+    };
+    const a = parseS104Answer(twice, [BREST, [0, 0]], NOW) as { points: unknown[] };
+    expect(a.points[0]).toBe("the S-104 answer describes source ibi more than once");
+  });
+
+  test("is refused whole when it states an issue time that is not a time", () => {
+    expect(parseS104Answer({ ...raw, issued: "yesterday" }, [BREST, [0, 0]], NOW)).toBe(
+      'the S-104 answer\'s issue time "yesterday" is not a time'
+    );
+    expect(parseS104Answer({ ...raw, issued: 0 }, [BREST, [0, 0]], NOW)).toMatch(/is not a time/);
+    const unstated = parseS104Answer({ ...raw, issued: null }, [BREST, [0, 0]], NOW);
+    expect(typeof unstated).toBe("object");
+    expect(unstated).not.toHaveProperty("issued");
+  });
+
   test("keeps a source that states no vertical datum, which then serves no level", () => {
     const a = parseS104Answer(
       { ...raw, sources: [{ id: "ibi", dataDynamicity: 5, s100VerticalDatum: null }] },
@@ -165,7 +187,7 @@ describe("the S-104 level at a point", () => {
   test("takes the source's own σ, else the default for its kind, never under the setting", () => {
     expect(provider().levelAt(BREST, NOW)?.sigma).toBeCloseTo(S104_SIGMA.forecast, 10);
     expect(provider().levelAt(BREST, NOW + 10 * HOUR)?.sigma).toBeCloseTo(
-      Math.hypot(S104_SIGMA.forecast, 10 * S104_SIGMA.perLeadHour),
+      S104_SIGMA.forecast + 10 * S104_SIGMA.perLeadHour,
       10
     );
     const prediction = series(undefined, { dynamicity: DYNAMICITY_PREDICTION });

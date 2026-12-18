@@ -3,7 +3,7 @@ import type { LonLat } from "../src/foundation/geo";
 import type { FetchLike } from "../src/model/fmi";
 import { levelOf } from "../src/model/level-plan";
 import { S104_LATTICE } from "../src/model/s104";
-import { clientOf, S104_PROPERTY, s104Client, watchS104 } from "../src/s104-offer";
+import { ASK_ABANDON_MS, clientOf, S104_PROPERTY, s104Client, watchS104 } from "../src/s104-offer";
 import type { ChartIndex } from "../src/spatial/chart-index";
 import { WaterLevelService } from "../src/water-level-service";
 
@@ -125,6 +125,51 @@ describe("the tidalCurrentsS100 offer", () => {
       throw new Error(bad);
     }
     await expect(bad([BREST], NOW, NOW)).rejects.toThrow(/no points and sources/);
+  });
+
+  test("makes no call while one it made still runs, until it settles or is abandoned", async () => {
+    const answer = { sources: [], points: [{ source: null }] };
+    const settle: ((v: unknown) => void)[] = [];
+    const hung = {
+      s104Levels: () => new Promise((resolve) => settle.push(resolve))
+    };
+    let t = NOW;
+    const client = clientOf([hung], () => t);
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    jest.useFakeTimers();
+    try {
+      const first = client([BREST], NOW, NOW);
+      const timedOut = expect(first).rejects.toThrow(/no answer in 15 s/);
+      await jest.advanceTimersByTimeAsync(15000);
+      await timedOut;
+      t += 60000;
+      await expect(client([BREST], NOW, NOW)).rejects.toThrow(/60 s ago has not settled/);
+      expect(settle).toHaveLength(1);
+      settle[0]?.(answer);
+      await jest.advanceTimersByTimeAsync(0);
+      const second = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settle).toHaveLength(2);
+      settle[1]?.(answer);
+      await expect(second).resolves.toMatchObject({ points: ["no S-104 source covers the point"] });
+      const third = client([BREST], NOW, NOW);
+      const thirdOut = expect(third).rejects.toThrow(/no answer/);
+      await jest.advanceTimersByTimeAsync(15000);
+      await thirdOut;
+      t += ASK_ABANDON_MS - 1;
+      await expect(client([BREST], NOW, NOW)).rejects.toThrow(/has not settled/);
+      t += 1;
+      const fourth = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settle).toHaveLength(4);
+      settle[3]?.(answer);
+      await expect(fourth).resolves.toBeDefined();
+      settle[2]?.(answer);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

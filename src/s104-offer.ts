@@ -18,6 +18,17 @@ export const S104_PROPERTY = "tidalCurrentsS100";
 /** How long one ask may take before it counts as unanswered. */
 const ASK_TIMEOUT_MS = 15000;
 
+/**
+ * How long a call that never settled still counts as running. The call takes no abort signal, so
+ * one that timed out goes on in the other plugin; until it settles, or this long after it began,
+ * no other call is made to that offer. A call hung forever then stops blocking the level, and the
+ * calls left running number at most one per this long.
+ */
+export const ASK_ABANDON_MS = 5 * 60 * 1000;
+
+/** When the call running on each offer began, until it settles or is abandoned. */
+const running = new WeakMap<object, number>();
+
 /** The part of the offer read here. */
 interface S104Offer {
   apiVersion?: unknown;
@@ -76,7 +87,8 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 /**
  * The client over the first offer that has `s104Levels`, or why there is none. Its answers are
- * checked (`parseS104Answer`); one that is not usable rejects with the reason.
+ * checked (`parseS104Answer`); one that is not usable rejects with the reason. One call runs on an
+ * offer at a time (`ASK_ABANDON_MS`): an ask while one runs rejects without calling.
  */
 export function clientOf(
   current: readonly unknown[],
@@ -94,15 +106,29 @@ export function clientOf(
   }
   const ask = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
   return async (points: readonly LonLat[], start: number, end: number): Promise<S104Answer> => {
-    const raw = await withTimeout(
-      ask.call(
-        offer,
-        points.map((p): [number, number] => [p[0], p[1]]),
-        new Date(start).toISOString(),
-        new Date(end).toISOString()
-      ),
-      ASK_TIMEOUT_MS
-    );
+    const began = running.get(offer);
+    const t0 = now();
+    if (began !== undefined && t0 - began < ASK_ABANDON_MS) {
+      throw new Error(
+        `the call made ${Math.round((t0 - began) / 1000)} s ago has not settled; asking again once it has, or ${ASK_ABANDON_MS / 60000} min after it began`
+      );
+    }
+    running.set(offer, t0);
+    const call = Promise.resolve()
+      .then(() =>
+        ask.call(
+          offer,
+          points.map((p): [number, number] => [p[0], p[1]]),
+          new Date(start).toISOString(),
+          new Date(end).toISOString()
+        )
+      )
+      .finally(() => {
+        if (running.get(offer) === t0) {
+          running.delete(offer);
+        }
+      });
+    const raw = await withTimeout(call, ASK_TIMEOUT_MS);
     const answer = parseS104Answer(raw, points, now());
     if (typeof answer === "string") {
       throw new Error(answer);

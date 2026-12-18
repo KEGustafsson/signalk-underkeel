@@ -1097,7 +1097,10 @@ and `h = 0` would then assume more water than was last observed.
   the source's S-100 vertical datum, dataDynamicity and, where it states one, its uncertainty.
   The plugin needs levels at a few points (the vessel, legs' ends, a planned region's lattice),
   never a grid, so it reads no HDF5 and adds no runtime dependency. The answer is another
-  plugin's data and is checked (`parseS104Answer`); anything off its shape is no level.
+  plugin's data and is checked (`parseS104Answer`); anything off its shape is no level. An
+  issue time that is stated but is not a time refuses the whole answer, so a stale forecast
+  cannot pass as one with no issue time; a source described twice gives its points no level, as
+  its datum is not known.
   - **Datum.** A sample carries the S-100 vertical datum code it is above; S-100's codes are
     S-57's VERDAT codes. Its provider's reference is `"datum"`: the level applies to a cell group
     only when the group's depths are on that same datum, and any group on another datum, on more
@@ -1116,7 +1119,9 @@ and `h = 0` would then assume more water than was last observed.
     for; a prediction is not aged. A planned region asks the centres of a lattice 0.1° high
     (about 11 km; no position more than about 8 km from a centre), at most 400 points, in one
     request; unlike FMI no point is left out, so a point with no level leaves the region on the
-    fallback. Levels above two datums in one region give it no level.
+    fallback. Levels above two datums in one region give it no level. One call runs on an offer
+    at a time: the ask gives up after 15 s, but the call takes no abort signal, so no other is
+    made until it settles or 5 minutes after it began, when it no longer counts.
   - **Not yet.** The call is a proposal: an offer without `s104Levels` serves no level, and the
     status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
     `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges

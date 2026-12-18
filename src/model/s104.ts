@@ -85,6 +85,8 @@ const record = (v: unknown): Record<string, unknown> | undefined =>
 const finiteNumber = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
 
+const stated = (v: unknown): boolean => v !== undefined && v !== null;
+
 function timeOf(v: unknown): number | undefined {
   const t = typeof v === "string" ? Date.parse(v) : NaN;
   return Number.isFinite(t) ? t : undefined;
@@ -140,19 +142,30 @@ export function parseS104Answer(
   if (a.points.length !== asked.length) {
     return `the S-104 answer has ${a.points.length} points for ${asked.length} asked`;
   }
+  const issued = timeOf(a.issued);
+  if (stated(a.issued) && issued === undefined) {
+    return `the S-104 answer's issue time ${JSON.stringify(a.issued)} is not a time`;
+  }
+  // A source described twice has no one datum to trust, so the points naming it have no level.
   const sources = new Map<string, S104SourceInfo>();
+  const twice = new Set<string>();
   for (const s of a.sources) {
     const info = sourceOf(s);
     if (info) {
+      if (sources.has(info.id)) {
+        twice.add(info.id);
+      }
       sources.set(info.id, info);
     }
   }
-  const issued = timeOf(a.issued);
   const points = a.points.map((p, i): S104Series | string => {
     const o = record(p);
     const id = o?.source;
     if (!o || id === null || id === undefined) {
       return "no S-104 source covers the point";
+    }
+    if (typeof id === "string" && twice.has(id)) {
+      return `the S-104 answer describes source ${id} more than once`;
     }
     const source = typeof id === "string" ? sources.get(id) : undefined;
     if (!source) {
@@ -306,10 +319,7 @@ export class S104Provider implements WaterLevelProvider {
       sigma = S104_SIGMA.prediction;
     } else {
       const lead = Math.max(0, t - (held.issued ?? held.fetchedAt)) / 3600000;
-      sigma = Math.min(
-        S104_SIGMA.max,
-        Math.hypot(S104_SIGMA.forecast, S104_SIGMA.perLeadHour * lead)
-      );
+      sigma = Math.min(S104_SIGMA.max, S104_SIGMA.forecast + S104_SIGMA.perLeadHour * lead);
     }
     return Math.max(sigma, this.minSigma);
   }
