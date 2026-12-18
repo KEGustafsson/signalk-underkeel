@@ -194,8 +194,11 @@ function optional<K extends string>(key: K, value: string | undefined): Partial<
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
-function unreadable(what: string): Error {
-  return new Error(`${PROVIDER} answered with ${what}`);
+/** An answer this module cannot read; its message is written here, never by the service. */
+class UnreadableAnswer extends Error {}
+
+function unreadable(what: string): UnreadableAnswer {
+  return new UnreadableAnswer(`${PROVIDER} answered with ${what}`);
 }
 
 /** `v` when it is absent or a time as the response writes one; a wrong time is not passed on. */
@@ -298,8 +301,13 @@ function readAnswer(answer: unknown, box: Box): LegAnswer {
   return { warnings: answer.warnings.map(routeWarning), sources, notice: str(answer.notice) ?? "" };
 }
 
-function describe(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+/**
+ * Why the warnings were not checked. What the service throws is its own and may say more than
+ * a client of this server should read, so only this module's reasons are passed on.
+ */
+function reasonFor(e: unknown): string {
+  const why = e instanceof UnreadableAnswer ? e.message : `${PROVIDER} could not answer`;
+  return `warnings not checked: ${why}`;
 }
 
 const NOT_CURRENT = "no warning source serving these waters is current";
@@ -308,6 +316,7 @@ const NOT_CURRENT = "no warning source serving these waters is current";
  * The most time one check spends in the service's queries, in milliseconds. A query runs on
  * the server's thread and cannot be cut short; past this no further leg is asked, and the
  * warnings are not checked, so a slow service holds the server for one query more at most.
+ * A route whose last query ends past it keeps its warnings, as every leg was asked.
  */
 export const QUERY_BUDGET_MS = 2000;
 
@@ -344,8 +353,9 @@ function routeWarnings(answers: LegAnswer[]): RouteWarnings {
 /**
  * `result` with the warnings in force over each leg's corridor while the boat is on it.
  * `pause` runs between legs, so a long route does not hold the server's thread. Without the
- * service, when a query fails or when the queries pass `QUERY_BUDGET_MS` (by `clock`), the
- * result says the warnings were not checked and why; no leg's status changes either way.
+ * service, when a query fails or when the queries pass `QUERY_BUDGET_MS` (by `clock`) with a
+ * leg still to ask, the result says the warnings were not checked and why; no leg's status
+ * changes either way.
  */
 export async function withNavWarnings(
   result: RouteCheckResult,
@@ -371,7 +381,7 @@ export async function withNavWarnings(
       const answer = service.query(area, new Date(leg.eta.start), new Date(leg.eta.end));
       answers.push(readAnswer(answer, boxOf(area, leg.from)));
     } catch (e) {
-      return notChecked(result, `warnings not checked: ${describe(e)}`);
+      return notChecked(result, reasonFor(e));
     }
     spent += clock() - started;
   }

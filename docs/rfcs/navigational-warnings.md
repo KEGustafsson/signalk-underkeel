@@ -36,8 +36,9 @@ depth check does, so a long route does not hold the server. The service is in th
 and answers synchronously, so a query already running cannot be cut short, and the worker that
 runs the depth check does not run it. The check therefore bounds its own share: once its
 queries have taken 2 s in all it asks no further leg and reports the warnings not checked, with
-the reason. A slow service then holds the server for at most one query past that. How long one
-query takes is signalk-navwarnings' to keep short.
+the reason. A slow service then holds the server for at most one query past that, and a route
+whose last query ends past 2 s keeps its warnings, since every leg was asked. How long one query
+takes is signalk-navwarnings' to keep short.
 
 ## Response
 
@@ -57,7 +58,9 @@ fields.
   the route's waters is current.
 - **Not checked:** a reason only, when signalk-navwarnings is not running, a query failed or its
   answer could not be read: a warning or source without its identity, or a time not written as
-  the response writes one. The legs then name no warnings.
+  the response writes one. The reason is underkeel's own: what the service throws is not passed
+  to the client, as it may say more than a client of the server should read. The legs then name
+  no warnings.
 
 An empty list of warnings with current sources means the sources list none over the route at
 those times. It does not mean the water is clear: a warning may be broadcast before a source

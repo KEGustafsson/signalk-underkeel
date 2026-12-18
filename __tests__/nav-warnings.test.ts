@@ -185,9 +185,19 @@ describe("warnings on a route check", () => {
     [
       "a query that throws",
       () => {
-        throw new Error("signalk-navwarnings has stopped");
+        throw new Error("store at /home/node/.signalk/navwarnings is locked");
       },
-      /has stopped/
+      /^warnings not checked: signalk-navwarnings could not answer$/
+    ],
+    [
+      "an answer the service throws on reading",
+      () => ({
+        get warnings(): unknown[] {
+          throw new TypeError("secret detail");
+        },
+        coverage: []
+      }),
+      /^warnings not checked: signalk-navwarnings could not answer$/
     ],
     ["an answer without coverage", () => ({ warnings: [] }), /no warnings and coverage/],
     ["a warning without a key", () => ({ warnings: [{}], coverage: [] }), /has no key/],
@@ -243,6 +253,16 @@ describe("warnings on a route check", () => {
     const quick = (): number => (t += QUERY_BUDGET_MS / 4);
     const fresh = fakeService([[warning("A")], [warning("B")]]).service;
     expect((await withNavWarnings(CHECK, 32, fresh, NOW, quick)).navWarnings.checked).toBe(true);
+  });
+
+  test("a last query that ends past the budget keeps the warnings, as every leg was asked", async () => {
+    const { service, asked } = fakeService([[warning("A")], [warning("B")]]);
+    let calls = 0;
+    const lastSlow = (): number => (++calls >= 4 ? QUERY_BUDGET_MS * 2 : 0);
+    const r = await withNavWarnings(CHECK, 32, service, NOW, lastSlow);
+    expect(asked).toHaveLength(2);
+    expect(r.navWarnings).toMatchObject({ checked: true });
+    expect(r.legs.map((l) => l.navWarnings)).toEqual([["A"], ["B"]]);
   });
 
   test("a source one leg reports current and a later one failing is listed failing", async () => {
