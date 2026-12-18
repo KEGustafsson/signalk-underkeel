@@ -127,46 +127,67 @@ describe("the tidalCurrentsS100 offer", () => {
     await expect(bad([BREST], NOW, NOW)).rejects.toThrow(/no points and sources/);
   });
 
-  test("makes no call while one it made still runs, until it settles or is abandoned", async () => {
+  test("makes one call at a time on an offer: an ask waits for the running call", async () => {
     const answer = { sources: [], points: [{ source: null }] };
     const settle: ((v: unknown) => void)[] = [];
     const hung = {
       s104Levels: () => new Promise((resolve) => settle.push(resolve))
     };
-    let t = NOW;
-    const client = clientOf([hung], () => t);
+    let mono = 0;
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => mono
+    );
     if (typeof client === "string") {
       throw new Error(client);
     }
+    const none = { points: ["no S-104 source covers the point"] };
     jest.useFakeTimers();
     try {
+      // The vessel's call runs; a region's ask waits for it, then calls.
+      const vessel = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      const region = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(settle).toHaveLength(1);
+      settle[0]?.(answer);
+      await expect(vessel).resolves.toMatchObject(none);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settle).toHaveLength(2);
+      settle[1]?.(answer);
+      await expect(region).resolves.toMatchObject(none);
+
+      // A call that times out still runs there: the next ask waits for it, up to 15 s.
       const first = client([BREST], NOW, NOW);
       const timedOut = expect(first).rejects.toThrow(/no answer in 15 s/);
       await jest.advanceTimersByTimeAsync(15000);
       await timedOut;
-      t += 60000;
-      await expect(client([BREST], NOW, NOW)).rejects.toThrow(/60 s ago has not settled/);
-      expect(settle).toHaveLength(1);
-      settle[0]?.(answer);
-      await jest.advanceTimersByTimeAsync(0);
+      mono += 60000;
       const second = client([BREST], NOW, NOW);
+      const refused = expect(second).rejects.toThrow(/60 s ago has not settled/);
+      await jest.advanceTimersByTimeAsync(15000);
+      await refused;
+      expect(settle).toHaveLength(3);
+
+      // Once it settles, the next ask calls.
+      settle[2]?.(answer);
       await jest.advanceTimersByTimeAsync(0);
-      expect(settle).toHaveLength(2);
-      settle[1]?.(answer);
-      await expect(second).resolves.toMatchObject({ points: ["no S-104 source covers the point"] });
       const third = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settle).toHaveLength(4);
+
+      // One hung for good stops counting 5 minutes after it began, on the monotonic clock.
       const thirdOut = expect(third).rejects.toThrow(/no answer/);
       await jest.advanceTimersByTimeAsync(15000);
       await thirdOut;
-      t += ASK_ABANDON_MS - 1;
-      await expect(client([BREST], NOW, NOW)).rejects.toThrow(/has not settled/);
-      t += 1;
+      mono += ASK_ABANDON_MS;
       const fourth = client([BREST], NOW, NOW);
       await jest.advanceTimersByTimeAsync(0);
-      expect(settle).toHaveLength(4);
+      expect(settle).toHaveLength(5);
+      settle[4]?.(answer);
+      await expect(fourth).resolves.toMatchObject(none);
       settle[3]?.(answer);
-      await expect(fourth).resolves.toBeDefined();
-      settle[2]?.(answer);
     } finally {
       jest.useRealTimers();
     }

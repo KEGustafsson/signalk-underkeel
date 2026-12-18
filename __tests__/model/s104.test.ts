@@ -9,6 +9,7 @@ import {
   DYNAMICITY_PREDICTION,
   MAX_FORECAST_AGE_MS,
   parseS104Answer,
+  S104_AT_TOLERANCE_METRES,
   S104_REACH_METRES,
   S104_SIGMA,
   S104Provider
@@ -138,6 +139,42 @@ describe("an S-104 answer from another plugin", () => {
     };
     const a = parseS104Answer(twice, [BREST, [0, 0]], NOW) as { points: unknown[] };
     expect(a.points[0]).toBe("the S-104 answer describes source ibi more than once");
+  });
+
+  test("takes no impossible date for a time, and no time that is not ISO 8601", () => {
+    for (const issued of [
+      "2026-02-30T12:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2026-12-17T24:00:00Z",
+      "Thu, 17 Dec 2026 12:00:00 GMT"
+    ]) {
+      expect(parseS104Answer({ ...raw, issued }, [BREST, [0, 0]], NOW)).toMatch(/is not a time/);
+    }
+    const leap = parseS104Answer(
+      { ...raw, issued: "2028-02-29T06:00:00+02:00" },
+      [BREST, [0, 0]],
+      NOW
+    );
+    expect(leap).toMatchObject({ issued: Date.parse("2028-02-29T04:00:00Z") });
+    const p = { source: "ibi", times: ["2026-02-30T12:00:00Z"], heights: [1] };
+    const a = parseS104Answer({ ...raw, points: [p] }, [BREST], NOW) as { points: unknown[] };
+    expect(a.points[0]).toMatch(/does not pair/);
+  });
+
+  test("gives no series for a point the answer places elsewhere", () => {
+    const at = (place: unknown) =>
+      (
+        parseS104Answer({ ...raw, points: [{ ...raw.points[0], at: place }] }, [BREST], NOW) as {
+          points: unknown[];
+        }
+      ).points[0];
+    expect(at(project(BREST, 0, S104_AT_TOLERANCE_METRES - 10))).toMatchObject({ at: BREST });
+    expect(at(undefined)).toMatchObject({ at: BREST });
+    expect(at(project(BREST, 0, 3000))).toBe(
+      "the S-104 answer is for a place 3000 m from the point asked"
+    );
+    expect(at([200, 0])).toMatch(/not \[lon, lat\]/);
+    expect(at("here")).toMatch(/not \[lon, lat\]/);
   });
 
   test("is refused whole when it states an issue time that is not a time", () => {

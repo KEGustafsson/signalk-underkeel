@@ -179,10 +179,10 @@ export class WaterLevelService {
   /**
    * Asks the S-104 level at the vessel when it is due, as FMI is (`refresh`): on the interval,
    * when the vessel is half the level's reach from where it was asked, or when the answer is near
-   * stale. One ask at a time: this waits for the ask, up to its 15 s timeout, and the client
-   * makes no call while one it made still runs in the other plugin, for up to 5 minutes from its
-   * start (`ASK_ABANDON_MS`). So at most one call is counted at once, and one hung for good stops
-   * counting after 5 minutes.
+   * stale. One ask at a time here; and the client makes one call at a time on an offer, shared
+   * with planned regions: an ask waits up to 15 s for the call running there, and a call that
+   * never settles stops counting 5 minutes after it began, on the monotonic clock
+   * (`ASK_ABANDON_MS`).
    */
   private refreshS104(p: S104Provider, position: LonLat, now: number): void {
     if (this.s104Asking || this.stopped) {

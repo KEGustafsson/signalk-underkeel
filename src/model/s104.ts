@@ -87,9 +87,56 @@ const finiteNumber = (v: unknown): number | undefined =>
 
 const stated = (v: unknown): boolean => v !== undefined && v !== null;
 
+/** An ISO 8601 UTC or offset time: `Date.parse` alone takes 30 February as 2 March. */
+const ISO_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** The epoch ms of an ISO 8601 time; undefined for anything else, a date that is none included. */
 function timeOf(v: unknown): number | undefined {
-  const t = typeof v === "string" ? Date.parse(v) : NaN;
+  const m = typeof v === "string" ? ISO_TIME.exec(v) : null;
+  if (!m) {
+    return undefined;
+  }
+  const n = (i: number): number => Number(m[i] ?? 0);
+  const [year, month, day] = [n(1), n(2), n(3)];
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (month < 1 || month > 12 || day < 1 || day > days || n(4) > 23 || n(5) > 59 || n(6) > 59) {
+    return undefined;
+  }
+  const t = Date.parse(m[0]);
   return Number.isFinite(t) ? t : undefined;
+}
+
+/**
+ * How far the place an answer states for a point may be from the point asked: a provider may
+ * answer from its nearest grid node. A series is kept at the point asked, so this comes out of
+ * the reach's margin (`S104_LATTICE`: 8 km of 10).
+ */
+export const S104_AT_TOLERANCE_METRES = 1000;
+
+function lonLatOf(v: unknown): LonLat | undefined {
+  if (!Array.isArray(v) || v.length !== 2) {
+    return undefined;
+  }
+  const [lon, lat] = v.map(finiteNumber);
+  return lon !== undefined && lat !== undefined && Math.abs(lon) <= 180 && Math.abs(lat) <= 90
+    ? [lon, lat]
+    : undefined;
+}
+
+/** Why the place an answer states for the point asked `at` contradicts it, if it does. */
+function placeContradicts(stated: unknown, at: LonLat): string | undefined {
+  if (stated === undefined || stated === null) {
+    return undefined;
+  }
+  const place = lonLatOf(stated);
+  if (!place) {
+    return "the S-104 answer gives the point a place that is not [lon, lat]";
+  }
+  const off = haversine(place, at);
+  return off > S104_AT_TOLERANCE_METRES
+    ? `the S-104 answer is for a place ${Math.round(off)} m from the point asked`
+    : undefined;
 }
 
 function sourceOf(v: unknown): S104SourceInfo | undefined {
@@ -163,6 +210,10 @@ export function parseS104Answer(
     const id = o?.source;
     if (!o || id === null || id === undefined) {
       return "no S-104 source covers the point";
+    }
+    const misplaced = placeContradicts(o.at, asked[i] as LonLat);
+    if (misplaced) {
+      return misplaced;
     }
     if (typeof id === "string" && twice.has(id)) {
       return `the S-104 answer describes source ${id} more than once`;

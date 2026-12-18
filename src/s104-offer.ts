@@ -20,14 +20,20 @@ const ASK_TIMEOUT_MS = 15000;
 
 /**
  * How long a call that never settled still counts as running. The call takes no abort signal, so
- * one that timed out goes on in the other plugin; until it settles, or this long after it began,
- * no other call is made to that offer. A call hung forever then stops blocking the level, and the
- * calls left running number at most one per this long.
+ * one that timed out goes on in the other plugin; until it settles, or this long after it began
+ * on the monotonic clock, no other call is made to that offer. A call hung forever then stops
+ * blocking the level, and the calls left running number at most one per this long.
  */
 export const ASK_ABANDON_MS = 5 * 60 * 1000;
 
-/** When the call running on each offer began, until it settles or is abandoned. */
-const running = new WeakMap<object, number>();
+/** The call running on an offer: when it began (monotonic) and its settling, never rejected. */
+interface Running {
+  began: number;
+  settled: Promise<void>;
+}
+
+/** The call running on each offer, until it settles or is abandoned. */
+const running = new WeakMap<object, Running>();
 
 /** The part of the offer read here. */
 interface S104Offer {
@@ -86,13 +92,60 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
+ * Makes `call` on `offer` once no other call runs on it (`ASK_ABANDON_MS`). An ask waits for the
+ * call running there up to `ASK_TIMEOUT_MS`, so the vessel's ask and a planned region's queue
+ * rather than lose one; past that it rejects without calling. Taking the free offer is
+ * synchronous, so two waiters woken together cannot both call.
+ */
+async function callAlone(
+  offer: object,
+  call: () => Promise<unknown>,
+  mono: () => number
+): Promise<unknown> {
+  const deadline = mono() + ASK_TIMEOUT_MS;
+  for (;;) {
+    const r = running.get(offer);
+    if (!r || mono() - r.began >= ASK_ABANDON_MS) {
+      const result = Promise.resolve().then(call);
+      const mine: Running = {
+        began: mono(),
+        settled: result.then(
+          () => undefined,
+          () => undefined
+        )
+      };
+      running.set(offer, mine);
+      void mine.settled.then(() => {
+        if (running.get(offer) === mine) {
+          running.delete(offer);
+        }
+      });
+      return withTimeout(result, ASK_TIMEOUT_MS);
+    }
+    const left = deadline - mono();
+    const done = await withTimeout(r.settled, Math.max(0, left)).then(
+      () => true,
+      () => false
+    );
+    if (!done) {
+      const ago = Math.round((mono() - r.began) / 1000);
+      throw new Error(
+        `the call made ${ago} s ago has not settled; asking again once it has, or ${ASK_ABANDON_MS / 60000} min after it began`
+      );
+    }
+  }
+}
+
+/**
  * The client over the first offer that has `s104Levels`, or why there is none. Its answers are
  * checked (`parseS104Answer`); one that is not usable rejects with the reason. One call runs on an
- * offer at a time (`ASK_ABANDON_MS`): an ask while one runs rejects without calling.
+ * offer at a time (`callAlone`). `now` is the wall clock the answer is dated by, `mono` the clock
+ * a call's age is measured on.
  */
 export function clientOf(
   current: readonly unknown[],
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  mono: () => number = () => performance.now()
 ): S104Client | string {
   if (current.length === 0) {
     return `no plugin offers ${S104_PROPERTY} (signalk-tidal-currents)`;
@@ -106,29 +159,17 @@ export function clientOf(
   }
   const ask = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
   return async (points: readonly LonLat[], start: number, end: number): Promise<S104Answer> => {
-    const began = running.get(offer);
-    const t0 = now();
-    if (began !== undefined && t0 - began < ASK_ABANDON_MS) {
-      throw new Error(
-        `the call made ${Math.round((t0 - began) / 1000)} s ago has not settled; asking again once it has, or ${ASK_ABANDON_MS / 60000} min after it began`
-      );
-    }
-    running.set(offer, t0);
-    const call = Promise.resolve()
-      .then(() =>
+    const raw = await callAlone(
+      offer,
+      () =>
         ask.call(
           offer,
           points.map((p): [number, number] => [p[0], p[1]]),
           new Date(start).toISOString(),
           new Date(end).toISOString()
-        )
-      )
-      .finally(() => {
-        if (running.get(offer) === t0) {
-          running.delete(offer);
-        }
-      });
-    const raw = await withTimeout(call, ASK_TIMEOUT_MS);
+        ),
+      mono
+    );
     const answer = parseS104Answer(raw, points, now());
     if (typeof answer === "string") {
       throw new Error(answer);
