@@ -124,7 +124,6 @@ function lonLatOf(v: unknown): LonLat | undefined {
     : undefined;
 }
 
-/** Why the place an answer states for the point asked `at` contradicts it, if it does. */
 function placeContradicts(stated: unknown, at: LonLat): string | undefined {
   if (stated === undefined || stated === null) {
     return undefined;

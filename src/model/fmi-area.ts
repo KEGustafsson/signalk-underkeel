@@ -1,4 +1,5 @@
 import type { LonLat } from "../foundation/geo";
+import { wrapLon } from "../foundation/geo";
 import { ageOf } from "../foundation/time";
 import type { LevelSeries } from "../ingest/datum";
 import type { ProviderState } from "./level-plan";
@@ -55,7 +56,8 @@ export function areaPoints(
       if (out.length >= maxPoints) {
         return undefined;
       }
-      out.push([(col + 0.5) * width, (row + 0.5) * rowDeg]);
+      // A cell past 180° E is asked at its longitude west of it, as a source states it.
+      out.push([wrapLon((col + 0.5) * width), (row + 0.5) * rowDeg]);
     }
   }
   return out;

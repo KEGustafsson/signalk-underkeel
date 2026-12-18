@@ -35,6 +35,13 @@ interface Running {
 /** The call running on each offer, until it settles or is abandoned. */
 const running = new WeakMap<object, Running>();
 
+/**
+ * Counts the stops of `watchS104`. A client made before a stop makes no call after it: an ask
+ * still waiting for the offer then would send the vessel's points for a plugin that has stopped,
+ * and hold the offer from the one that replaced it.
+ */
+let generation = 0;
+
 /** The part of the offer read here. */
 interface S104Offer {
   apiVersion?: unknown;
@@ -80,6 +87,7 @@ export function watchS104(app: PropertyValues): () => void {
   return () => {
     unsubscribe();
     offers = [];
+    generation++;
   };
 }
 
@@ -100,10 +108,14 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 async function callAlone(
   offer: object,
   call: () => Promise<unknown>,
-  mono: () => number
+  mono: () => number,
+  live: () => boolean
 ): Promise<unknown> {
   const deadline = mono() + ASK_TIMEOUT_MS;
   for (;;) {
+    if (!live()) {
+      throw new Error("the plugin stopped before the S-104 call was made");
+    }
     const r = running.get(offer);
     if (!r || mono() - r.began >= ASK_ABANDON_MS) {
       const result = Promise.resolve().then(call);
@@ -139,7 +151,7 @@ async function callAlone(
 /**
  * The client over the first offer that has `s104Levels`, or why there is none. Its answers are
  * checked (`parseS104Answer`); one that is not usable rejects with the reason. One call runs on an
- * offer at a time (`callAlone`). `now` is the wall clock the answer is dated by, `mono` the clock
+ * offer at a time (`callAlone`), and none after `watchS104` stops. `now` is the wall clock the answer is dated by, `mono` the clock
  * a call's age is measured on.
  */
 export function clientOf(
@@ -158,6 +170,7 @@ export function clientOf(
     return `${S104_PROPERTY} (apiVersion ${String(version)}) offers no s104Levels`;
   }
   const ask = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
+  const made = generation;
   return async (points: readonly LonLat[], start: number, end: number): Promise<S104Answer> => {
     const raw = await callAlone(
       offer,
@@ -168,7 +181,8 @@ export function clientOf(
           new Date(start).toISOString(),
           new Date(end).toISOString()
         ),
-      mono
+      mono,
+      () => generation === made
     );
     const answer = parseS104Answer(raw, points, now());
     if (typeof answer === "string") {

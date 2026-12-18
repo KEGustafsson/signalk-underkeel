@@ -127,6 +127,27 @@ describe("the tidalCurrentsS100 offer", () => {
     await expect(bad([BREST], NOW, NOW)).rejects.toThrow(/no points and sources/);
   });
 
+  test("makes no call for an ask still waiting when the plugin stops", async () => {
+    const settle: ((v: unknown) => void)[] = [];
+    const hung = { s104Levels: () => new Promise((resolve) => settle.push(resolve)) };
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => 0
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const running = client([BREST], NOW, NOW);
+    await new Promise((r) => setImmediate(r));
+    const waiting = client([BREST], NOW, NOW);
+    watchS104({ onPropertyValues: () => () => undefined })();
+    settle[0]?.({ sources: [], points: [{ source: null }] });
+    await expect(running).resolves.toBeDefined();
+    await expect(waiting).rejects.toThrow(/stopped before the S-104 call was made/);
+    expect(settle).toHaveLength(1);
+  });
+
   test("makes one call at a time on an offer: an ask waits for the running call", async () => {
     const answer = { sources: [], points: [{ source: null }] };
     const settle: ((v: unknown) => void)[] = [];
@@ -145,7 +166,6 @@ describe("the tidalCurrentsS100 offer", () => {
     const none = { points: ["no S-104 source covers the point"] };
     jest.useFakeTimers();
     try {
-      // The vessel's call runs; a region's ask waits for it, then calls.
       const vessel = client([BREST], NOW, NOW);
       await jest.advanceTimersByTimeAsync(0);
       const region = client([BREST], NOW, NOW);
@@ -158,7 +178,6 @@ describe("the tidalCurrentsS100 offer", () => {
       settle[1]?.(answer);
       await expect(region).resolves.toMatchObject(none);
 
-      // A call that times out still runs there: the next ask waits for it, up to 15 s.
       const first = client([BREST], NOW, NOW);
       const timedOut = expect(first).rejects.toThrow(/no answer in 15 s/);
       await jest.advanceTimersByTimeAsync(15000);
@@ -170,14 +189,12 @@ describe("the tidalCurrentsS100 offer", () => {
       await refused;
       expect(settle).toHaveLength(3);
 
-      // Once it settles, the next ask calls.
       settle[2]?.(answer);
       await jest.advanceTimersByTimeAsync(0);
       const third = client([BREST], NOW, NOW);
       await jest.advanceTimersByTimeAsync(0);
       expect(settle).toHaveLength(4);
 
-      // One hung for good stops counting 5 minutes after it began, on the monotonic clock.
       const thirdOut = expect(third).rejects.toThrow(/no answer/);
       await jest.advanceTimersByTimeAsync(15000);
       await thirdOut;
@@ -257,6 +274,15 @@ describe("the S-104 water-level source", () => {
     expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(
       /a point of the planned region: no S-104 source covers the point/
     );
+  });
+
+  test("asks a region across 180° at longitudes within ±180°, so an echo of them is taken", async () => {
+    const o = offer();
+    const levels = await service(o.value).area([179.98, 48.38, 179.99, 48.39], NOW);
+    const lons = o.calls[0]?.points.map((p) => p[0]) ?? [];
+    expect(lons.length).toBeGreaterThan(0);
+    expect(lons.every((lon) => lon >= -180 && lon < 180)).toBe(true);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
   });
 
   test("refuses a region too large for its lattice", async () => {
