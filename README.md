@@ -589,7 +589,7 @@ the boat is on that leg: `navWarnings` in the response holds each warning in its
 its authority, validity, how its position was got and where to read it, and the warning sources
 serving the route's waters with their state. Each leg names the keys of its warnings. A warning
 never changes a leg's status. Without that plugin, or when its answer cannot be read,
-`navWarnings` is `{ "checked": false, "reason": "…" }`. No warning listed is not clear water. See
+`navWarnings` says they were not checked, and why. No warning listed is not clear water. See
 [docs/rfcs/navigational-warnings.md](docs/rfcs/navigational-warnings.md).
 
 While it runs, the plugin also publishes an in-process planning API (version 1) under

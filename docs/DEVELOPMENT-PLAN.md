@@ -1625,7 +1625,7 @@ asked for the warnings in force over its corridor between its arrival times
 (`docs/rfcs/navigational-warnings.md`, `src/nav-warnings.ts`). The response lists them in
 `navWarnings` with the sources serving the route's waters and their state, and each leg names
 the keys of its own. A warning never changes a leg's status. Without the service, or when a
-query fails, `navWarnings` is `{ checked: false, reason }`.
+query fails, `navWarnings` says they were not checked, and why.
 
 **As built (M2).** A leg is checked in pieces of about max(1 km, 4r), r the corridor half-width,
 taken at equal fractions of the rhumb line, the line a Mercator chart plotter draws between the

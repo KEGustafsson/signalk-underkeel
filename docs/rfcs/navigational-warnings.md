@@ -13,19 +13,19 @@ over each leg while the boat is on it lets the user read them before the passage
 
 ## Where the warnings come from
 
-signalk-navwarnings publishes its warnings service v1 under
-`globalThis[Symbol.for("signalk-navwarnings.warnings")]` while it runs. signalk-underkeel looks
-it up for each check and uses it only when it says `version: 1`. Nothing is imported from that
-plugin, and neither plugin needs the other installed.
+signalk-navwarnings publishes its warnings service, version 1, in the server's process while it
+runs. signalk-underkeel looks it up for each check and uses only that version; the part of the
+contract it reads is `NavWarningsServiceV1` in `src/nav-warnings.ts`. Nothing is imported from
+that plugin, and neither plugin needs the other installed.
 
-For each leg the check asks `query(area, from, to)`:
+For each leg the check asks the service for an area and a time window:
 
-- `area` is one polygon, the convex hull of the corridor rectangles the depth check reads for
+- The area is one polygon, the convex hull of the corridor rectangles the depth check reads for
   that leg (its rhumb line's and, where they part, its great circle's). The hull holds every
   rectangle, so the service lists every warning a rectangle meets, and perhaps a few more
   near the leg, never fewer. Across ±180° the hull is taken on the leg's start side and put
   back in range.
-- `from` and `to` are the leg's arrival times at its start and end, `eta.start` and `eta.end`.
+- The window runs from the leg's arrival time at its start to that at its end.
 
 The service lists the warnings in force whose shape meets the area during that time. It also
 lists the warnings whose position it does not know in full when a source that reports one
@@ -36,21 +36,23 @@ depth check does, so a long route does not hold the server.
 
 ## Response
 
-`route-check-response.json` gains `navWarnings`, and each leg gains `navWarnings`, the keys of
-the warnings met on that leg.
+The route check's response lists the warnings for the whole route, and each leg names the keys of
+the warnings met on it. `routeWarnings` in `schemas/navigation-safety/defs.json` defines the
+fields.
 
-- **Checked:** `{ checked: true, warnings, sources, notice, reason? }`. `warnings` holds each
-  warning once, in the order the legs meet them, in its own words: authority, identifier, kind,
-  hazard, text by language, validity, whether it is located, how its shapes were got (`source`
-  as the service gave them, `parsed` from its text) and the link to read it at each source.
-  `sources` holds the warning sources whose service area meets the route, with their state
-  (`current`, `stale`, `failing` or `off`) and the reason when not current. `notice` is the
-  service's notice that the warnings do not replace the official broadcast. `reason` says when
-  no source serving the route's waters is current.
-- **Not checked:** `{ checked: false, reason }`, when signalk-navwarnings is not running, a query
-  failed or its answer could not be read. The legs then carry no `navWarnings`.
+- **Checked:** the warnings hold each warning once, in the order the legs meet them, in its own
+  words: authority, identifier, kind, hazard, text by language, validity, whether it is located,
+  how its shapes were got (`source` as the service gave them, `parsed` from its text, `unknown`
+  when the service names another way) and the link to read it at each source.
+  The sources are the warning sources whose service area meets the route, with their state
+  (`current`, `stale`, `failing` or `off`) and the reason when not current. The service's notice
+  says the warnings do not replace the official broadcast. A reason says when no source serving
+  the route's waters is current.
+- **Not checked:** a reason only, when signalk-navwarnings is not running, a query failed or its
+  answer could not be read: a warning or source without its identity, or a time not written as
+  the response writes one. The legs then name no warnings.
 
-An empty `warnings` list with current sources means the sources list none over the route at
+An empty list of warnings with current sources means the sources list none over the route at
 those times. It does not mean the water is clear: a warning may be broadcast before a source
 publishes it, and a source may not cover every hazard.
 

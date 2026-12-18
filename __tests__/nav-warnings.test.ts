@@ -102,8 +102,8 @@ describe("warnings on a route check", () => {
       [warning("TRAFICOM-VV-146-2026"), warning("TRAFICOM-LC-656-2026")]
     ]);
     const r = await withNavWarnings(CHECK, 32, service, NOW);
-    expect(asked.map((a) => [a.from.toISOString(), a.to.toISOString()])).toEqual(
-      CHECK.legs.map((l) => [l.eta.start, l.eta.end])
+    expect(asked.map((a) => [a.area, a.from.toISOString(), a.to.toISOString()])).toEqual(
+      CHECK.legs.map((l) => [legArea(l.from, l.to, 32), l.eta.start, l.eta.end])
     );
     expect(r.legs.map((l) => l.navWarnings)).toEqual([
       ["TRAFICOM-VV-146-2026"],
@@ -134,7 +134,8 @@ describe("warnings on a route check", () => {
           hazard: "obstruction",
           geometry: [
             { provenance: "parsed", shape: {} },
-            { provenance: "source", shape: {} }
+            { provenance: "source", shape: {} },
+            { provenance: "charted", shape: {} }
           ]
         })
       )
@@ -147,7 +148,7 @@ describe("warnings on a route check", () => {
       text: { en: "TRAFICOM-VV-146-2026 buoy missing", fi: "poiju puuttuu" },
       validFrom: "2026-12-01T00:00:00.000Z",
       located: true,
-      provenance: ["parsed", "source"],
+      provenance: ["parsed", "source", "unknown"],
       reports: [
         {
           sourceId: "traficom",
@@ -187,8 +188,38 @@ describe("warnings on a route check", () => {
       },
       /has stopped/
     ],
-    ["an answer without coverage", () => ({ warnings: [] }), /without its warnings and coverage/],
-    ["a warning without a key", () => ({ warnings: [{}], coverage: [] }), /has no key/]
+    ["an answer without coverage", () => ({ warnings: [] }), /no warnings and coverage/],
+    ["a warning without a key", () => ({ warnings: [{}], coverage: [] }), /has no key/],
+    [
+      "a warning in force from no time",
+      () => ({ warnings: [warning("A", { validFrom: "bad" })], coverage: [] }),
+      /A's validFrom that is not a time/
+    ],
+    [
+      "a warning in force until a local time",
+      () => ({ warnings: [warning("A", { validUntil: "2026-12-16T09:00" })], coverage: [] }),
+      /A's validUntil that is not a time/
+    ],
+    [
+      "a report without its source",
+      () => ({ warnings: [warning("A", { reports: [{ attribution: "x" }] })], coverage: [] }),
+      /a report of A that names no source/
+    ],
+    [
+      "a source without its state",
+      () => ({ warnings: [], coverage: [{ sourceId: "traficom", serviceArea: [0, 0, 1, 1] }] }),
+      /a source that has no id or state/
+    ],
+    [
+      "a source that is not an object, even far away",
+      () => ({ warnings: [], coverage: ["traficom"] }),
+      /a source that has no id or state/
+    ],
+    [
+      "a source read at no time",
+      () => ({ warnings: [], coverage: [{ ...TRAFICOM, lastCompleteRead: 0 }] }),
+      /traficom's lastCompleteRead that is not a time/
+    ]
   ])("%s leaves the warnings not checked, with the reason", async (_name, query, reason) => {
     const service = { version: 1, query } as unknown as NavWarningsServiceV1;
     const r = await withNavWarnings(CHECK, 32, service, NOW);
@@ -226,6 +257,23 @@ describe("warnings on a route check", () => {
     });
   });
 });
+
+/** Twice the signed area of the closed ring `ring`, positive when it runs counter-clockwise. */
+function signedArea2(ring: LonLat[]): number {
+  let sum = 0;
+  for (let i = 0; i + 1 < ring.length; i++) {
+    sum += ring[i]![0] * ring[i + 1]![1] - ring[i + 1]![0] * ring[i]![1];
+  }
+  return sum;
+}
+
+/**
+ * Whether the closed ring `ring` encloses an area, runs counter-clockwise and holds every point
+ * of `points` within `tol` degrees. Without the area a ring of one repeated point would pass.
+ */
+function holdsAll(ring: LonLat[], points: LonLat[], tol: number): boolean {
+  return signedArea2(ring) > 0 && points.every((c) => inConvex(ring, c, tol));
+}
 
 /** Whether `p` lies in the convex counter-clockwise ring `ring`, or within `tol` degrees of it. */
 function inConvex(ring: LonLat[], p: LonLat, tol: number): boolean {
@@ -273,7 +321,7 @@ describe("a leg's area", () => {
           ring[0]![0] === ring[ring.length - 1]![0] &&
           ring[0]![1] === ring[ring.length - 1]![1] &&
           ring.every(([x, y]) => x >= -180 && x <= 180 && y >= -90 && y <= 90) &&
-          corners.every((c) => inConvex(local, c, 1e-9));
+          holdsAll(local, corners, 1e-9);
         if (!ok) {
           bad.push({ a, b, r });
         }
@@ -284,9 +332,26 @@ describe("a leg's area", () => {
     expect(bad).toEqual([]);
   });
 
+  test("the property's check refuses a ring of one repeated point", () => {
+    const p: LonLat = [22, 60];
+    const square: LonLat[] = [
+      [21, 59],
+      [23, 59],
+      [23, 61],
+      [21, 61],
+      [21, 59]
+    ];
+    expect(holdsAll([p, p, p, p], [p], 1e-9)).toBe(false);
+    expect(holdsAll(square, [p], 1e-9)).toBe(true);
+    expect(holdsAll([...square].reverse(), [p], 1e-9)).toBe(false);
+  });
+
   test("a leg across ±180° keeps its area narrow", () => {
     const ring = legArea([179.99, 10], [-179.99, 10], 50).coordinates[0]!;
     const lons = ring.map(([x]) => (x < 0 ? x + 360 : x));
-    expect(Math.max(...lons) - Math.min(...lons)).toBeLessThan(0.1);
+    const span = Math.max(...lons) - Math.min(...lons);
+    expect(span).toBeGreaterThan(0.02);
+    expect(span).toBeLessThan(0.1);
+    expect(signedArea2(ring.map(([x, y]): LonLat => [x < 0 ? x + 360 : x, y]))).toBeGreaterThan(0);
   });
 });

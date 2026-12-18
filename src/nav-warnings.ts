@@ -192,14 +192,50 @@ function optional<K extends string>(key: K, value: string | undefined): Partial<
   return value === undefined ? {} : ({ [key]: value } as Record<K, string>);
 }
 
-/** The warning as listed here, or undefined when the service gave something else. */
-export function routeWarning(v: unknown): RouteWarning | undefined {
-  if (!isRecord(v)) {
-    return undefined;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+function unreadable(what: string): Error {
+  return new Error(`${PROVIDER} answered with ${what}`);
+}
+
+/** `v` when it is absent or a time as the response writes one; a wrong time is not passed on. */
+function time(v: unknown, what: string): string | undefined {
+  if (v === undefined || (typeof v === "string" && ISO_TIME.test(v))) {
+    return v;
   }
-  const [key, authority, identifier, kind] = [v.key, v.authority, v.identifier, v.kind].map(str);
-  if (key === undefined || authority === undefined || identifier === undefined) {
-    return undefined;
+  throw unreadable(`${what} that is not a time`);
+}
+
+/** A shape's provenance the response can name; any other is `unknown`, not a reason to drop it. */
+function provenanceOf(g: Record<string, unknown>): string {
+  const p = str(g.provenance);
+  return p === "source" || p === "parsed" ? p : "unknown";
+}
+
+function reportRef(r: unknown, key: string): WarningReportRef {
+  if (!isRecord(r) || typeof r.sourceId !== "string") {
+    throw unreadable(`a report of ${key} that names no source`);
+  }
+  return {
+    sourceId: r.sourceId,
+    link: str(isRecord(r.observation) ? r.observation.link : undefined) ?? "",
+    attribution: str(r.attribution) ?? ""
+  };
+}
+
+/**
+ * The warning as listed here. Throws on a warning without its key, authority or identifier, or
+ * with a time or report it cannot read, so the answer is not checked rather than misread.
+ */
+export function routeWarning(v: unknown): RouteWarning {
+  const [key, authority, identifier] = isRecord(v) ? [v.key, v.authority, v.identifier] : [];
+  if (
+    !isRecord(v) ||
+    typeof key !== "string" ||
+    typeof authority !== "string" ||
+    typeof identifier !== "string"
+  ) {
+    throw unreadable("a warning that has no key, authority or identifier");
   }
   const geometry = list(v.geometry).filter(isRecord);
   const unlocatedReason = str(v.unlocatedReason);
@@ -207,32 +243,30 @@ export function routeWarning(v: unknown): RouteWarning | undefined {
     key,
     authority,
     identifier,
-    kind: kind ?? "other",
+    kind: str(v.kind) ?? "other",
     ...optional("hazard", str(v.hazard)),
     ...optional("hazardDetail", str(v.hazardDetail)),
     text: texts(v.text),
-    ...optional("validFrom", str(v.validFrom)),
-    ...optional("validUntil", str(v.validUntil)),
+    ...optional("validFrom", time(v.validFrom, `${key}'s validFrom`)),
+    ...optional("validUntil", time(v.validUntil, `${key}'s validUntil`)),
     located: geometry.length > 0 && unlocatedReason === undefined,
     ...optional("unlocatedReason", unlocatedReason),
-    provenance: [...new Set(geometry.map((g) => str(g.provenance) ?? "unknown"))],
-    reports: list(v.reports)
-      .filter(isRecord)
-      .map((r) => ({
-        sourceId: str(r.sourceId) ?? "",
-        link: str(isRecord(r.observation) ? r.observation.link : undefined) ?? "",
-        attribution: str(r.attribution) ?? ""
-      }))
+    provenance: [...new Set(geometry.map(provenanceOf))],
+    reports: list(v.reports).map((r) => reportRef(r, key))
   };
 }
 
-function warningSource(v: Record<string, unknown>): WarningSource {
+/** A source as listed; one without its id or state would hide whether it is current. */
+function warningSource(v: unknown): WarningSource {
+  if (!isRecord(v) || typeof v.sourceId !== "string" || typeof v.state !== "string") {
+    throw unreadable("a source that has no id or state");
+  }
   return {
-    sourceId: str(v.sourceId) ?? "",
-    name: str(v.name) ?? str(v.sourceId) ?? "",
-    state: str(v.state) ?? "unknown",
+    sourceId: v.sourceId,
+    name: str(v.name) ?? v.sourceId,
+    state: v.state,
     ...optional("reason", str(v.reason)),
-    ...optional("lastCompleteRead", str(v.lastCompleteRead))
+    ...optional("lastCompleteRead", time(v.lastCompleteRead, `${v.sourceId}'s lastCompleteRead`))
   };
 }
 
@@ -252,20 +286,16 @@ interface LegAnswer {
 
 function readAnswer(answer: unknown, box: Box): LegAnswer {
   if (!isRecord(answer) || !Array.isArray(answer.warnings) || !Array.isArray(answer.coverage)) {
-    throw new Error(`${PROVIDER} answered without its warnings and coverage`);
-  }
-  const warnings = answer.warnings.map(routeWarning);
-  if (warnings.some((w) => w === undefined)) {
-    throw new Error(`${PROVIDER} answered with a warning that has no key, authority or identifier`);
+    throw unreadable("no warnings and coverage");
   }
   const sources = answer.coverage
-    .filter(isRecord)
-    .filter((c) => {
-      const served = serviceBox(c.serviceArea);
-      return served === undefined || boxesMeet(served, box);
-    })
-    .map(warningSource);
-  return { warnings: warnings as RouteWarning[], sources, notice: str(answer.notice) ?? "" };
+    .map((c) => ({
+      source: warningSource(c),
+      served: serviceBox(isRecord(c) ? c.serviceArea : undefined)
+    }))
+    .filter(({ served }) => served === undefined || boxesMeet(served, box))
+    .map(({ source }) => source);
+  return { warnings: answer.warnings.map(routeWarning), sources, notice: str(answer.notice) ?? "" };
 }
 
 function describe(e: unknown): string {
