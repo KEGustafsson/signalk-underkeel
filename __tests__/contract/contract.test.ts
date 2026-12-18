@@ -5,6 +5,7 @@ import { parseAckRequest } from "../../src/api/ack-request";
 import { buildManifest } from "../../src/api/manifest";
 import { parseQueryRequest } from "../../src/api/query-request";
 import { parseRouteRequest } from "../../src/api/route-request";
+import { NAV_WARNINGS_SERVICE } from "../../src/nav-warnings";
 import underkeel = require("../../src/index");
 import {
   CELLS,
@@ -251,6 +252,66 @@ describe("signalk-underkeel satisfies the contract", () => {
     expect(unknown.running).toMatchObject({ data: { engineState: "unknown" } });
     for (const n of [off.running, unknown.running, off.stopped, unknown.stopped]) {
       expectValid("notification.json", n);
+    }
+  });
+
+  test("a route check lists the warnings signalk-navwarnings gives and keeps each leg's status", async () => {
+    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 3.6 } } });
+    const plugin = underkeel(f.app, fakeClock(T0));
+    const { router, post } = fakeRouter();
+    plugin.registerWithRouter?.(router as never);
+    seedFixtureIndex(dataDir);
+    plugin.start({ cellsDir: CELLS, boxRadiusKm: 0, leafZoom: 18 }, () => undefined);
+    type Body = { legs: { status: string; navWarnings?: string[] }[]; navWarnings: unknown };
+    const check = async () => (await post("/v1/route-check", { route: ROUTE })).body as Body;
+    const g = globalThis as unknown as Record<symbol, unknown>;
+    const without = await check();
+    try {
+      g[NAV_WARNINGS_SERVICE] = {
+        version: 1,
+        query: () => ({
+          warnings: [
+            {
+              key: "TRAFICOM-LC-656-2026",
+              authority: "Traficom",
+              identifier: "LC 656/2026",
+              kind: "local",
+              text: { en: "Light unlit." },
+              geometry: [],
+              unlocatedReason: "no position given",
+              reports: [
+                { sourceId: "traficom", attribution: "Traficom", observation: { link: "" } }
+              ]
+            }
+          ],
+          coverage: [
+            {
+              sourceId: "traficom",
+              name: "Traficom",
+              serviceArea: [19, 59, 31, 66],
+              state: "current"
+            }
+          ],
+          notice: "Not a substitute for the official broadcast."
+        })
+      };
+      const withWarnings = await check();
+      expectValid("route-check-response.json", without);
+      expectValid("route-check-response.json", withWarnings);
+      expect(without.navWarnings).toEqual({
+        checked: false,
+        reason: "signalk-navwarnings is not running in this server"
+      });
+      expect(withWarnings.navWarnings).toMatchObject({
+        checked: true,
+        sources: [{ state: "current" }]
+      });
+      expect(withWarnings.legs.map((l) => [l.status, l.navWarnings])).toEqual(
+        without.legs.map((l) => [l.status, ["TRAFICOM-LC-656-2026"]])
+      );
+    } finally {
+      delete g[NAV_WARNINGS_SERVICE];
+      plugin.stop();
     }
   });
 });

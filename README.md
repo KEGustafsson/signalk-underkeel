@@ -595,6 +595,15 @@ Clearing **Run route work in a thread of its own** under Route check
 
 ### Planning API for signalk-route-planner
 
+When [signalk-navwarnings](https://github.com/KEGustafsson/signalk-navwarnings) runs in the same
+server, a route check also lists the navigational warnings in force over each leg's corridor while
+the boat is on that leg: `navWarnings` in the response holds each warning in its own words, with
+its authority, validity, how its position was got and where to read it, and the warning sources
+serving the route's waters with their state. Each leg names the keys of its warnings. A warning
+never changes a leg's status. Without that plugin, or when its answer cannot be read,
+`navWarnings` says they were not checked, and why. No warning listed is not clear water. See
+[docs/rfcs/navigational-warnings.md](docs/rfcs/navigational-warnings.md).
+
 While it runs, the plugin also publishes an in-process planning API (version 1) under
 `globalThis[Symbol.for("signalk-underkeel.planning")]`, for
 [signalk-route-planner](https://github.com/KEGustafsson/signalk-route-planner) in the same Signal
