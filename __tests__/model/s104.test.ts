@@ -320,20 +320,20 @@ describe("the S-104 level at a point", () => {
     expect(resolveWaterLevel(p, onLat, BREST, later, later).degraded).toMatch(/min old/);
   });
 
-  test("drops what it held when an answer refuses the point, and falls back, marked", () => {
-    const p = provider();
+  test("falls back, marked, when an answer refuses the point, never above its last level", () => {
+    const p = provider(series(() => -0.4));
     const before = p.revision();
     p.take("no S-104 source covers the point", { fetchedAt: NOW + 60000 });
     expect(p.health(NOW + 60000)).toEqual({
       ok: false,
+      lastUpdate: NOW,
       message: "no S-104 source covers the point"
     });
-    expect(p.levelAt(BREST, NOW)).toBeUndefined();
     expect(p.revision()).toBeGreaterThan(before);
-    expect(resolveWaterLevel(p, onLat, BREST, NOW, NOW).degraded).toMatch(
-      /no S-104 source covers the point/
-    );
-    // The next answer with a series is taken again.
+    const wl = resolveWaterLevel(p, onLat, BREST, NOW, NOW);
+    expect(wl.degraded).toMatch(/no S-104 source covers the point/);
+    expect(wl.h).toBeCloseTo(-0.4);
+    expect(providerOf(p.state()).health(NOW)).toEqual(p.health(NOW));
     p.take(series(), { fetchedAt: NOW + 120000 });
     expect(p.health(NOW + 120000).ok).toBe(true);
   });

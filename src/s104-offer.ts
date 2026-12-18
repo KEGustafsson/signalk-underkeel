@@ -36,6 +36,37 @@ interface Running {
 const running = new WeakMap<object, Running>();
 
 /**
+ * The vessel's asks waiting on an offer, which go before a planned region's: `next` settles when
+ * the count changes or a call takes the offer, so a region's ask waiting its turn looks again.
+ */
+interface Turns {
+  first: number;
+  next: Promise<void>;
+  pass: () => void;
+}
+
+const turns = new WeakMap<object, Turns>();
+
+function turnsOf(offer: object): Turns {
+  let t = turns.get(offer);
+  if (!t) {
+    t = { first: 0, next: Promise.resolve(), pass: () => undefined };
+    renew(t);
+    turns.set(offer, t);
+  }
+  return t;
+}
+
+function renew(t: Turns): void {
+  t.next = new Promise((resolve) => {
+    t.pass = () => {
+      renew(t);
+      resolve();
+    };
+  });
+}
+
+/**
  * Counts the stops of `watchS104`. A client made before a stop makes no call after it: an ask
  * still waiting for the offer then would send the vessel's points for a plugin that has stopped,
  * and hold the offer from the one that replaced it.
@@ -134,22 +165,68 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
  * Makes `call` on `offer` once no other call runs on it (`ASK_ABANDON_MS`). An ask waits for the
  * call running there up to `ASK_TIMEOUT_MS`, so the vessel's ask and a planned region's queue
  * rather than lose one; past that it rejects without calling. Taking the free offer is
- * synchronous, so two waiters woken together cannot both call.
+ * synchronous, so two waiters woken together cannot both call. The vessel's ask (`first`) goes
+ * before any planned region's waiting, so plans prepared one after another cannot keep the
+ * vessel's level from its refresh.
  */
 async function callAlone(
   offer: object,
   call: () => Promise<unknown>,
   mono: () => number,
-  refused: () => string | undefined
+  refused: () => string | undefined,
+  first = false
 ): Promise<unknown> {
   const deadline = mono() + ASK_TIMEOUT_MS;
+  const t = turnsOf(offer);
+  let waiting = first;
+  // The vessel's ask stops waiting once it calls, or gives up.
+  const leave = (): void => {
+    if (waiting) {
+      waiting = false;
+      t.first--;
+      t.pass();
+    }
+  };
+  if (first) {
+    t.first++;
+  }
+  try {
+    return await claimed(offer, call, mono, refused, { first, deadline, t, leave });
+  } finally {
+    leave();
+  }
+}
+
+async function claimed(
+  offer: object,
+  call: () => Promise<unknown>,
+  mono: () => number,
+  refused: () => string | undefined,
+  turn: { first: boolean; deadline: number; t: Turns; leave: () => void }
+): Promise<unknown> {
+  const { first, deadline, t } = turn;
   for (;;) {
     const no = refused();
     if (no !== undefined) {
       throw new Error(no);
     }
     const r = running.get(offer);
-    if (!r || mono() - r.began >= ASK_ABANDON_MS) {
+    const free = !r || mono() - r.began >= ASK_ABANDON_MS;
+    if (free && !first && t.first > 0) {
+      const turned = await withTimeout(t.next, Math.max(0, deadline - mono())).then(
+        () => true,
+        () => false
+      );
+      if (!turned) {
+        const no = refused();
+        if (no !== undefined) {
+          throw new Error(no);
+        }
+        throw new Error("the vessel's S-104 level is asked first; asking again later");
+      }
+      continue;
+    }
+    if (free) {
       // Stopped in the same turn as the ask, the call is not made either.
       const result = Promise.resolve().then(() => {
         const late = refused();
@@ -166,6 +243,7 @@ async function callAlone(
         )
       };
       running.set(offer, mine);
+      turn.leave();
       void mine.settled.then(() => {
         if (running.get(offer) === mine) {
           running.delete(offer);
@@ -174,7 +252,7 @@ async function callAlone(
       return withTimeout(result, ASK_TIMEOUT_MS);
     }
     const left = deadline - mono();
-    const done = await withTimeout(r.settled, Math.max(0, left)).then(
+    const done = await withTimeout((r as Running).settled, Math.max(0, left)).then(
       () => true,
       () => false
     );
@@ -183,7 +261,7 @@ async function callAlone(
       if (no !== undefined) {
         throw new Error(no);
       }
-      const ago = Math.round((mono() - r.began) / 1000);
+      const ago = Math.round((mono() - (r as Running).began) / 1000);
       throw new Error(
         `the call made ${ago} s ago has not settled; asking again once it has, or ${ASK_ABANDON_MS / 60000} min after it began`
       );
@@ -219,7 +297,8 @@ export function clientOf(
     points: readonly LonLat[],
     start: number,
     end: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    first?: boolean
   ): Promise<S104Answer> => {
     const refused = (): string | undefined =>
       generation !== made || signal?.aborted === true
@@ -237,7 +316,8 @@ export function clientOf(
           new Date(end).toISOString()
         ),
       mono,
-      refused
+      refused,
+      first
     );
     const late = refused();
     if (late !== undefined) {

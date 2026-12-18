@@ -1135,7 +1135,10 @@ and `h = 0` would then assume more water than was last observed.
     request; unlike FMI no point is left out, so a point with no level leaves the region on the
     fallback. Levels above two datums in one region give it no level. One call runs on an offer
     at a time, the vessel's and planned regions' alike: an ask waits up to 15 s for the call
-    running there, then up to 15 s for its own answer. The call takes no abort signal, so one
+    running there, then up to 15 s for its own answer. The vessel's ask goes before any planned
+    region's waiting, so plans prepared one after another cannot keep the vessel's level from its
+    refresh. A planning box released while its region's levels are fetched refuses the prepare.
+    The call takes no abort signal, so one
     that timed out still counts until it settles or 5 minutes after it began, on the monotonic
     clock. An ask still waiting when the plugin stops, when its planning request is cancelled,
     or when the other plugin has replaced its offer, makes no call, and an answer arriving after

@@ -395,6 +395,39 @@ describe("prepare", () => {
     expect(fake.jobs).toHaveLength(1);
   });
 
+  test("a box released while the region's levels are fetched refuses the prepare", async () => {
+    const fake: Fake = { jobs: [], release: () => undefined };
+    const { b } = boxes({ fake });
+    let armed = false;
+    const deps = routeDeps({
+      chartBox: () => FAR,
+      areaLevels: () => {
+        if (armed) {
+          b.release();
+        }
+        return Promise.resolve(undefined);
+      }
+    });
+    const api = planningApi(
+      () => deps,
+      "test",
+      () => b
+    );
+    const first = api.prepare(REGION, NEVER);
+    await flush();
+    fake.release();
+    const a = await first;
+    if (!a.ok) {
+      throw new Error(a.error);
+    }
+    armed = true;
+    expect(await api.prepare(REGION, NEVER)).toEqual({
+      ok: false,
+      status: 503,
+      error: expect.stringMatching(/released/)
+    });
+  });
+
   test("a released box no job reads is forgotten at once; one read is forgotten when it ends", async () => {
     const fake: Fake = { jobs: [], release: () => undefined };
     const forgotten: ChartIndex[] = [];

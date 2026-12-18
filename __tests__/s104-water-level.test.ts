@@ -293,6 +293,45 @@ describe("the tidalCurrentsS100 offer", () => {
       jest.useRealTimers();
     }
   });
+
+  test("calls for the vessel before the planned regions waiting on the offer", async () => {
+    const answer = { sources: [], points: [{ source: null }] };
+    const asked: { at: [number, number][]; resolve: (v: unknown) => void }[] = [];
+    const hung = {
+      s104Levels: (at: [number, number][]) => new Promise((resolve) => asked.push({ at, resolve }))
+    };
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => 0
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const REGION: [number, number] = [-4, 48];
+    jest.useFakeTimers();
+    try {
+      const running = client([REGION], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      const waiting = client([REGION], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      const vessel = client([BREST], NOW, NOW, undefined, true);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(asked).toHaveLength(1);
+      asked[0]?.resolve(answer);
+      await expect(running).resolves.toBeDefined();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(asked.map((a) => a.at)).toEqual([[REGION], [BREST]]);
+      asked[1]?.resolve(answer);
+      await expect(vessel).resolves.toBeDefined();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(asked.map((a) => a.at)).toEqual([[REGION], [BREST], [REGION]]);
+      asked[2]?.resolve(answer);
+      await expect(waiting).resolves.toBeDefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe("the S-104 water-level source", () => {

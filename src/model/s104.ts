@@ -70,12 +70,16 @@ export interface S104Answer {
   points: (S104Series | string)[];
 }
 
-/** Asks the levels at `points` over [start, end] (epoch ms); none once `signal` aborts. */
+/**
+ * Asks the levels at `points` over [start, end] (epoch ms); none once `signal` aborts. `first`
+ * marks the vessel's own ask, which goes before a planned region's waiting.
+ */
 export type S104Client = (
   points: readonly LonLat[],
   start: number,
   end: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  first?: boolean
 ) => Promise<S104Answer>;
 
 const record = (v: unknown): Record<string, unknown> | undefined =>
@@ -305,6 +309,8 @@ export interface S104State {
   minSigma: number;
   held?: { fetchedAt: number; issued?: number; series: S104Series };
   error?: string;
+  /** Why the latest answer refused the point; the series held stays only as the fallback's floor. */
+  refused?: string;
   fetches: number;
 }
 
@@ -319,6 +325,7 @@ export class S104Provider implements WaterLevelProvider {
   readonly timed = true;
   private held?: S104State["held"];
   private error?: string;
+  private refused?: string;
   private fetches = 0;
 
   constructor(private readonly minSigma: number = 0) {}
@@ -327,6 +334,7 @@ export class S104Provider implements WaterLevelProvider {
     const p = new S104Provider(state.minSigma);
     p.held = state.held;
     p.error = state.error;
+    p.refused = state.refused;
     p.fetches = state.fetches;
     return p;
   }
@@ -338,6 +346,7 @@ export class S104Provider implements WaterLevelProvider {
       minSigma: this.minSigma,
       ...(this.held && { held: this.held }),
       ...(this.error !== undefined && { error: this.error }),
+      ...(this.refused !== undefined && { refused: this.refused }),
       fetches: this.fetches
     };
   }
@@ -349,16 +358,18 @@ export class S104Provider implements WaterLevelProvider {
 
   /**
    * Takes this point's part of `answer`: a series, or why there is none. A point the answer
-   * refuses (no source covers it, or its part cannot be read) drops the series held before: the
-   * source's latest word is that it has no level there, so the level falls back, marked, as a
-   * point FMI refuses does. An ask that fails is `fail`.
+   * refuses (no source covers it, or its part cannot be read) is no longer served the series held
+   * before: the source's latest word is that it has no level there, so the level falls back,
+   * marked, as a point FMI refuses does. The series stays as the fallback's floor
+   * (`lastLevel`): a fallback is never above the last level the source gave. An ask that fails is
+   * `fail`.
    */
   take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
     if (typeof point === "string") {
-      if (this.held) {
-        this.held = undefined;
+      if (this.held && this.refused === undefined) {
         this.fetches++;
       }
+      this.refused = this.held && point;
       this.error = point;
       return;
     }
@@ -368,6 +379,7 @@ export class S104Provider implements WaterLevelProvider {
       series: point
     };
     this.error = undefined;
+    this.refused = undefined;
     this.fetches++;
   }
 
@@ -433,6 +445,9 @@ export class S104Provider implements WaterLevelProvider {
     const held = this.held;
     if (!held) {
       return { ok: false, message: this.error ?? "no S-104 level asked for yet" };
+    }
+    if (this.refused !== undefined) {
+      return { ok: false, lastUpdate: held.fetchedAt, message: this.refused };
     }
     const { source } = held.series;
     if (source.datum === undefined) {

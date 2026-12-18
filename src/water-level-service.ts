@@ -202,7 +202,7 @@ export class WaterLevelService {
       ((moved || ageing) && since >= FMI_RETRY_MS)
     ) {
       this.lastFetch = mono;
-      this.s104Asking = this.askS104([p], [position], now).finally(() => {
+      this.s104Asking = this.askS104([p], [position], now, undefined, true).finally(() => {
         this.s104Asking = undefined;
       });
     }
@@ -218,7 +218,8 @@ export class WaterLevelService {
     providers: readonly S104Provider[],
     points: readonly LonLat[],
     now: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    first = false
   ): Promise<void> {
     const client = this.s104();
     if (typeof client === "string") {
@@ -226,7 +227,7 @@ export class WaterLevelService {
       return;
     }
     try {
-      const answer = await client(points, now - S104_BEFORE_MS, now + S104_AHEAD_MS, signal);
+      const answer = await client(points, now - S104_BEFORE_MS, now + S104_AHEAD_MS, signal, first);
       if (this.stopped) {
         return;
       }
