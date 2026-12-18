@@ -35,10 +35,11 @@ The queries run on the server's thread, after the depth check, and yield between
 depth check does, so a long route does not hold the server. The service is in the same process
 and answers synchronously, so a query already running cannot be cut short, and the worker that
 runs the depth check does not run it. The check therefore bounds its own share: once its
-queries have taken 2 s in all it asks no further leg and reports the warnings not checked, with
-the reason. A slow service then holds the server for at most one query past that, and a route
-whose last query ends past 2 s keeps its warnings, since every leg was asked. How long one query
-takes is signalk-navwarnings' to keep short.
+queries have used up their time budget (`QUERY_BUDGET_MS` in `src/nav-warnings.ts`) it asks no
+further leg and reports the warnings not checked, with the reason. A slow service then holds the
+server for at most one query past the budget, and a route whose last query ends past it keeps
+its warnings, since every leg was asked. How long one query takes is signalk-navwarnings' to
+keep short.
 
 ## Response
 
