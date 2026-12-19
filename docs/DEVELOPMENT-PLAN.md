@@ -1181,7 +1181,7 @@ and `h = 0` would then assume more water than was last observed.
     again), and another offer or none serving the levels, each mark the levels changed. The
     vessel's level is then asked again 10 s after its last ask at the soonest
     (`S104_CHANGE_MIN_MS`): a download sends its changes over a few seconds. A change while an ask
-    is under way is asked again after it, as that answer may predate it. Until the new answer the
+    is under way is asked again after it, as that answer may predate it. An ask after a change that gets no answer leaves the change due, asked again 60 s after it (`FMI_RETRY_MS`, as a failed FMI fetch), so a transient failure does not wait for the interval and a lasting one is not asked every 10 s; the vessel's ask also waits for one under way, here or on the offer, so 10 s is the least spacing, not a bound. Until the new answer the
     vessel keeps the level it holds, which was a valid answer when given. The change's `bbox` is
     not used: one point is asked, so any water-level change re-asks it. An offer without
     `onChange`, or one whose `onChange` throws, is asked on the interval as before. A planned

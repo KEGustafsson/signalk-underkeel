@@ -540,6 +540,56 @@ describe("the tidalCurrentsS100 offer", () => {
 });
 
 describe("the S-104 water-level source", () => {
+  test("keeps a change due while its ask fails, asked a minute apart", async () => {
+    const o = offer();
+    let failing = false;
+    let calls = 0;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        calls++;
+        return failing ? Promise.reject(new Error("busy")) : o.value.s104Levels(...args);
+      }
+    };
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    s.s104 = () => clientOf([value], () => NOW);
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => {
+      change = listener;
+      return () => undefined;
+    };
+    const asks: number[] = [];
+    const at = async (t: number): Promise<void> => {
+      mono = t;
+      s.refresh(BREST, NOW);
+      await settle();
+      asks.push(calls);
+    };
+    const M = S104_CHANGE_MIN_MS;
+    const RETRY = 60000;
+    await at(0);
+    failing = true;
+    change();
+    await at(M);
+    await at(2 * M);
+    await at(M + RETRY - 1);
+    await at(M + RETRY);
+    failing = false;
+    await at(M + 2 * RETRY);
+    await at(M + 2 * RETRY + M);
+    // Answered, the change's ask failed, not 10 s later, nor just under a minute, a minute later
+    // (failed), a minute after that (answered), and then no more.
+    expect(asks).toEqual([1, 2, 2, 2, 3, 4, 4]);
+    expect(s.now(BREST, NOW)).toMatchObject({ h: 2, source: "s104:ibi" });
+    s.stop();
+  });
+
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
     const o = offer();
     let mono = 0;

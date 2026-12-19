@@ -8,7 +8,8 @@ All notable changes to signalk-underkeel are documented here.
 
 - The `s104` water-level source follows signalk-tidal-currents' change events. Once the water
   levels it serves change (a download, a delete, a priority change or a restart), the vessel's
-  level is asked again within about 10 s rather than on the next interval.
+  level is asked again without waiting for the next interval: at least 10 s after its last
+  request, once any request under way has settled, and 60 s apart while such requests fail.
 
 - The `s104` water-level source asks signalk-tidal-currents for the level on the datum the charts
   in use are on, and tells it to stop a request it has given up, where the offer announces these
