@@ -303,7 +303,11 @@ function interpolate(values: readonly [number, number | null][], t: number): num
   if (h0 === null || h1 === null || t1 === t0) {
     return undefined;
   }
-  return h0 + ((h1 - h0) * (t - t0)) / (t1 - t0);
+  // A weighted mean of the two, never beyond either: `h1 - h0` of heights near the largest number
+  // is Infinity, and a level that is not finite is none.
+  const f = (t - t0) / (t1 - t0);
+  const h = h0 * (1 - f) + h1 * f;
+  return Number.isFinite(h) ? h : undefined;
 }
 
 /** What an `S104Provider` holds (`ProviderState`). */
@@ -314,7 +318,7 @@ export interface S104State {
   error?: string;
   /**
    * Why the latest answer refused the point, and the time the series held is read at for the
-   * fallback's floor: that of its lowest level from its fetch on.
+   * fallback's floor: that of its lowest level at any of its times.
    */
   refused?: { reason: string; at: number };
   fetches: number;
