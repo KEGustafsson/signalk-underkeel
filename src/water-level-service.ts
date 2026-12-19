@@ -3,7 +3,7 @@ import type { LonLat } from "./foundation/geo";
 import { haversine, project } from "./foundation/geo";
 import type { CellInfo } from "./ingest/cells";
 import type { DatumUse } from "./ingest/datum";
-import { datumUses } from "./ingest/datum";
+import { datumUses, sharedDatum } from "./ingest/datum";
 import type { FetchLike } from "./model/fmi";
 import { FmiProvider } from "./model/fmi";
 import { areaPoints, pointKey, regionProvider } from "./model/fmi-area";
@@ -12,7 +12,7 @@ import type { LevelSource } from "./model/level-over";
 import { highestOver, lowestOver } from "./model/level-over";
 import type { LevelPlan } from "./model/level-plan";
 import type { AreaLevels } from "./model/level-regimes";
-import type { S104Client } from "./model/s104";
+import type { S104Ask, S104Client } from "./model/s104";
 import { S104_LATTICE, S104_REACH_METRES, S104Provider } from "./model/s104";
 import type { WaterLevel } from "./model/uncertainty";
 import type { ProviderHealth, WaterLevelProvider } from "./model/water-level";
@@ -202,7 +202,10 @@ export class WaterLevelService {
       ((moved || ageing) && since >= FMI_RETRY_MS)
     ) {
       this.lastFetch = mono;
-      this.s104Asking = this.askS104([p], [position], now, undefined, true).finally(() => {
+      this.s104Asking = this.askS104([p], [position], now, {
+        first: true,
+        datum: sharedDatum(this.datums)
+      }).finally(() => {
         this.s104Asking = undefined;
       });
     }
@@ -219,8 +222,7 @@ export class WaterLevelService {
     providers: readonly S104Provider[],
     points: readonly LonLat[],
     now: number,
-    signal?: AbortSignal,
-    first = false
+    ask: S104Ask = {}
   ): Promise<void> {
     const client = this.s104();
     if (typeof client === "string") {
@@ -228,7 +230,7 @@ export class WaterLevelService {
       return;
     }
     try {
-      const answer = await client(points, now - S104_BEFORE_MS, now + S104_AHEAD_MS, signal, first);
+      const answer = await client(points, now - S104_BEFORE_MS, now + S104_AHEAD_MS, ask);
       if (this.stopped) {
         return;
       }
@@ -272,9 +274,14 @@ export class WaterLevelService {
    * each within the request's timeout. Undefined for a source whose level does not depend on
    * position: its levels serve the region as they are.
    */
-  async area(region: Region, now: number, signal?: AbortSignal): Promise<RegionLevels | undefined> {
+  async area(
+    region: Region,
+    now: number,
+    signal?: AbortSignal,
+    cells?: readonly CellInfo[]
+  ): Promise<RegionLevels | undefined> {
     if (this.provider instanceof S104Provider) {
-      return this.regionLevels(...(await this.s104Region(region, now, signal)));
+      return this.regionLevels(...(await this.s104Region(region, now, signal, cells)));
     }
     if (!(this.provider instanceof FmiProvider)) {
       return undefined;
@@ -297,12 +304,13 @@ export class WaterLevelService {
   private async s104Region(
     region: Region,
     now: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    cells?: readonly CellInfo[]
   ): Promise<[WaterLevelProvider, WaterLevelProvider]> {
     const points = areaPoints(region, S104_LATTICE.rowDeg, S104_LATTICE.maxPoints);
     const sources = (points ?? []).map(() => new S104Provider(this.config.waterLevel.s104Sigma));
     if (points && !this.stopped) {
-      await this.askS104(sources, points, now, signal);
+      await this.askS104(sources, points, now, { signal, datum: sharedDatum(this.usesOf(cells)) });
     }
     const why =
       points === undefined

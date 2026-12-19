@@ -6,6 +6,12 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Added
 
+- The `s104` water-level source asks signalk-tidal-currents for the level on the datum the charts
+  in use are on, and tells it to stop a request it has given up, where the offer announces these
+  options. A level is served only within 10 km of the grid node it is read at, and a point whose
+  node is over 5 km away has none, with the reason; a level converted through a separation grid
+  takes 0.1 m more σ.
+
 - A route check lists the navigational warnings that
   [signalk-navwarnings](https://github.com/KEGustafsson/signalk-navwarnings) gives for each leg's
   corridor between its arrival times, when that plugin runs in the same server: `navWarnings` in

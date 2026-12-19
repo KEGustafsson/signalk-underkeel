@@ -4,6 +4,7 @@ import type { FetchLike } from "../src/model/fmi";
 import { levelOf } from "../src/model/level-plan";
 import { S104_LATTICE } from "../src/model/s104";
 import { ASK_ABANDON_MS, clientOf, S104_PROPERTY, s104Client, watchS104 } from "../src/s104-offer";
+import type { CellInfo } from "../src/ingest/cells";
 import type { ChartIndex } from "../src/spatial/chart-index";
 import { WaterLevelService } from "../src/water-level-service";
 
@@ -25,14 +26,27 @@ const index = (sdat: number): ChartIndex =>
     }
   }) as unknown as ChartIndex;
 
-/** An offer answering each point with 2 m + 0.1 m an hour above `datum`, or none west of `noWest`. */
-function offer(opts: { datum?: number | null; noWest?: number; apiVersion?: number } = {}) {
-  const calls: { points: [number, number][]; start: string; end: string }[] = [];
+/**
+ * An offer answering each point with 2 m + 0.1 m an hour above `datum`, or none west of `noWest`;
+ * with `takes`, it announces those `s104Levels` options.
+ */
+function offer(
+  opts: { datum?: number | null; noWest?: number; apiVersion?: number; takes?: string[] } = {}
+) {
+  const calls: {
+    points: [number, number][];
+    start: string;
+    end: string;
+    opts?: { verticalDatum?: number; signal?: AbortSignal };
+    args: number;
+  }[] = [];
   const value = {
     apiVersion: opts.apiVersion ?? 1,
     providerId: "signalk-tidal-currents",
-    s104Levels(points: [number, number][], start: string, end: string) {
-      calls.push({ points, start, end });
+    ...(opts.takes && { capabilities: { s104Levels: { opts: opts.takes, fields: [] } } }),
+    s104Levels(...args: [[number, number][], string, string, Record<string, unknown>?]) {
+      const [points, start, end, o] = args;
+      calls.push({ points, start, end, ...(o && { opts: o }), args: args.length });
       const times: string[] = [];
       const heights: number[] = [];
       for (let k = -1; k <= 48; k++) {
@@ -116,7 +130,8 @@ describe("the tidalCurrentsS100 offer", () => {
       {
         points: [BREST],
         start: new Date(NOW - HOUR).toISOString(),
-        end: new Date(NOW + 2 * HOUR).toISOString()
+        end: new Date(NOW + 2 * HOUR).toISOString(),
+        args: 3
       }
     ]);
     expect(a).toMatchObject({ fetchedAt: NOW, etag: '"v1"', issued: NOW - 3 * HOUR });
@@ -174,7 +189,7 @@ describe("the tidalCurrentsS100 offer", () => {
       throw new Error(again);
     }
     const abort = new AbortController();
-    const cancelled = again([BREST], NOW, NOW, abort.signal);
+    const cancelled = again([BREST], NOW, NOW, { signal: abort.signal });
     abort.abort();
     await expect(cancelled).rejects.toThrow(/S-104 request was stopped/);
     expect(calls).toHaveLength(0);
@@ -294,6 +309,66 @@ describe("the tidalCurrentsS100 offer", () => {
     }
   });
 
+  test("passes only the options the offer announces, and a datum it can name", async () => {
+    const asked = async (takes: string[] | undefined, datum: number) => {
+      const o = offer(takes ? { takes } : {});
+      const client = clientOf([o.value], () => NOW);
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      await client([BREST], NOW, NOW, { datum });
+      return o.calls[0];
+    };
+    const both = await asked(["verticalDatum", "signal"], LAT);
+    expect(both?.opts?.verticalDatum).toBe(LAT);
+    expect(both?.opts?.signal).toBeInstanceOf(AbortSignal);
+    expect((await asked(["verticalDatum", "signal"], 13))?.opts).not.toHaveProperty(
+      "verticalDatum"
+    );
+    expect((await asked(["signal"], LAT))?.opts).not.toHaveProperty("verticalDatum");
+    expect(await asked(undefined, LAT)).toMatchObject({ args: 3 });
+  });
+
+  test("tells an offer that takes a signal to stop a call it has given up on", async () => {
+    const signals: AbortSignal[] = [];
+    const hung = {
+      capabilities: { s104Levels: { opts: ["signal"] } },
+      s104Levels: (_p: unknown, _s: string, _e: string, o: { signal: AbortSignal }) => {
+        signals.push(o.signal);
+        return new Promise(() => undefined);
+      }
+    };
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => Date.now()
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    jest.useFakeTimers();
+    try {
+      const stop = new AbortController();
+      const cancelled = client([BREST], NOW, NOW, { signal: stop.signal });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(signals.map((x) => x.aborted)).toEqual([false]);
+      stop.abort();
+      const late = jest.advanceTimersByTimeAsync(15000);
+      await expect(cancelled).rejects.toThrow(/./);
+      await late;
+      expect(signals.map((x) => x.aborted)).toEqual([true]);
+      // Once the hung call is abandoned, the next ask is made and, timed out, told to stop too.
+      await jest.advanceTimersByTimeAsync(ASK_ABANDON_MS);
+      const timed = client([BREST], NOW, NOW);
+      const out = jest.advanceTimersByTimeAsync(15000);
+      await expect(timed).rejects.toThrow(/no answer in 15 s/);
+      await out;
+      expect(signals.map((x) => x.aborted)).toEqual([true, true]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test("calls for the vessel before the planned regions waiting on the offer", async () => {
     const answer = { sources: [], points: [{ source: null }] };
     const asked: { at: [number, number][]; resolve: (v: unknown) => void }[] = [];
@@ -315,7 +390,7 @@ describe("the tidalCurrentsS100 offer", () => {
       await jest.advanceTimersByTimeAsync(0);
       const waiting = client([REGION], NOW, NOW);
       await jest.advanceTimersByTimeAsync(0);
-      const vessel = client([BREST], NOW, NOW, undefined, true);
+      const vessel = client([BREST], NOW, NOW, { first: true });
       await jest.advanceTimersByTimeAsync(0);
       expect(asked).toHaveLength(1);
       asked[0]?.resolve(answer);
@@ -365,6 +440,21 @@ describe("the S-104 water-level source", () => {
     noDatum.refresh(BREST, NOW);
     await settle();
     expect(noDatum.now(BREST, NOW).degraded).toMatch(/states no vertical datum/);
+  });
+
+  test("asks the level on the datum the charts are on, the vessel's and a planned region's", async () => {
+    const o = offer({ takes: ["verticalDatum"] });
+    const s = service(o.value);
+    s.refresh(BREST, NOW);
+    await settle();
+    expect(o.calls[0]?.opts).toEqual({ verticalDatum: LAT });
+    const cell = (name: string, soundingDatum: number) =>
+      ({ name, edition: 1, update: 0, band: 5, soundingDatum }) as CellInfo;
+    const region: [number, number, number, number] = [-4.7, 48.25, -4.4, 48.45];
+    await s.area(region, NOW, undefined, [cell("FR5MSL01", 3)]);
+    expect(o.calls[1]?.opts).toEqual({ verticalDatum: 3 });
+    await s.area(region, NOW, undefined, [cell("FR5MSL01", 3), cell("FR5LAT01", LAT)]);
+    expect(o.calls[2]).toMatchObject({ args: 3 });
   });
 
   test("takes the configured least σ", async () => {

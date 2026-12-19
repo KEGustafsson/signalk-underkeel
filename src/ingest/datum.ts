@@ -96,3 +96,14 @@ export function depthDatum(use: DatumUse): number | string {
   }
   return use.verdat ?? "it states no vertical datum";
 }
+
+/**
+ * The one VERDAT code the depths of every cell group in `uses` are on; undefined when they are on
+ * several, a group states none or there is none. A level on any other datum applies to none of
+ * them, so it is the one datum to ask a level on.
+ */
+export function sharedDatum(uses: readonly DatumUse[]): number | undefined {
+  const datums = new Set(uses.map(depthDatum));
+  const [only] = datums;
+  return datums.size === 1 && typeof only === "number" ? only : undefined;
+}

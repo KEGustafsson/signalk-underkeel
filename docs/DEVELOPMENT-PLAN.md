@@ -1138,17 +1138,30 @@ and `h = 0` would then assume more water than was last observed.
     running there, then up to 15 s for its own answer. The vessel's ask goes before any planned
     region's waiting, so plans prepared one after another cannot keep the vessel's level from its
     refresh. A planning box released, or charts in use that moved off the region, while its region's levels are fetched refuse the prepare.
-    The call takes no abort signal, so one
-    that timed out still counts until it settles or 5 minutes after it began, on the monotonic
-    clock. An ask still waiting when the plugin stops, when its planning request is cancelled,
+    A call that timed out still counts until it settles or 5 minutes after it began, on the
+    monotonic clock; an offer that takes a `signal` is told to stop it. An ask still waiting when the plugin stops, when its planning request is cancelled,
     or when the other plugin has replaced its offer, makes no call, and an answer arriving after
     any of these is not taken; stopping ends the asks' waits at once. Lattice longitudes past 180° are asked within ±180°. A region whose
     points are above two datums has no level, and its fallback says so, naming them. A plan
     prepared before the water-level service stopped (its source changed or the plugin
     restarted) reads its levels no more: it is on the fallback, marked, until prepared again.
     This holds for FMI's planned regions too.
-  - **Not yet.** The call is a proposal: an offer without `s104Levels` serves no level, and the
-    status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
+  - **Options and the grid node** (2026-12-19). signalk-tidal-currents announces the options of
+    `s104Levels` in `capabilities.s104Levels.opts`; only those are passed, so an older offer is
+    asked as before. `verticalDatum` asks the level on the one datum all the charts in use are on
+    (the vessel's index, or a planning box's cells), when that is one the offer can name (23 LAT,
+    12 MLLW, 3 MSL): a level on any other datum applies to none of them. `signal` is aborted when
+    the ask is given up (it times out, the plugin stops, the plan is cancelled), so the other
+    plugin stops its work. A point's `node` is the grid node its heights are read at: a level is
+    served only within 10 km of it, so its reach from the point asked is 10 km less the node's
+    distance, and a node more than 5 km from the point (half the reach, where the vessel is asked
+    again) gives the point no level, with that reason. A source served through a separation grid
+    (`via`) adds 0.1 m to σ in quadrature, until its datums are checked against gauges
+    (`datumValidated`, signalk-router-data#56). None of these lowers P(UKC < 0): the datum only
+    picks which level comes, and the node and the conversion only narrow the reach or widen σ.
+    The answer's `issued` is the newest file time of its sources, never earlier than the model
+    run, so a forecast's lead and age may read short; an issue time per source is asked upstream.
+  - **Not yet.** An offer without `s104Levels` serves no level, and the status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
     `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges
     and a datum separation (MSL→LAT) on underkeel's side are follow-ups; signalk-router-data
     publishes the separation upstream (#28), and its sources are S-104-eligible only with it.

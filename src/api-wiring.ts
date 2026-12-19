@@ -118,7 +118,7 @@ export function routeDepsFor(
       ),
     levelSource: () => s.monitor?.levels,
     areaLevels: async (region, cells, signal) => {
-      const levels = await s.monitor?.levels.area(region, clock.now(), signal);
+      const levels = await s.monitor?.levels.area(region, clock.now(), signal, cells);
       return (
         levels && {
           waterLevel: planned(

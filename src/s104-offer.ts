@@ -1,15 +1,16 @@
 import type { LonLat } from "./foundation/geo";
-import type { S104Answer, S104Client } from "./model/s104";
+import type { S104Answer, S104Ask, S104Client } from "./model/s104";
 import { parseS104Answer } from "./model/s104";
 
 /**
  * The S-104 water level another plugin offers in-process (plan §4.5, decision 2026-12-17):
  * signalk-tidal-currents publishes its S-100 calls as the PropertyValue `tidalCurrentsS100`
  * (`{ apiVersion, providerId, coverage(), … }`). The levels at points are asked with
- * `s104Levels(points, start, end)`, proposed in signalk-underkeel#124: the same resolver as its
- * `/s104` file, answered as a time series per point, in S-104 terms (the S-100 vertical datum,
+ * `s104Levels(points, start, end, opts?)`, proposed in signalk-underkeel#124: the same resolver as
+ * its `/s104` file, answered as a time series per point, in S-104 terms (the S-100 vertical datum,
  * the dataDynamicity, the source). An offer without it serves no level here, and the source says
- * so (`s104Client`).
+ * so (`s104Client`). The options an offer takes it announces in `capabilities.s104Levels.opts`;
+ * only those are passed, so an offer from before them is asked as it was.
  */
 
 /** The PropertyValue the S-100 calls are offered as. */
@@ -19,10 +20,11 @@ export const S104_PROPERTY = "tidalCurrentsS100";
 const ASK_TIMEOUT_MS = 15000;
 
 /**
- * How long a call that never settled still counts as running. The call takes no abort signal, so
- * one that timed out goes on in the other plugin; until it settles, or this long after it began
- * on the monotonic clock, no other call is made to that offer. A call hung forever then stops
- * blocking the level, and the calls left running number at most one per this long.
+ * How long a call that never settled still counts as running. An offer that takes no `signal`
+ * goes on with a call that timed out, and one that takes it may not stop at once; until the call
+ * settles, or this long after it began on the monotonic clock, no other call is made to that
+ * offer. A call hung forever then stops blocking the level, and the calls left running number at
+ * most one per this long.
  */
 export const ASK_ABANDON_MS = 5 * 60 * 1000;
 
@@ -80,6 +82,7 @@ const REPLACED = "the S-104 offer was replaced while it was asked";
 interface S104Offer {
   apiVersion?: unknown;
   providerId?: unknown;
+  capabilities?: unknown;
   s104Levels?: (
     points: [number, number][],
     start: string,
@@ -115,6 +118,17 @@ const waits = new Set<() => void>();
 const followed = (offer: S104Offer): boolean => !watched || offers.includes(offer);
 
 const isOffer = (v: unknown): v is S104Offer => typeof v === "object" && v !== null;
+
+/** The S-100 vertical datums `verticalDatum` may name (23 LAT, 12 MLLW, 3 MSL); others are refused. */
+const ASKED_DATUMS: ReadonlySet<number> = new Set([23, 12, 3]);
+
+/** The `s104Levels` options `offer` announces it takes. */
+function optsOf(offer: S104Offer): ReadonlySet<string> {
+  const caps = offer.capabilities;
+  const levels = isOffer(caps) ? (caps as Record<string, unknown>).s104Levels : undefined;
+  const opts = isOffer(levels) ? (levels as Record<string, unknown>).opts : undefined;
+  return new Set(Array.isArray(opts) ? opts.filter((o) => typeof o === "string") : []);
+}
 
 /**
  * Follows the `tidalCurrentsS100` offers: the latest value of each setter. Returns the call that
@@ -273,8 +287,10 @@ async function claimed(
  * The client over the first offer that has `s104Levels`, or why there is none. Its answers are
  * checked (`parseS104Answer`); one that is not usable rejects with the reason. One call runs on an
  * offer at a time (`callAlone`). None is made, and no answer taken, once `watchS104` stops, the
- * ask's `signal` aborts or the offer is replaced. `now` is the wall clock the answer is dated by,
- * `mono` the clock a call's age is measured on.
+ * ask's `signal` aborts or the offer is replaced; an offer that takes a `signal` is told to stop
+ * then, and when the ask times out. The ask's `datum` is passed as `verticalDatum` where the offer
+ * takes it and can name it. `now` is the wall clock the answer is dated by, `mono` the clock a
+ * call's age is measured on.
  */
 export function clientOf(
   current: readonly unknown[],
@@ -291,34 +307,52 @@ export function clientOf(
     const version = (current[0] as S104Offer).apiVersion;
     return `${S104_PROPERTY} (apiVersion ${String(version)}) offers no s104Levels`;
   }
-  const ask = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
+  const levels = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
+  const takes = optsOf(offer);
   const made = generation;
   return async (
     points: readonly LonLat[],
     start: number,
     end: number,
-    signal?: AbortSignal,
-    first?: boolean
+    ask: S104Ask = {}
   ): Promise<S104Answer> => {
+    const { signal, first, datum } = ask;
     const refused = (): string | undefined =>
       generation !== made || signal?.aborted === true
         ? STOPPED
         : followed(offer)
           ? undefined
           : REPLACED;
-    const raw = await callAlone(
-      offer,
-      () =>
-        ask.call(
-          offer,
-          points.map((p): [number, number] => [p[0], p[1]]),
-          new Date(start).toISOString(),
-          new Date(end).toISOString()
-        ),
-      mono,
-      refused,
-      first
-    );
+    const stop = new AbortController();
+    const abort = (): void => stop.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    const opts = {
+      ...(datum !== undefined &&
+        takes.has("verticalDatum") &&
+        ASKED_DATUMS.has(datum) && { verticalDatum: datum }),
+      ...(takes.has("signal") && { signal: stop.signal })
+    };
+    const pts = points.map((p): [number, number] => [p[0], p[1]]);
+    const [from, to] = [new Date(start).toISOString(), new Date(end).toISOString()];
+    let raw: unknown;
+    try {
+      raw = await callAlone(
+        offer,
+        () =>
+          Object.keys(opts).length > 0
+            ? levels.call(offer, pts, from, to, opts)
+            : levels.call(offer, pts, from, to),
+        mono,
+        refused,
+        first
+      );
+    } catch (e: unknown) {
+      // Given up on, the call is told to stop: an offer that takes a signal frees itself sooner.
+      abort();
+      throw e;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
     const late = refused();
     if (late !== undefined) {
       throw new Error(late);
