@@ -4,10 +4,17 @@ import { project } from "../src/foundation/geo";
 import type { FetchLike } from "../src/model/fmi";
 import { levelOf } from "../src/model/level-plan";
 import { S104_LATTICE } from "../src/model/s104";
-import { ASK_ABANDON_MS, clientOf, S104_PROPERTY, s104Client, watchS104 } from "../src/s104-offer";
+import {
+  ASK_ABANDON_MS,
+  clientOf,
+  onS104Change,
+  S104_PROPERTY,
+  s104Client,
+  watchS104
+} from "../src/s104-offer";
 import type { CellInfo } from "../src/ingest/cells";
 import type { ChartIndex } from "../src/spatial/chart-index";
-import { WaterLevelService } from "../src/water-level-service";
+import { S104_CHANGE_MIN_MS, WaterLevelService } from "../src/water-level-service";
 
 /**
  * The S-104 water-level source (plan §4.5, decision 2026-12-17) through another plugin's
@@ -448,9 +455,140 @@ describe("the tidalCurrentsS100 offer", () => {
       jest.useRealTimers();
     }
   });
+  test("follows the change events of the offer the levels are asked of", () => {
+    type Listener = (event: unknown) => void;
+    const changing = () => {
+      const o = offer();
+      const sub = {
+        listener: undefined as Listener | undefined,
+        ready: () => undefined as unknown
+      };
+      let stopped = 0;
+      const value = {
+        ...o.value,
+        onChange(listener: Listener, opts?: { onReady?: () => unknown }) {
+          sub.listener = listener;
+          sub.ready = opts?.onReady ?? sub.ready;
+          return () => {
+            stopped++;
+          };
+        }
+      };
+      return { value, sub, stopped: () => stopped };
+    };
+    const a = changing();
+    const b = changing();
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    let told = 0;
+    const off = onS104Change(() => told++);
+    const seen: number[] = [];
+    const after = (act: () => void): void => {
+      const before = told;
+      act();
+      seen.push(told - before);
+    };
+    const level = { quantity: "waterLevel", change: "updated", bbox: {} };
+    const current = { quantity: "current", change: "added", bbox: {} };
+    try {
+      after(() => cb([{ setter: "tc", value: a.value }]));
+      after(() => a.sub.listener?.({ reasons: ["download"], changes: [current] }));
+      after(() => a.sub.listener?.({ reasons: ["download"], changes: [current, level] }));
+      after(() => a.sub.listener?.({ reasons: ["restart"], changes: [] }));
+      after(() => a.sub.listener?.({ changes: [{ change: "removed" }] }));
+      after(() => a.sub.listener?.(null));
+      after(() => void a.sub.ready());
+      after(() => cb([{ setter: "tc", value: a.value }]));
+      after(() => cb([{ setter: "tc", value: b.value }]));
+      after(() => a.sub.listener?.({ changes: [level] }));
+      after(() => b.sub.listener?.({ changes: [level] }));
+      after(() => stop());
+      after(() => b.sub.listener?.({ changes: [level] }));
+    } finally {
+      off();
+    }
+    // Taken, currents only, a level, a restart, no quantity, unreadable, ready, the same offer,
+    // replaced, the replaced one's event, the new one's, stopped, after the stop.
+    expect(seen).toEqual([1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0]);
+    expect([a.stopped(), b.stopped()]).toEqual([1, 1]);
+    after(() => b.sub.listener?.({ changes: [level] }));
+    expect(told).toBe(seen.reduce((x, y) => x + y, 0));
+  });
+
+  test("still asks an offer whose change events cannot be followed", async () => {
+    const o = offer();
+    const value = {
+      ...o.value,
+      onChange() {
+        throw new Error("no listeners today");
+      }
+    };
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    try {
+      cb([{ setter: "tc", value }]);
+      const client = s104Client();
+      expect(typeof client).toBe("function");
+      if (typeof client === "function") {
+        await client([BREST], NOW, NOW + HOUR);
+      }
+      expect(o.calls).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
 });
 
 describe("the S-104 water-level source", () => {
+  test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
+    const o = offer();
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    s.s104 = () => clientOf([o.value], () => NOW);
+    let change = (): void => undefined;
+    let following = false;
+    s.s104Changes = (listener) => {
+      change = listener;
+      following = true;
+      return () => {
+        following = false;
+      };
+    };
+    const asks: number[] = [];
+    const at = async (t: number): Promise<void> => {
+      mono = t;
+      s.refresh(BREST, NOW);
+      await settle();
+      asks.push(o.calls.length);
+    };
+    const M = S104_CHANGE_MIN_MS;
+    await at(0);
+    expect(following).toBe(true);
+    await at(M / 2);
+    change();
+    await at(M - 1);
+    await at(M);
+    await at(2 * M);
+    // A change while an ask is under way is asked again after it.
+    change();
+    mono = 3 * M;
+    s.refresh(BREST, NOW);
+    change();
+    await settle();
+    asks.push(o.calls.length);
+    await at(4 * M - 1);
+    await at(4 * M);
+    // Unchanged, too soon after the ask, due, not again, the ask begun, too soon, its change.
+    expect(asks).toEqual([1, 1, 1, 2, 2, 3, 3, 4]);
+    s.stop();
+    expect(following).toBe(false);
+  });
+
   test("gives the vessel's level on charts on the level's datum", async () => {
     const o = offer();
     const s = service(o.value);

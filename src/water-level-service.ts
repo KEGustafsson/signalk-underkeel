@@ -25,7 +25,7 @@ import {
   SignalKTideProvider,
   STALE_AFTER_MS
 } from "./model/water-level";
-import { s104Client } from "./s104-offer";
+import { onS104Change, s104Client } from "./s104-offer";
 import type { ChartIndex } from "./spatial/chart-index";
 
 /**
@@ -49,6 +49,12 @@ const S104_REFETCH_METRES = S104_REACH_METRES / 2;
 /** How far before and after now an S-104 series is asked for. */
 const S104_BEFORE_MS = 3600 * 1000;
 const S104_AHEAD_MS = 48 * 3600 * 1000;
+/**
+ * After the S-104 levels changed (`onS104Change`) the vessel's is asked again once this long has
+ * passed since the last ask: a download sends its changes over a few seconds, each event at most
+ * 2 s after the last.
+ */
+export const S104_CHANGE_MIN_MS = 10000;
 
 /** Forecast points kept between plans; the one asked longest ago goes first. */
 const MAX_AREA_FORECASTS = 96;
@@ -122,6 +128,12 @@ export class WaterLevelService {
   s104: () => S104Client | string = s104Client;
   /** The vessel's S-104 ask in flight, if any. */
   private s104Asking?: Promise<void>;
+  /** Follows the changes of the S-104 levels (`s104-offer.ts`); replaced in tests. */
+  s104Changes: (listener: () => void) => () => void = onS104Change;
+  /** Stops following them; set once the vessel's level is first asked. */
+  private s104Unwatch?: () => void;
+  /** Whether the S-104 levels changed since the vessel's last ask began. */
+  private s104Changed = false;
 
   /** `mono` times fetch and retry intervals: a clock that never steps. */
   constructor(
@@ -181,14 +193,20 @@ export class WaterLevelService {
 
   /**
    * Asks the S-104 level at the vessel when it is due, as FMI is (`refresh`): on the interval,
-   * when the vessel is half the level's reach from where it was asked, or when the answer is near
-   * stale. One ask at a time here; and the client makes one call at a time on an offer, shared
+   * when the vessel is half the level's reach from where it was asked, when the answer is near
+   * stale, or `S104_CHANGE_MIN_MS` after the last ask once the levels changed. One ask at a time here; and the client makes one call at a time on an offer, shared
    * with planned regions: an ask waits up to 15 s for the call running there, and a call that
    * never settles stops counting 5 minutes after it began, on the monotonic clock
    * (`ASK_ABANDON_MS`).
    */
   private refreshS104(p: S104Provider, position: LonLat, now: number): void {
-    if (this.s104Asking || this.stopped) {
+    if (this.stopped) {
+      return;
+    }
+    this.s104Unwatch ??= this.s104Changes(() => {
+      this.s104Changed = true;
+    });
+    if (this.s104Asking) {
       return;
     }
     const at = p.position();
@@ -199,9 +217,12 @@ export class WaterLevelService {
     const since = mono - this.lastFetch;
     if (
       since >= this.config.waterLevel.updateInterval * 1000 ||
-      ((moved || ageing) && since >= FMI_RETRY_MS)
+      ((moved || ageing) && since >= FMI_RETRY_MS) ||
+      (this.s104Changed && since >= S104_CHANGE_MIN_MS)
     ) {
       this.lastFetch = mono;
+      // A change during this ask may not be in its answer: it is asked again after it.
+      this.s104Changed = false;
       this.s104Asking = this.askS104([p], [position], now, {
         first: true,
         datum: sharedDatum(this.datums)
@@ -259,6 +280,8 @@ export class WaterLevelService {
       a.source.abort();
     }
     this.areas.clear();
+    this.s104Unwatch?.();
+    this.s104Unwatch = undefined;
     this.stopped = true;
   }
 
