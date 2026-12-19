@@ -16,13 +16,25 @@ export const record = (v: unknown): Record<string, unknown> | undefined =>
  */
 export const S104_MAX_TIMES = 1000;
 
+/**
+ * The longest time read: a time to the nanosecond with an offset is 35 characters. Longer strings
+ * are not times here, and are not scanned.
+ */
+const MAX_TIME_LENGTH = 40;
+
+/**
+ * The most distinct time strings one answer is read for: an instant may be spelled several ways
+ * (`Z`, `+00:00`, fractions), so this is a few spellings of each of `S104_MAX_TIMES` instants.
+ */
+const MAX_TIME_STRINGS = 4 * S104_MAX_TIMES;
+
 /** An ISO 8601 UTC or offset time: `Date.parse` alone takes 30 February as 2 March. */
 const ISO_TIME =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** The epoch ms of an ISO 8601 time; undefined for anything else, a date that is none included. */
 export function timeOf(v: unknown): number | undefined {
-  const m = typeof v === "string" ? ISO_TIME.exec(v) : null;
+  const m = typeof v === "string" && v.length <= MAX_TIME_LENGTH ? ISO_TIME.exec(v) : null;
   if (!m) {
     return undefined;
   }
@@ -54,23 +66,41 @@ export function oversized(
   return undefined;
 }
 
-/** Reads each distinct time once; past `S104_MAX_TIMES` of them it reads none and is `over`. */
-export function timeReader(): { read: (v: unknown) => number | undefined; over: boolean } {
+/**
+ * Reads each distinct time string once (`parse`), at most `MAX_TIME_STRINGS` of them, and counts
+ * the distinct instants of the points it is given (`count`); past either bound it is `over`, with
+ * why, and reads nothing more.
+ */
+export interface TimeReader {
+  parse: (v: unknown) => number | undefined;
+  count: (times: readonly number[]) => void;
+  over?: string;
+}
+
+export function timeReader(): TimeReader {
   const seen = new Map<string, number | undefined>();
-  const r = {
-    over: false,
-    read: (v: unknown): number | undefined => {
-      if (typeof v !== "string" || r.over) {
+  const instants = new Set<number>();
+  const r: TimeReader = {
+    parse: (v) => {
+      if (typeof v !== "string" || r.over !== undefined) {
         return undefined;
       }
       if (!seen.has(v)) {
-        if (seen.size >= S104_MAX_TIMES) {
-          r.over = true;
+        if (seen.size >= MAX_TIME_STRINGS) {
+          r.over = `the S-104 answer spells its times over ${MAX_TIME_STRINGS} ways`;
           return undefined;
         }
         seen.set(v, timeOf(v));
       }
       return seen.get(v);
+    },
+    count: (times) => {
+      for (const t of times) {
+        instants.add(t);
+      }
+      if (instants.size > S104_MAX_TIMES) {
+        r.over = `the S-104 answer holds over ${S104_MAX_TIMES} distinct times`;
+      }
     }
   };
   return r;

@@ -1,7 +1,8 @@
 import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { ageOf } from "../foundation/time";
-import { oversized, record, S104_MAX_TIMES, timeOf, timeReader } from "./s104-read";
+import type { TimeReader } from "./s104-read";
+import { oversized, record, timeOf, timeReader } from "./s104-read";
 import type { LevelReach, LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
 
 export { S104_MAX_TIMES } from "./s104-read";
@@ -163,36 +164,42 @@ function sourcesOf(list: readonly unknown[]): Map<string, S104SourceInfo | strin
   return out;
 }
 
+/** A point's values in time order; only a point that has some counts its times (`TimeReader`). */
 function valuesOf(
   times: unknown,
   heights: unknown,
-  time: (v: unknown) => number | undefined
+  time: TimeReader
 ): [number, number | null][] | undefined {
   if (!Array.isArray(times) || !Array.isArray(heights) || times.length !== heights.length) {
     return undefined;
   }
+  if (heights.some((h) => h !== null && finiteNumber(h) === undefined)) {
+    return undefined;
+  }
   const out: [number, number | null][] = [];
   for (let i = 0; i < times.length; i++) {
-    const t = time(times[i]);
-    const h = heights[i] === null ? null : finiteNumber(heights[i]);
-    if (t === undefined || h === undefined) {
+    const t = time.parse(times[i]);
+    if (t === undefined) {
       return undefined;
     }
-    out.push([t, h]);
+    out.push([t, heights[i] as number | null]);
   }
   out.sort((a, b) => a[0] - b[0]);
   // Two values at one time leave the level there undecided, a gap's included.
-  return out.every((v, i) => i === 0 || v[0] !== (out[i - 1] as [number, number | null])[0])
-    ? out
-    : undefined;
+  if (out.some((v, i) => i > 0 && v[0] === (out[i - 1] as [number, number | null])[0])) {
+    return undefined;
+  }
+  time.count(out.map((v) => v[0]));
+  return out;
 }
 
 /**
  * The answer `raw` of another plugin to the points `asked`, checked: it is that plugin's data, so
  * anything that does not have the shape asked for is no level, never a guess. A string says why
  * the whole answer is unusable. It is read on the server's thread, so its size is bounded before
- * its content is read: a source per point at most, `S104_MAX_TIMES` times per point, and each
- * distinct time read once, the answer refused as soon as there are more than `S104_MAX_TIMES`.
+ * its content is read: a source per point at most, `S104_MAX_TIMES` times per point, a time at most
+ * 40 characters, each distinct time string read once, a few spellings per instant at most, and no
+ * more than `S104_MAX_TIMES` distinct instants over the points that have values.
  */
 export function parseS104Answer(
   raw: unknown,
@@ -233,20 +240,14 @@ export function parseS104Answer(
     if (!source) {
       return `the S-104 answer names source ${String(id)} without describing it`;
     }
-    const values = valuesOf(o.times, o.heights, time.read);
+    const values = valuesOf(o.times, o.heights, time);
     if (!values) {
       return `the S-104 series of source ${source.id} does not pair one height with each time`;
     }
     return { at: asked[i] as LonLat, source, values };
   });
-  if (time.over) {
-    return `the S-104 answer holds over ${S104_MAX_TIMES} distinct times`;
-  }
-  const times = new Set(
-    points.flatMap((p) => (typeof p === "string" ? [] : p.values.map((v) => v[0])))
-  );
-  if (times.size > S104_MAX_TIMES) {
-    return `the S-104 answer holds ${times.size} distinct times, over ${S104_MAX_TIMES}`;
+  if (time.over !== undefined) {
+    return time.over;
   }
   return {
     fetchedAt,
@@ -257,12 +258,12 @@ export function parseS104Answer(
 }
 
 /**
- * The time in [from, to] the series is lowest at, among `from`, `to` and its values between; `from`
+ * The time from `from` on the series is lowest at, among `from` and its values after it; `from`
  * when it has none there.
  */
-function lowestAt(values: readonly [number, number | null][], from: number, to: number): number {
+function lowestAt(values: readonly [number, number | null][], from: number): number {
   let best: [number, number] | undefined;
-  const times = [from, ...values.map(([t]) => t).filter((t) => t > from && t < to), to];
+  const times = [from, ...values.map(([t]) => t).filter((t) => t > from)];
   for (const t of times) {
     const h = interpolate(values, t);
     if (h !== undefined && (best === undefined || h < best[1])) {
@@ -311,7 +312,7 @@ export interface S104State {
   error?: string;
   /**
    * Why the latest answer refused the point, and the time the series held is read at for the
-   * fallback's floor: that of its lowest level from its fetch to the first refusal.
+   * fallback's floor: that of its lowest level from its fetch on.
    */
   refused?: { reason: string; at: number };
   fetches: number;
@@ -364,8 +365,9 @@ export class S104Provider implements WaterLevelProvider {
    * refuses (no source covers it, or its part cannot be read) is no longer served the series held
    * before: the source's latest word is that it has no level there, so the level falls back,
    * marked, as a point FMI refuses does. The series stays as the fallback's floor
-   * (`lastLevel`): its lowest level from its fetch to the first refusal, so a fallback is never
-   * above a level it served, on a falling tide or across a gap too. An ask that fails is `fail`.
+   * (`lastLevel`): its lowest level from its fetch on, any time a look-ahead may have been served,
+   * so a fallback is never above a level it served, on a falling tide or across a gap too. An ask
+   * that fails is `fail`.
    */
   take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
     if (typeof point === "string") {
@@ -375,9 +377,7 @@ export class S104Provider implements WaterLevelProvider {
         }
         this.refused = {
           reason: point,
-          at:
-            this.refused?.at ??
-            lowestAt(this.held.series.values, this.held.fetchedAt, answer.fetchedAt)
+          at: this.refused?.at ?? lowestAt(this.held.series.values, this.held.fetchedAt)
         };
       }
       this.error = point;
