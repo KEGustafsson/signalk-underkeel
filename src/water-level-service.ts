@@ -310,7 +310,12 @@ export class WaterLevelService {
     const points = areaPoints(region, S104_LATTICE.rowDeg, S104_LATTICE.maxPoints);
     const sources = (points ?? []).map(() => new S104Provider(this.config.waterLevel.s104Sigma));
     if (points && !this.stopped) {
-      await this.askS104(sources, points, now, { signal, datum: sharedDatum(this.usesOf(cells)) });
+      await this.askS104(sources, points, now, {
+        signal,
+        datum: sharedDatum(this.usesOf(cells)),
+        // The region's level is taken at every position in it, up to a cell's corner.
+        nodeMax: S104_REACH_METRES - S104_LATTICE.radiusMetres
+      });
     }
     const why =
       points === undefined

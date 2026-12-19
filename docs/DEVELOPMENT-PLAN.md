@@ -1151,11 +1151,14 @@ and `h = 0` would then assume more water than was last observed.
     asked as before. `verticalDatum` asks the level on the one datum all the charts in use are on
     (the vessel's index, or a planning box's cells), when that is one the offer can name (23 LAT,
     12 MLLW, 3 MSL): a level on any other datum applies to none of them. `signal` is aborted when
-    the ask is given up (it times out, the plugin stops, the plan is cancelled), so the other
+    the ask is given up (it times out, the plugin stops, the plan is cancelled, the offer is
+    replaced, at once), so the other
     plugin stops its work. A point's `node` is the grid node its heights are read at: a level is
     served only within 10 km of it, so its reach from the point asked is 10 km less the node's
     distance, and a node more than 5 km from the point (half the reach, where the vessel is asked
-    again) gives the point no level, with that reason. A source served through a separation grid
+    again) gives the point no level, with that reason. A planned region's level is taken at every
+    position in it, up to 8 km from a lattice point (`S104_LATTICE.radiusMetres`), so there its
+    node may be at most 2 km away, and a point past that leaves the region on the fallback, marked. A source served through a separation grid
     (`via`) adds 0.1 m to σ in quadrature, until its datums are checked against gauges
     (`datumValidated`, signalk-router-data#56). None of these lowers P(UKC < 0): the datum only
     picks which level comes, and the node and the conversion only narrow the reach or widen σ.

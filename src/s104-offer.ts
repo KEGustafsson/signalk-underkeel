@@ -106,10 +106,12 @@ let offers: S104Offer[] = [];
 let watched = false;
 
 /**
- * Ends the local waits of asks under way (`withTimeout`): `watchS104`'s stop clears their timers
- * at once. A call already made in the other plugin still counts as running (`running`).
+ * Ends the local waits of asks under way (`withTimeout`), by the offer they wait on: `watchS104`'s
+ * stop ends them all at once, and an offer it no longer follows ends its own, so the call there is
+ * told to stop without waiting out its timeout. A call already made in the other plugin still
+ * counts as running (`running`).
  */
-const waits = new Set<() => void>();
+const waits = new Map<(why: string) => void, object>();
 
 /**
  * Whether `offer` is still the one followed: a call is not made to, nor an answer taken from, an
@@ -146,6 +148,11 @@ export function watchS104(app: PropertyValues): () => void {
       }
     }
     offers = [...latest.values()].filter(isOffer);
+    waits.forEach((offer, end) => {
+      if (!offers.includes(offer)) {
+        end(REPLACED);
+      }
+    });
   });
   watched = true;
   return () => {
@@ -153,22 +160,23 @@ export function watchS104(app: PropertyValues): () => void {
     offers = [];
     watched = false;
     generation++;
-    waits.forEach((end) => end());
+    waits.forEach((_, end) => end(STOPPED));
     waits.clear();
   };
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+/** `p`, or a rejection after `ms`, or as soon as the wait on `offer` is ended (`waits`). */
+function withTimeout<T>(p: Promise<T>, ms: number, offer: object): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let end = (): void => undefined;
+  let end = (_why: string): void => undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`no answer in ${ms / 1000} s`)), ms);
-    end = () => {
+    end = (why) => {
       clearTimeout(timer);
-      reject(new Error(STOPPED));
+      reject(new Error(why));
     };
   });
-  waits.add(end);
+  waits.set(end, offer);
   return Promise.race([p, late]).finally(() => {
     clearTimeout(timer);
     waits.delete(end);
@@ -227,7 +235,7 @@ async function claimed(
     const r = running.get(offer);
     const free = !r || mono() - r.began >= ASK_ABANDON_MS;
     if (free && !first && t.first > 0) {
-      const turned = await withTimeout(t.next, Math.max(0, deadline - mono())).then(
+      const turned = await withTimeout(t.next, Math.max(0, deadline - mono()), offer).then(
         () => true,
         () => false
       );
@@ -263,10 +271,10 @@ async function claimed(
           running.delete(offer);
         }
       });
-      return withTimeout(result, ASK_TIMEOUT_MS);
+      return withTimeout(result, ASK_TIMEOUT_MS, offer);
     }
     const left = deadline - mono();
-    const done = await withTimeout((r as Running).settled, Math.max(0, left)).then(
+    const done = await withTimeout((r as Running).settled, Math.max(0, left), offer).then(
       () => true,
       () => false
     );
@@ -316,7 +324,7 @@ export function clientOf(
     end: number,
     ask: S104Ask = {}
   ): Promise<S104Answer> => {
-    const { signal, first, datum } = ask;
+    const { signal, first, datum, nodeMax } = ask;
     const refused = (): string | undefined =>
       generation !== made || signal?.aborted === true
         ? STOPPED
@@ -357,7 +365,7 @@ export function clientOf(
     if (late !== undefined) {
       throw new Error(late);
     }
-    const answer = parseS104Answer(raw, points, now());
+    const answer = parseS104Answer(raw, points, now(), nodeMax);
     if (typeof answer === "string") {
       throw new Error(answer);
     }

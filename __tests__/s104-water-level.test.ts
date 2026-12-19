@@ -1,5 +1,6 @@
 import { parseConfig } from "../src/config";
 import type { LonLat } from "../src/foundation/geo";
+import { project } from "../src/foundation/geo";
 import type { FetchLike } from "../src/model/fmi";
 import { levelOf } from "../src/model/level-plan";
 import { S104_LATTICE } from "../src/model/s104";
@@ -31,7 +32,13 @@ const index = (sdat: number): ChartIndex =>
  * with `takes`, it announces those `s104Levels` options.
  */
 function offer(
-  opts: { datum?: number | null; noWest?: number; apiVersion?: number; takes?: string[] } = {}
+  opts: {
+    datum?: number | null;
+    noWest?: number;
+    apiVersion?: number;
+    takes?: string[];
+    nodeEast?: number;
+  } = {}
 ) {
   const calls: {
     points: [number, number][];
@@ -66,7 +73,13 @@ function offer(
         points: points.map((p) =>
           opts.noWest !== undefined && p[0] < opts.noWest
             ? { at: p, source: null, times: [], heights: [] }
-            : { at: p, source: "ibi", times, heights }
+            : {
+                at: p,
+                ...(opts.nodeEast !== undefined && { node: project(p, 90, opts.nodeEast) }),
+                source: "ibi",
+                times,
+                heights
+              }
         )
       });
     }
@@ -216,6 +229,34 @@ describe("the tidalCurrentsS100 offer", () => {
       await expect(asked).rejects.toThrow(/offer was replaced while it was asked/);
       await expect(queued).rejects.toThrow(/offer was replaced/);
       expect(settle).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  test("tells a call on an offer replaced to stop at once, not after its timeout", async () => {
+    let cb: ((h: ({ setter?: string; value: unknown } | undefined)[]) => void) | undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    const signals: AbortSignal[] = [];
+    const hung = {
+      capabilities: { s104Levels: { opts: ["signal"] } },
+      s104Levels: (_p: unknown, _s: string, _e: string, o: { signal: AbortSignal }) => {
+        signals.push(o.signal);
+        return new Promise(() => undefined);
+      }
+    };
+    try {
+      cb?.([{ setter: "tc", value: hung }]);
+      const client = s104Client();
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      const asked = client([BREST], NOW, NOW);
+      await new Promise((r) => setImmediate(r));
+      expect(signals.map((x) => x.aborted)).toEqual([false]);
+      cb?.([{ setter: "tc", value: offer().value }]);
+      await expect(asked).rejects.toThrow(/offer was replaced while it was asked/);
+      expect(signals.map((x) => x.aborted)).toEqual([true]);
     } finally {
       stop();
     }
@@ -455,6 +496,20 @@ describe("the S-104 water-level source", () => {
     expect(o.calls[1]?.opts).toEqual({ verticalDatum: 3 });
     await s.area(region, NOW, undefined, [cell("FR5MSL01", 3), cell("FR5LAT01", LAT)]);
     expect(o.calls[2]).toMatchObject({ args: 3 });
+  });
+
+  test("takes a grid node up to half the reach for the vessel, less a cell for a region", async () => {
+    const region: [number, number, number, number] = [-4.7, 48.25, -4.4, 48.45];
+    const far = service(offer({ nodeEast: 3000 }).value);
+    far.refresh(BREST, NOW);
+    await settle();
+    expect(far.now(BREST, NOW).degraded).toBeUndefined();
+    const levels = await far.area(region, NOW);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(
+      /read at a grid node \d+ m from it, over 2000 m/
+    );
+    const near = await service(offer({ nodeEast: 1500 }).value).area(region, NOW);
+    expect(near?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
   });
 
   test("takes the configured least σ", async () => {

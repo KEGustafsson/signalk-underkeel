@@ -1,3 +1,5 @@
+import type { LonLat } from "../foundation/geo";
+
 /**
  * Reading an S-104 answer (`s104.ts`) on the server's thread: its times, checked, and the bounds
  * on its size, applied before its content is read.
@@ -7,6 +9,23 @@ export const record = (v: unknown): Record<string, unknown> | undefined =>
   typeof v === "object" && v !== null && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : undefined;
+
+export const finiteNumber = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
+/** Whether the answer states `v` at all: absent and null say nothing. */
+export const stated = (v: unknown): boolean => v !== undefined && v !== null;
+
+/** `[lon, lat]` in degrees within their ranges, or undefined. */
+export function lonLatOf(v: unknown): LonLat | undefined {
+  if (!Array.isArray(v) || v.length !== 2) {
+    return undefined;
+  }
+  const [lon, lat] = v.map(finiteNumber);
+  return lon !== undefined && lat !== undefined && Math.abs(lon) <= 180 && Math.abs(lat) <= 90
+    ? [lon, lat]
+    : undefined;
+}
 
 /**
  * The most distinct times one answer may hold over all its points. A planned region's level is

@@ -2,7 +2,7 @@ import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { ageOf } from "../foundation/time";
 import type { TimeReader } from "./s104-read";
-import { oversized, record, timeOf, timeReader } from "./s104-read";
+import { finiteNumber, lonLatOf, oversized, record, stated, timeOf, timeReader } from "./s104-read";
 import type { LevelReach, LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
 
 export { S104_MAX_TIMES } from "./s104-read";
@@ -100,6 +100,8 @@ export interface S104Ask {
   signal?: AbortSignal;
   first?: boolean;
   datum?: number;
+  /** The farthest a point's grid node may be from it; `S104_NODE_MAX_METRES` when unset. */
+  nodeMax?: number;
 }
 
 /** Asks the levels at `points` over [start, end] (epoch ms). */
@@ -110,11 +112,6 @@ export type S104Client = (
   ask?: S104Ask
 ) => Promise<S104Answer>;
 
-const finiteNumber = (v: unknown): number | undefined =>
-  typeof v === "number" && Number.isFinite(v) ? v : undefined;
-
-const stated = (v: unknown): boolean => v !== undefined && v !== null;
-
 /**
  * How far the place an answer states for a point may be from the point asked: a provider may
  * answer from its nearest grid node. A series is kept at the point asked, so this comes out of
@@ -122,21 +119,11 @@ const stated = (v: unknown): boolean => v !== undefined && v !== null;
  */
 export const S104_AT_TOLERANCE_METRES = 1000;
 
-function lonLatOf(v: unknown): LonLat | undefined {
-  if (!Array.isArray(v) || v.length !== 2) {
-    return undefined;
-  }
-  const [lon, lat] = v.map(finiteNumber);
-  return lon !== undefined && lat !== undefined && Math.abs(lon) <= 180 && Math.abs(lat) <= 90
-    ? [lon, lat]
-    : undefined;
-}
-
 /**
  * Metres from the point asked to the grid node its heights are read at, or why the level cannot
- * be used: a node that is not a place, or one beyond `S104_NODE_MAX_METRES`.
+ * be used: a node that is not a place, or one beyond `max`.
  */
-function nodeOff(node: unknown, at: LonLat): number | string {
+function nodeOff(node: unknown, at: LonLat, max: number): number | string {
   if (node === undefined || node === null) {
     return 0;
   }
@@ -145,8 +132,8 @@ function nodeOff(node: unknown, at: LonLat): number | string {
     return "the S-104 answer gives the point a grid node that is not [lon, lat]";
   }
   const off = haversine(place, at);
-  return off > S104_NODE_MAX_METRES
-    ? `the S-104 level for the point is read at a grid node ${Math.round(off)} m from it, over ${S104_NODE_MAX_METRES} m`
+  return off > max
+    ? `the S-104 level for the point is read at a grid node ${Math.round(off)} m from it, over ${max} m`
     : off;
 }
 
@@ -270,7 +257,8 @@ function valuesOf(
 export function parseS104Answer(
   raw: unknown,
   asked: readonly LonLat[],
-  fetchedAt: number
+  fetchedAt: number,
+  nodeMax = S104_NODE_MAX_METRES
 ): S104Answer | string {
   const a = record(raw);
   if (!a || !Array.isArray(a.points) || !Array.isArray(a.sources)) {
@@ -299,7 +287,7 @@ export function parseS104Answer(
     if (misplaced) {
       return misplaced;
     }
-    const off = nodeOff(o.node, asked[i] as LonLat);
+    const off = nodeOff(o.node, asked[i] as LonLat, nodeMax);
     if (typeof off === "string") {
       return off;
     }
@@ -561,8 +549,10 @@ export class S104Provider implements WaterLevelProvider {
 }
 
 /**
- * The lattice a planned region asks S-104 at (`areaPoints`): rows 0.1° (11 km) high, so no
- * position in a cell is more than about 8 km from its centre, inside `S104_REACH_METRES`. Its
- * points all go in one request, so a region may ask many more of them than of FMI.
+ * The lattice a planned region asks S-104 at (`areaPoints`): rows 0.1° (11 km) high and cells
+ * about as wide, so no position in a cell is more than `radiusMetres` from its centre (half the
+ * diagonal, 7.9 km, rounded up), inside `S104_REACH_METRES`. Its points all go in one request,
+ * so a region may ask many more of them than of FMI. A region's level is taken for every position
+ * in it, so a point's grid node may be at most the reach less this from it (`S104Ask.nodeMax`).
  */
-export const S104_LATTICE = { rowDeg: 0.1, maxPoints: 400 } as const;
+export const S104_LATTICE = { rowDeg: 0.1, maxPoints: 400, radiusMetres: 8000 } as const;
