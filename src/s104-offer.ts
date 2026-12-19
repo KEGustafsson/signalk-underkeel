@@ -43,6 +43,13 @@ interface Running {
 const running = new WeakMap<object, Running>();
 
 /**
+ * The idle call on each offer that gave way and has not settled: the offer was told to stop it,
+ * but may still be at it. No idle call is made beside it, so at most one call given way runs
+ * beside the one holding the offer.
+ */
+const displaced = new WeakMap<object, Running>();
+
+/**
  * The vessel's asks waiting on an offer, which go before a planned region's: `next` settles when
  * the count changes or a call takes the offer, so a region's ask waiting its turn looks again.
  */
@@ -209,12 +216,14 @@ function withTimeout<T>(p: Promise<T>, ms: number, offer: object): Promise<T> {
 }
 
 /**
- * Whether a call holds `offer`: one running, not yet abandoned. A call past `ASK_ABANDON_MS` no
- * longer holds it for any ask (`claimed`), so an idle one may call then too, unless asks wait.
+ * Whether `offer` is busy for an idle ask: a call runs there, or an idle one that gave way has not
+ * settled, not yet abandoned. A call past `ASK_ABANDON_MS` no longer holds it for any ask
+ * (`claimed`), so an idle one may call then too, unless asks wait.
  */
 function busy(offer: object, mono: () => number): boolean {
-  const r = running.get(offer);
-  return r !== undefined && mono() - r.began < ASK_ABANDON_MS;
+  const holds = (r: Running | undefined): boolean =>
+    r !== undefined && mono() - r.began < ASK_ABANDON_MS;
+  return holds(running.get(offer)) || holds(displaced.get(offer));
 }
 
 /** How an ask takes its turn on the offer (`callAlone`). */
@@ -235,7 +244,8 @@ interface Turn {
  * before any planned region's waiting, so plans prepared one after another cannot keep the
  * vessel's level from its refresh. An `idle` ask never waits: it rejects with `S104Busy` where it
  * would, and its call, once made, gives way to an ask that comes to wait for it: the offer is
- * told to stop the call (`stop`), then freed, and the ask rejects with `S104Busy`. A call given up
+ * told to stop the call (`stop`), then freed, and the ask rejects with `S104Busy`; no idle call is
+ * made until it settles (`displaced`). A call given up
  * on gives way no more.
  */
 async function callAlone(
@@ -371,6 +381,7 @@ function start(
           // Told to stop before the offer is free, so the next call never meets it running.
           turn.how.stop?.();
           free();
+          displaced.set(offer, mine);
           reject(new S104Busy("the S-104 call gave way to another ask"));
         };
       })
@@ -378,7 +389,12 @@ function start(
   }
   running.set(offer, mine);
   turn.leave();
-  void mine.settled.then(free);
+  void mine.settled.then(() => {
+    free();
+    if (displaced.get(offer) === mine) {
+      displaced.delete(offer);
+    }
+  });
   return withTimeout(answer, ASK_TIMEOUT_MS, offer).catch((e: unknown) => {
     // Given up on (timed out or stopped), it gives way no more: it counts as any call does until
     // it settles or is abandoned.

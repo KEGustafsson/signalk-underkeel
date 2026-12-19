@@ -379,7 +379,7 @@ export class WaterLevelService {
       // The region's level is taken at every position in it, up to a cell's corner.
       nodeMax: S104_REACH_METRES - S104_LATTICE.radiusMetres
     };
-    // An ask its offer's replacement ended is made once more, of the offer that replaced it.
+    // Ended only because another offer took over, not refused: the one that did is asked once.
     for (let tries = 0; points && tries < 2 && !this.stopped; tries++) {
       if ((await this.askS104(sources, points, now, ask)) !== "replaced") {
         break;

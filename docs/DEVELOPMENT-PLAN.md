@@ -1187,27 +1187,28 @@ and `h = 0` would then assume more water than was last observed.
     after it (as a failed FMI fetch), so a transient failure does not wait for the interval and a
     lasting one is not asked every 10 s. An ask for a change alone is made only when the offer is
     free and no other ask waits on it, and its call gives way to an ask that comes to wait: the
-    offer is told to stop it before it is freed, and the change stays due; where the ask that came
-    is the vessel's own, due, that ask carries the change, which stays due if it fails too. A due
-    ask of the vessel's is not held back by a call for a change alone under way. A call for a change
-    alone given up on (timed out, or its ask stopped) gives way no more: it counts until it settles
-    or is abandoned, as any call, and then holds back the asks that come, a planned region's and the
-    vessel's, as any call does. So, until it is given up on, it costs a planned region none of its
-    wait, whenever the region comes. Only an offer that takes a `signal` can be told so; another
-    gets no such ask, and its changes wait for the interval. An ask for a change alone leaves the
-    clock of the interval, the move and the age, answered or not: its answer is for where the vessel
-    was, so it puts off no ask those make due. Until the new answer the vessel keeps the level it
-    holds, which was a valid answer when given. The change's box is not used: one point is asked, so
-    any water-level change re-asks it. Asks, and their answers, go only to and from the offer the
-    levels are asked of now: when another, listed earlier, starts offering them, the asks under way
-    on the former one end, and an answer from it that came just before is not taken, so two offers
-    never write the same levels. A planned region's ask so ended is made once more, of the offer
-    that replaced it; the vessel's is asked again as after a change, 10 s after it settled. An offer
-    without change events, or one that cannot be subscribed to, is asked on the interval as before;
-    callbacks made while subscribing do not count, as the levels are asked anyway once another offer
-    serves them. A subscription the other plugin fails to end is ignored from then on, even if that
-    offer is followed again. A planned region keeps the levels of its preparation; re-preparing it
-    on a change is a follow-up.
+    offer is told to stop it before it is freed, no call for a change alone is made until it
+    settles, so at most one such call runs beside the one holding the offer, and the change stays
+    due; where the ask that came is the vessel's own, due, that ask carries the change, which stays
+    due if it fails too. A due ask of the vessel's is not held back by a call for a change alone
+    under way. A call for a change alone given up on (timed out, or its ask stopped) gives way no
+    more: it counts until it settles or is abandoned, as any call, and then holds back the asks that
+    come, a planned region's and the vessel's, as any call does. So, until it is given up on, it
+    costs a planned region none of its wait, whenever the region comes. Only an offer that takes a
+    `signal` can be told so; another gets no such ask, and its changes wait for the interval. An ask
+    for a change alone leaves the clock of the interval, the move and the age, answered or not: its
+    answer is for where the vessel was, so it puts off no ask those make due. Until the new answer
+    the vessel keeps the level it holds, which was a valid answer when given. The change's box is
+    not used: one point is asked, so any water-level change re-asks it. Asks, and their answers, go
+    only to and from the offer the levels are asked of now: when another, listed earlier, starts
+    offering them, the asks under way on the former one end, and an answer from it that came just
+    before is not taken, so two offers never write the same levels. A planned region's ask so ended
+    is made once more, of the offer that replaced it; the vessel's is asked again as after a change,
+    10 s after it settled. An offer without change events, or one that cannot be subscribed to, is
+    asked on the interval as before; callbacks made while subscribing do not count, as the levels
+    are asked anyway once another offer serves them. A subscription the other plugin fails to end is
+    ignored from then on, even if that offer is followed again. A planned region keeps the levels of
+    its preparation; re-preparing it on a change is a follow-up.
   - **Not yet.** An offer without `s104Levels` serves no level, and the status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
     `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges
     and a datum separation (MSL→LAT) on underkeel's side are follow-ups; signalk-router-data

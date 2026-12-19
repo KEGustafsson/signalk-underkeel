@@ -712,6 +712,39 @@ describe("the tidalCurrentsS100 offer", () => {
     ]);
   });
 
+  test("makes no idle call while one that gave way has not settled", async () => {
+    const o = offer({ takes: ["signal"] });
+    let release = (): void => undefined;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        const answer = o.value.s104Levels(...args);
+        return o.calls.length === 1 ? new Promise((r) => (release = () => r(answer))) : answer;
+      }
+    };
+    const client = clientOf([value], () => NOW);
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const idleAsk = (): Promise<string> =>
+      client([BREST], NOW, NOW + HOUR, { idle: true }).then(
+        () => "answered",
+        (e: unknown) => (e instanceof S104Busy ? "busy" : String(e))
+      );
+    const first = idleAsk();
+    await settle();
+    await client([BREST, [-4.4, 48.4]], NOW, NOW + HOUR);
+    const beside = await idleAsk();
+    release();
+    await settle();
+    expect([await first, beside, await idleAsk(), o.calls.length]).toEqual([
+      "busy",
+      "busy",
+      "answered",
+      3
+    ]);
+  });
+
   test("makes no idle call that gave way in the same turn as it was asked", async () => {
     const o = offer({ takes: ["signal"] });
     const client = clientOf([o.value], () => NOW);
