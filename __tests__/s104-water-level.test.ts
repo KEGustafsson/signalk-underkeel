@@ -553,6 +553,75 @@ describe("the tidalCurrentsS100 offer", () => {
     expect([listeners.length, ...seen]).toEqual([2, 0, 1]);
   });
 
+  test("counts a change event whose fields throw when read", () => {
+    let listener: (event: unknown) => void = () => undefined;
+    const value = {
+      ...offer().value,
+      onChange(l: (event: unknown) => void) {
+        listener = l;
+        return () => undefined;
+      }
+    };
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    let told = 0;
+    const off = onS104Change(() => told++);
+    try {
+      cb([{ setter: "tc", value }]);
+      const before = told;
+      listener({
+        get changes(): unknown {
+          throw new Error("unreadable");
+        }
+      });
+      listener({ changes: [{ quantity: "current" }] });
+      expect(told - before).toBe(1);
+    } finally {
+      off();
+      stop();
+    }
+  });
+
+  test("takes no answer from an offer another has taken the levels from, still listed", async () => {
+    const a = offer();
+    let release = (): void => undefined;
+    const held = {
+      ...a.value,
+      s104Levels(...args: Parameters<typeof a.value.s104Levels>) {
+        const answer = a.value.s104Levels(...args);
+        return new Promise((r) => (release = () => r(answer)));
+      }
+    };
+    const b = offer();
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    try {
+      cb([
+        { setter: "early", value: { apiVersion: 1 } },
+        { setter: "late", value: held }
+      ]);
+      const client = s104Client();
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      const asked = client([BREST], NOW, NOW + HOUR).then(
+        () => "answered",
+        (e: unknown) => String(e)
+      );
+      await settle();
+      // The earlier setter now offers levels: they are asked of it, and the other's answer is not taken.
+      cb([
+        { setter: "early", value: b.value },
+        { setter: "late", value: held }
+      ]);
+      release();
+      expect(await asked).toMatch(/replaced/);
+      expect(typeof s104Client()).toBe("function");
+    } finally {
+      stop();
+    }
+  });
+
   test("still asks an offer whose change events cannot be followed, and counts none of them", async () => {
     type Listener = (event: unknown) => void;
     const kept: Listener[] = [];

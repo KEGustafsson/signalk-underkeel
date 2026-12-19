@@ -49,9 +49,18 @@ export function onS104Change(listener: () => void): () => void {
 
 /**
  * Whether a change event may touch the water levels: a restart, or a change of an entry that is
- * not a current. An event that cannot be read counts, as does an entry with no quantity.
+ * not a current. An event that cannot be read counts, as does an entry with no quantity, and one
+ * whose fields throw when read.
  */
 function touchesLevels(event: unknown): boolean {
+  try {
+    return readsAsLevels(event);
+  } catch {
+    return true;
+  }
+}
+
+function readsAsLevels(event: unknown): boolean {
   if (!isObject(event)) {
     return true;
   }

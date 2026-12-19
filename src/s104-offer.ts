@@ -132,10 +132,11 @@ let watched = false;
 const waits = new Map<(why: string) => void, object>();
 
 /**
- * Whether `offer` is still the one followed: a call is not made to, nor an answer taken from, an
- * offer its plugin has replaced since the ask began.
+ * Whether `offer` is still the one the levels are asked of: a call is not made to, nor an answer
+ * taken from, an offer its plugin has replaced since the ask began, nor one another offer has
+ * taken the levels from, still listed or not. Two offers' answers never write the same levels.
  */
-const followed = (offer: S104Offer): boolean => !watched || offers.includes(offer);
+const followed = (offer: S104Offer): boolean => !watched || offers.find(hasLevels) === offer;
 
 const isOffer = (v: unknown): v is S104Offer => typeof v === "object" && v !== null;
 
@@ -170,7 +171,7 @@ export function watchS104(app: PropertyValues): () => void {
     }
     offers = [...latest.values()].filter(isOffer);
     waits.forEach((offer, end) => {
-      if (!offers.includes(offer)) {
+      if (!followed(offer)) {
         end(REPLACED);
       }
     });

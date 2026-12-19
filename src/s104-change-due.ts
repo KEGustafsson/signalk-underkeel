@@ -23,6 +23,8 @@ export class S104ChangeDue {
   private settled = -Infinity;
   /** Counts the due asks: one begun since a change's ask covers that change. */
   private dueAsks = 0;
+  /** Whether the change's ask under way took a change: a due ask begun meanwhile carries it. */
+  private carried = false;
 
   /** `retryMs` spaces the asks of a change while they fail. */
   constructor(private readonly retryMs: number) {}
@@ -31,7 +33,10 @@ export class S104ChangeDue {
     this.changed = true;
   }
 
-  /** Whether a change's ask is due at `mono`. */
+  /**
+   * Spaced from when the last ask settled, not from when it began: an ask may wait on the offer
+   * for its call, and the spacing is meant between the offer's calls.
+   */
   ready(mono: number): boolean {
     return this.changed && mono - this.settled >= this.wait;
   }
@@ -43,12 +48,21 @@ export class S104ChangeDue {
    * call, so the change is asked again as soon as any is, and a failed ask `retryMs` after it.
    */
   begin(due: boolean): (outcome: S104Outcome, mono: number) => void {
-    const pending = this.changed;
+    // A due ask takes the change a change's ask under way took, so it stays due if both fail.
+    const pending = this.changed || (due && this.carried);
     this.changed = false;
+    if (due) {
+      this.carried = false;
+    } else {
+      this.carried = pending;
+    }
     const epoch = due ? ++this.dueAsks : this.dueAsks;
     return (outcome, mono) => {
       this.settled = mono;
       this.wait = outcome === "failed" ? this.retryMs : S104_CHANGE_MIN_MS;
+      if (!due && this.dueAsks === epoch) {
+        this.carried = false;
+      }
       this.changed ||= pending && outcome !== "answered" && this.dueAsks === epoch;
     };
   }
