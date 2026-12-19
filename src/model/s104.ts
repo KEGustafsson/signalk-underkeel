@@ -303,10 +303,10 @@ function interpolate(values: readonly [number, number | null][], t: number): num
   if (h0 === null || h1 === null || t1 === t0) {
     return undefined;
   }
-  // A weighted mean of the two, never beyond either: `h1 - h0` of heights near the largest number
-  // is Infinity, and a level that is not finite is none.
+  // A weighted mean of the two, held between them against rounding: `h1 - h0` of heights near the
+  // largest number is Infinity, and a level that is not finite is none.
   const f = (t - t0) / (t1 - t0);
-  const h = h0 * (1 - f) + h1 * f;
+  const h = Math.min(Math.max(h0 * (1 - f) + h1 * f, Math.min(h0, h1)), Math.max(h0, h1));
   return Number.isFinite(h) ? h : undefined;
 }
 

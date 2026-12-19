@@ -325,10 +325,12 @@ describe("the S-104 level at a point", () => {
     expect(p.levelAt(near, NOW)?.h).toBe(1);
   });
 
-  test("is finite between heights of opposite sign near the largest number", () => {
+  test("is finite between heights near the largest number, and never beyond the two", () => {
     const p = provider(series((k) => (k === 0 ? Number.MAX_VALUE : -Number.MAX_VALUE)));
     expect(p.levelAt(BREST, NOW + 0.5 * HOUR)?.h).toBeCloseTo(0);
     expect(p.levelAt(BREST, NOW - 0.5 * HOUR)?.h).toBeCloseTo(0);
+    const level = provider(series(() => -0.3));
+    expect(level.levelAt(BREST, NOW + 12)?.h).toBe(-0.3);
   });
 
   test("takes the source's own σ, else the default for its kind, never under the setting", () => {
