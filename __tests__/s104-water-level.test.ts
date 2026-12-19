@@ -1280,6 +1280,18 @@ describe("the S-104 water-level source", () => {
     }
   });
 
+  test("asks a region once of an offer whose own error reads as a replacement", async () => {
+    let calls = 0;
+    const s = service({
+      s104Levels: () => {
+        calls++;
+        return Promise.reject(new Error(S104_REPLACED));
+      }
+    });
+    const low = (await s.area([-4.7, 48.25, -4.4, 48.45], NOW))?.over(NOW, NOW + HOUR, NOW);
+    expect([calls, low?.degraded]).toEqual([1, expect.stringMatching(/replaced/)]);
+  });
+
   test("takes no answer whose offer was replaced after the client's last check", async () => {
     const o = offer();
     let gone = false;

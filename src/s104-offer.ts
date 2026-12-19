@@ -43,9 +43,9 @@ interface Running {
 const running = new WeakMap<object, Running>();
 
 /**
- * The idle call on each offer that gave way and has not settled: the offer was told to stop it,
- * but may still be at it. No idle call is made beside it, so at most one call given way runs
- * beside the one holding the offer.
+ * The idle call on each offer that gave way, until it settles or is abandoned: the offer was told
+ * to stop it, but may still be at it. No idle call is made beside it, so at most one call given
+ * way and not yet abandoned runs beside the one holding the offer.
  */
 const displaced = new WeakMap<object, Running>();
 
@@ -99,6 +99,21 @@ export class S104Busy extends Error {
 }
 /** Why an ask ended once its offer was replaced: an ask made again goes to the one that replaced it. */
 export const S104_REPLACED = "the S-104 offer was replaced while it was asked";
+
+/**
+ * An ask ended, or its answer dropped, because another offer took the levels over: told by the
+ * offer's selection here, never by an offer's own error, whatever its text.
+ */
+export class S104Replaced extends Error {
+  constructor() {
+    super(S104_REPLACED);
+  }
+}
+
+/** The error an ask is refused with for `why`: `S104Replaced` for a replacement. */
+export function s104Refusal(why: string): Error {
+  return why === S104_REPLACED ? new S104Replaced() : new Error(why);
+}
 
 /** The part of the offer read here. */
 interface S104Offer {
@@ -205,7 +220,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, offer: object): Promise<T> {
     timer = setTimeout(() => reject(new Error(`no answer in ${ms / 1000} s`)), ms);
     end = (why) => {
       clearTimeout(timer);
-      reject(new Error(why));
+      reject(s104Refusal(why));
     };
   });
   waits.set(end, offer);
@@ -245,8 +260,7 @@ interface Turn {
  * vessel's level from its refresh. An `idle` ask never waits: it rejects with `S104Busy` where it
  * would, and its call, once made, gives way to an ask that comes to wait for it: the offer is
  * told to stop the call (`stop`), then freed, and the ask rejects with `S104Busy`; no idle call is
- * made until it settles (`displaced`). A call given up
- * on gives way no more.
+ * made until it settles or is abandoned (`displaced`). A call given up on gives way no more.
  */
 async function callAlone(
   offer: object,
@@ -295,7 +309,7 @@ async function claimed(
   for (;;) {
     const no = refused();
     if (no !== undefined) {
-      throw new Error(no);
+      throw s104Refusal(no);
     }
     const r = running.get(offer);
     if (r?.giveWay) {
@@ -311,7 +325,7 @@ async function claimed(
       if (!turned) {
         const no = refused();
         if (no !== undefined) {
-          throw new Error(no);
+          throw s104Refusal(no);
         }
         throw new Error("the vessel's S-104 level is asked first; asking again later");
       }
@@ -328,7 +342,7 @@ async function claimed(
     if (!done) {
       const no = refused();
       if (no !== undefined) {
-        throw new Error(no);
+        throw s104Refusal(no);
       }
       const ago = Math.round((mono() - (r as Running).began) / 1000);
       throw new Error(
@@ -351,7 +365,7 @@ function start(
   const result = Promise.resolve().then(() => {
     const late = refused();
     if (late !== undefined) {
-      throw new Error(late);
+      throw s104Refusal(late);
     }
     if (gaveWay) {
       throw new S104Busy("the S-104 call gave way to another ask");
@@ -474,7 +488,7 @@ export function clientOf(
     }
     const late = refused();
     if (late !== undefined) {
-      throw new Error(late);
+      throw s104Refusal(late);
     }
     const answer = parseS104Answer(raw, points, now(), nodeMax);
     if (typeof answer === "string") {

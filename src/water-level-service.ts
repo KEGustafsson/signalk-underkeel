@@ -27,7 +27,7 @@ import {
 } from "./model/water-level";
 import type { S104Outcome } from "./s104-change-due";
 import { S104ChangeDue } from "./s104-change-due";
-import { onS104Change, S104Busy, s104Client, S104_REPLACED } from "./s104-offer";
+import { onS104Change, S104Busy, s104Client, s104Refusal, S104Replaced } from "./s104-offer";
 import type { ChartIndex } from "./spatial/chart-index";
 
 /**
@@ -289,7 +289,7 @@ export class WaterLevelService {
       // Its offer may be replaced between the client's last check and here.
       const dropped = client.dropped?.();
       if (dropped !== undefined) {
-        throw new Error(dropped);
+        throw s104Refusal(dropped);
       }
       providers.forEach((p, i) => p.take(answer.points[i] ?? "no answer for the point", answer));
       return "answered";
@@ -299,7 +299,7 @@ export class WaterLevelService {
       }
       const message = e instanceof Error ? e.message : String(e);
       providers.forEach((p) => p.fail(`S-104 request failed: ${message}`));
-      return message === S104_REPLACED ? "replaced" : "failed";
+      return e instanceof S104Replaced ? "replaced" : "failed";
     }
   }
 
