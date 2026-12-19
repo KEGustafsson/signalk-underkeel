@@ -13,7 +13,10 @@ export const record = (v: unknown): Record<string, unknown> | undefined =>
 export const finiteNumber = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
 
-/** Whether the answer states `v` at all: absent and null say nothing. */
+/**
+ * Whether the answer states `v`: the offer writes null for a field it has no value for (as JSON
+ * would), so null is no statement, and only a stated value that is not of its kind is malformed.
+ */
 export const stated = (v: unknown): boolean => v !== undefined && v !== null;
 
 /** `[lon, lat]` in degrees within their ranges, or undefined. */

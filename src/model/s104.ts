@@ -258,7 +258,7 @@ export function parseS104Answer(
   raw: unknown,
   asked: readonly LonLat[],
   fetchedAt: number,
-  nodeMax = S104_NODE_MAX_METRES
+  nodeMax: number = S104_NODE_MAX_METRES
 ): S104Answer | string {
   const a = record(raw);
   if (!a || !Array.isArray(a.points) || !Array.isArray(a.sources)) {
