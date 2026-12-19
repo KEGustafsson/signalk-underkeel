@@ -623,6 +623,33 @@ describe("the tidalCurrentsS100 offer", () => {
     }
   });
 
+  test("drops an answer whose offer was replaced after it came, also when taken back since", async () => {
+    const a = offer();
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    try {
+      const list = (early: unknown): void =>
+        cb([
+          { setter: "early", value: early },
+          { setter: "late", value: a.value }
+        ]);
+      list({ apiVersion: 1 });
+      const client = s104Client();
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      await client([BREST], NOW, NOW + HOUR).catch(() => undefined);
+      const kept = client.dropped?.();
+      list({ apiVersion: 2 });
+      const unrelated = client.dropped?.();
+      list(offer().value);
+      list({ apiVersion: 1 });
+      expect([kept, unrelated, client.dropped?.()]).toEqual([undefined, undefined, S104_REPLACED]);
+    } finally {
+      stop();
+    }
+  });
+
   test("still asks an offer whose change events cannot be followed, and counts none of them", async () => {
     type Listener = (event: unknown) => void;
     const kept: Listener[] = [];

@@ -1202,15 +1202,15 @@ and `h = 0` would then assume more water than was last observed.
     when given. The change's box is not used: one point is asked, so any water-level change re-asks
     it. Asks, and their answers, go only to and from the offer the levels are asked of now: when
     another, listed earlier, starts offering them, the asks under way on the former one end, and an
-    answer from it that came just before is not taken (told by the selection, never by an offer's
-    error text), so two offers never write the same levels. A planned region's ask so ended is made
-    once more, of the offer selected then, also when that is the former one again; the vessel's is
-    asked again as after a change, 10 s after it settled. An offer without change events, or one
-    that cannot be subscribed to, is asked on the interval as before; callbacks made while
-    subscribing do not count, as the levels are asked anyway once another offer serves them. A
-    subscription the other plugin fails to end is ignored from then on, even if that offer is
-    followed again. A planned region keeps the levels of its preparation; re-preparing it on a
-    change is a follow-up.
+    answer from it that came just before is not taken, also when it was taken back since (told by
+    the selection, never by an offer's error text), so two offers never write the same levels. A
+    planned region's ask so ended is made once more, of the offer selected then, also when that is
+    the former one again; the vessel's is asked again as after a change, 10 s after it settled. An
+    offer without change events, or one that cannot be subscribed to, is asked on the interval as
+    before; callbacks made while subscribing do not count, as the levels are asked anyway once
+    another offer serves them. A subscription the other plugin fails to end is ignored from then on,
+    even if that offer is followed again. A planned region keeps the levels of its preparation;
+    re-preparing it on a change is a follow-up.
   - **Not yet.** An offer without `s104Levels` serves no level, and the status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
     `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges
     and a datum separation (MSL→LAT) on underkeel's side are follow-ups; signalk-router-data

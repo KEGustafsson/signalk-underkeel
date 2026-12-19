@@ -89,6 +89,10 @@ function renew(t: Turns): void {
  */
 let generation = 0;
 
+/** The offer the levels are asked of, and how many times that changed while followed. */
+let selected: object | undefined;
+let selections = 0;
+
 const STOPPED = "the S-104 request was stopped";
 
 /** An `idle` ask made no call, or gave its call up, for another ask on the offer. */
@@ -212,12 +216,18 @@ export function watchS104(app: PropertyValues): () => void {
         end(S104_REPLACED);
       }
     });
-    follow(offers.find(hasLevels));
+    const now = offers.find(hasLevels);
+    if (now !== selected) {
+      selected = now;
+      selections++;
+    }
+    follow(now);
   });
   watched = true;
   return () => {
     unsubscribe();
     follow(undefined);
+    selected = undefined;
     offers = [];
     watched = false;
     generation++;
@@ -456,8 +466,15 @@ export function clientOf(
   const levels = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
   const takes = optsOf(offer);
   const made = generation;
+  const chosen = selections;
+  // An offer replaced and taken back is another selection: an answer asked of it before is not
+  // taken, as the ask is made again of it (`S104Replaced`).
   const dropped = (): string | undefined =>
-    generation !== made ? STOPPED : followed(offer) ? undefined : S104_REPLACED;
+    generation !== made
+      ? STOPPED
+      : followed(offer) && selections === chosen
+        ? undefined
+        : S104_REPLACED;
   const client = async (
     points: readonly LonLat[],
     start: number,
