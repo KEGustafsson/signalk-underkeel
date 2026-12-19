@@ -12,6 +12,7 @@ import {
   parseS104Answer,
   S104_AT_TOLERANCE_METRES,
   S104_MAX_TIMES,
+  S104_NODE_MAX_METRES,
   S104_REACH_METRES,
   S104_SIGMA,
   S104Provider
@@ -53,7 +54,14 @@ const onMsl = datumUses([cell("XX5MSL01", MSL)]);
 /** A series of `h(k)` metres at hours k = -1 … 48 from NOW, above `datum`. */
 function series(
   h: (k: number) => number | null = (k) => 2 + k * 0.1,
-  opts: { datum?: number; dynamicity?: number; uncertainty?: number; at?: LonLat } = {}
+  opts: {
+    datum?: number;
+    dynamicity?: number;
+    uncertainty?: number;
+    at?: LonLat;
+    nodeOff?: number;
+    via?: { toDatum: string; grid: string };
+  } = {}
 ): S104Series {
   const values: [number, number | null][] = [];
   for (let k = -1; k <= 48; k++) {
@@ -61,11 +69,13 @@ function series(
   }
   return {
     at: opts.at ?? BREST,
+    nodeOff: opts.nodeOff ?? 0,
     source: {
       id: "ibi",
       dataDynamicity: opts.dynamicity ?? 5,
       datum: "datum" in opts ? opts.datum : LAT,
-      ...(opts.uncertainty !== undefined && { uncertainty: opts.uncertainty })
+      ...(opts.uncertainty !== undefined && { uncertainty: opts.uncertainty }),
+      ...(opts.via && { via: opts.via })
     },
     values
   };
@@ -102,6 +112,7 @@ describe("an S-104 answer from another plugin", () => {
       points: [
         {
           at: BREST,
+          nodeOff: 0,
           source: { id: "ibi", dataDynamicity: 5, datum: LAT, uncertainty: 0.2 },
           values: [
             [NOW, null],
@@ -274,6 +285,37 @@ describe("an S-104 answer from another plugin", () => {
     expect(reader.over).toBeUndefined();
   });
 
+  test("keeps how far the grid node it is read at is, and refuses one beyond half the reach", () => {
+    const one = (node: unknown) =>
+      (
+        parseS104Answer({ ...raw, points: [{ ...raw.points[0], node }] }, [BREST], NOW) as {
+          points: (S104Series | string)[];
+        }
+      ).points[0];
+    const near = project(BREST, 90, 3000);
+    expect(Math.abs((one(near) as S104Series).nodeOff - 3000)).toBeLessThan(20);
+    expect((one(undefined) as S104Series).nodeOff).toBe(0);
+    expect(one(project(BREST, 90, S104_NODE_MAX_METRES + 100))).toMatch(
+      /read at a grid node 5\d{3} m from it, over 5000 m/
+    );
+    expect(one([200, 0])).toMatch(/grid node that is not \[lon, lat\]/);
+  });
+
+  test("reads a datum conversion, and refuses a source whose conversion cannot be read", () => {
+    const via = { toDatum: "lat", grid: "msl-lat" };
+    const withVia = (v: unknown) =>
+      parseS104Answer(
+        { ...raw, sources: [{ ...raw.sources[0], via: v }] },
+        [BREST, [0, 0]],
+        NOW
+      ) as { points: (S104Series | string)[] };
+    expect((withVia(via).points[0] as S104Series).source.via).toEqual(via);
+    expect((withVia(null).points[0] as S104Series).source).not.toHaveProperty("via");
+    expect(withVia({ toDatum: "lat" }).points[0]).toMatch(
+      /states a datum conversion of source ibi that cannot be read/
+    );
+  });
+
   test("is refused whole when it describes more sources than points asked", () => {
     const sources = [0, 1].map((k) => ({ id: `s${k}`, dataDynamicity: 5, s100VerticalDatum: 23 }));
     expect(parseS104Answer({ ...raw, sources, points: [raw.points[0]] }, [BREST], NOW)).toBe(
@@ -331,6 +373,26 @@ describe("the S-104 level at a point", () => {
     expect(p.levelAt(BREST, NOW - 0.5 * HOUR)?.h).toBeCloseTo(0);
     const level = provider(series(() => -0.3));
     expect(level.levelAt(BREST, NOW + 12)?.h).toBe(-0.3);
+  });
+
+  test("is served only within the reach of the grid node it is read at", () => {
+    const p = provider(series(() => 1, { nodeOff: 3000 }));
+    expect(p.reach()).toEqual({ centre: BREST, metres: S104_REACH_METRES - 3000 });
+    expect(p.levelAt(project(BREST, 0, S104_REACH_METRES - 3100), NOW)?.h).toBe(1);
+    expect(p.levelAt(project(BREST, 0, S104_REACH_METRES - 2900), NOW)).toBeUndefined();
+  });
+
+  test("adds a datum conversion's σ in quadrature, to the source's own σ or the default", () => {
+    const via = { toDatum: "lat", grid: "msl-lat" };
+    const own = provider(series(undefined, { uncertainty: 0.2, via }));
+    expect(own.levelAt(BREST, NOW)?.sigma).toBeCloseTo(Math.hypot(0.2, S104_SIGMA.datumConversion));
+    const prediction = provider(series(undefined, { dynamicity: DYNAMICITY_PREDICTION, via }));
+    expect(prediction.levelAt(BREST, NOW)?.sigma).toBeCloseTo(
+      Math.hypot(S104_SIGMA.prediction, S104_SIGMA.datumConversion)
+    );
+    expect(
+      provider(series(undefined, { uncertainty: 0.2, via }), 0.5).levelAt(BREST, NOW)?.sigma
+    ).toBe(0.5);
   });
 
   test("takes the source's own σ, else the default for its kind, never under the setting", () => {

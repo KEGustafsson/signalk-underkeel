@@ -2,7 +2,7 @@ import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { ageOf } from "../foundation/time";
 import type { TimeReader } from "./s104-read";
-import { oversized, record, timeOf, timeReader } from "./s104-read";
+import { finiteNumber, lonLatOf, oversized, record, stated, timeOf, timeReader } from "./s104-read";
 import type { LevelReach, LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
 
 export { S104_MAX_TIMES } from "./s104-read";
@@ -32,6 +32,12 @@ export const S104_SIGMA = {
   forecast: 0.15,
   perLeadHour: 0.02,
   prediction: 0.3,
+  /**
+   * Added in quadrature when the source serves its level on another datum than its own, through
+   * a separation grid (`via`): the grid's own error, which no datum here has been checked for
+   * against gauges yet.
+   */
+  datumConversion: 0.1,
   /** A level with a σ beyond this says next to nothing about the water. */
   max: 1
 } as const;
@@ -42,6 +48,13 @@ export const S104_SIGMA = {
  * once it is half this far away.
  */
 export const S104_REACH_METRES = 10000;
+
+/**
+ * The farthest the grid node a point's level is read at (`node`) may be from the point: the
+ * level is served only within `S104_REACH_METRES` of the node, so a point whose node is farther
+ * than half the reach would lose its level before the vessel is asked for again.
+ */
+export const S104_NODE_MAX_METRES = S104_REACH_METRES / 2;
 
 /** A forecast issued longer ago than this is stale, however recently it was asked for. */
 export const MAX_FORECAST_AGE_MS = 36 * 3600 * 1000;
@@ -55,11 +68,15 @@ export interface S104SourceInfo {
   datum: number | undefined;
   /** The source's own 1σ of a height, metres, when it states one. */
   uncertainty?: number;
+  /** The separation grid the level is served through onto `datum`, when it is converted. */
+  via?: { toDatum: string; grid: string };
 }
 
 /** One point's series: [epoch ms, metres above `source.datum`, null for no value]. */
 export interface S104Series {
   at: LonLat;
+  /** Metres from `at` to the grid node the heights are read at; 0 when the answer names none. */
+  nodeOff: number;
   source: S104SourceInfo;
   values: [number, number | null][];
 }
@@ -75,21 +92,25 @@ export interface S104Answer {
 }
 
 /**
- * Asks the levels at `points` over [start, end] (epoch ms); none once `signal` aborts. `first`
- * marks the vessel's own ask, which goes before a planned region's waiting.
+ * How one ask is made: none once `signal` aborts; `first` marks the vessel's own ask, which goes
+ * before a planned region's waiting; `datum` is the S-100 vertical datum code the charts in use
+ * are on, asked for when the offer takes it, so the level comes on the datum it can be applied to.
  */
+export interface S104Ask {
+  signal?: AbortSignal;
+  first?: boolean;
+  datum?: number;
+  /** The farthest a point's grid node may be from it; `S104_NODE_MAX_METRES` when unset. */
+  nodeMax?: number;
+}
+
+/** Asks the levels at `points` over [start, end] (epoch ms). */
 export type S104Client = (
   points: readonly LonLat[],
   start: number,
   end: number,
-  signal?: AbortSignal,
-  first?: boolean
+  ask?: S104Ask
 ) => Promise<S104Answer>;
-
-const finiteNumber = (v: unknown): number | undefined =>
-  typeof v === "number" && Number.isFinite(v) ? v : undefined;
-
-const stated = (v: unknown): boolean => v !== undefined && v !== null;
 
 /**
  * How far the place an answer states for a point may be from the point asked: a provider may
@@ -98,14 +119,22 @@ const stated = (v: unknown): boolean => v !== undefined && v !== null;
  */
 export const S104_AT_TOLERANCE_METRES = 1000;
 
-function lonLatOf(v: unknown): LonLat | undefined {
-  if (!Array.isArray(v) || v.length !== 2) {
-    return undefined;
+/**
+ * Metres from the point asked to the grid node its heights are read at, or why the level cannot
+ * be used: a node that is not a place, or one beyond `max`.
+ */
+function nodeOff(node: unknown, at: LonLat, max: number): number | string {
+  if (node === undefined || node === null) {
+    return 0;
   }
-  const [lon, lat] = v.map(finiteNumber);
-  return lon !== undefined && lat !== undefined && Math.abs(lon) <= 180 && Math.abs(lat) <= 90
-    ? [lon, lat]
-    : undefined;
+  const place = lonLatOf(node);
+  if (!place) {
+    return "the S-104 answer gives the point a grid node that is not [lon, lat]";
+  }
+  const off = haversine(place, at);
+  return off > max
+    ? `the S-104 level for the point is read at a grid node ${Math.round(off)} m from it, over ${max} m`
+    : off;
 }
 
 function placeContradicts(stated: unknown, at: LonLat): string | undefined {
@@ -123,6 +152,21 @@ function placeContradicts(stated: unknown, at: LonLat): string | undefined {
 }
 
 /**
+ * The separation grid a source's level is served through, undefined when it states none, null
+ * when it states one that cannot be read: a conversion may still have been made, so its σ is not
+ * left out.
+ */
+function viaOf(v: unknown): S104SourceInfo["via"] | null {
+  if (!stated(v)) {
+    return undefined;
+  }
+  const via = record(v);
+  return via && typeof via.toDatum === "string" && typeof via.grid === "string"
+    ? { toDatum: via.toDatum, grid: via.grid }
+    : null;
+}
+
+/**
  * What a source says of itself, or why it cannot be read: a stated uncertainty or
  * dataDynamicity that is not a number of its kind is no reason to take the default, which may
  * claim a smaller σ than the source meant.
@@ -137,11 +181,16 @@ function sourceOf(s: Record<string, unknown>, id: string): S104SourceInfo | stri
   if (stated(s.dataDynamicity) && !(dynamicity !== undefined && Number.isInteger(dynamicity))) {
     return `the S-104 answer states a dataDynamicity of source ${id} that is not a code`;
   }
+  const via = viaOf(s.via);
+  if (via === null) {
+    return `the S-104 answer states a datum conversion of source ${id} that cannot be read`;
+  }
   return {
     id,
     dataDynamicity: dynamicity ?? DYNAMICITY_FORECAST,
     datum: datum !== undefined && Number.isInteger(datum) ? datum : undefined,
-    ...(uncertainty !== undefined && { uncertainty })
+    ...(uncertainty !== undefined && { uncertainty }),
+    ...(via && { via })
   };
 }
 
@@ -208,7 +257,8 @@ function valuesOf(
 export function parseS104Answer(
   raw: unknown,
   asked: readonly LonLat[],
-  fetchedAt: number
+  fetchedAt: number,
+  nodeMax: number = S104_NODE_MAX_METRES
 ): S104Answer | string {
   const a = record(raw);
   if (!a || !Array.isArray(a.points) || !Array.isArray(a.sources)) {
@@ -237,6 +287,10 @@ export function parseS104Answer(
     if (misplaced) {
       return misplaced;
     }
+    const off = nodeOff(o.node, asked[i] as LonLat, nodeMax);
+    if (typeof off === "string") {
+      return off;
+    }
     const source = typeof id === "string" ? sources.get(id) : undefined;
     if (typeof source === "string") {
       return source;
@@ -248,7 +302,7 @@ export function parseS104Answer(
     if (!values) {
       return `the S-104 series of source ${source.id} does not pair one height with each time`;
     }
-    return { at: asked[i] as LonLat, source, values };
+    return { at: asked[i] as LonLat, nodeOff: off, source, values };
   });
   if (time.over !== undefined) {
     return time.over;
@@ -405,9 +459,14 @@ export class S104Provider implements WaterLevelProvider {
     this.error = message;
   }
 
+  /**
+   * The level at `position` and `t`: only within the reach of the node it is read at, so within
+   * `S104_REACH_METRES` less the node's distance from the point asked (`reach`).
+   */
   levelAt(position: LonLat | undefined, t: number): LevelSample | undefined {
     const held = this.held;
-    if (!held || (position && haversine(position, held.series.at) > S104_REACH_METRES)) {
+    const reach = this.reach();
+    if (!held || !reach || (position && haversine(position, reach.centre) > reach.metres)) {
       return undefined;
     }
     const h = interpolate(held.series.values, t);
@@ -424,8 +483,9 @@ export class S104Provider implements WaterLevelProvider {
   }
 
   /**
-   * The source's own σ where it states one, else the default for its kind; never under
-   * `minSigma`. A forecast's lead counts from its issue, else from when it was asked.
+   * The source's own σ where it states one, else the default for its kind, with the conversion's
+   * in quadrature when the level is served through a separation grid; never under `minSigma`. A
+   * forecast's lead counts from its issue, else from when it was asked.
    */
   private sigmaAt(t: number): number {
     const held = this.held as NonNullable<S104State["held"]>;
@@ -439,11 +499,15 @@ export class S104Provider implements WaterLevelProvider {
       const lead = Math.max(0, t - (held.issued ?? held.fetchedAt)) / 3600000;
       sigma = Math.min(S104_SIGMA.max, S104_SIGMA.forecast + S104_SIGMA.perLeadHour * lead);
     }
+    if (source.via) {
+      sigma = Math.hypot(sigma, S104_SIGMA.datumConversion);
+    }
     return Math.max(sigma, this.minSigma);
   }
 
   reach(): LevelReach | undefined {
-    return this.held && { centre: this.held.series.at, metres: S104_REACH_METRES };
+    const series = this.held?.series;
+    return series && { centre: series.at, metres: S104_REACH_METRES - series.nodeOff };
   }
 
   datum(): number | undefined {
@@ -485,8 +549,10 @@ export class S104Provider implements WaterLevelProvider {
 }
 
 /**
- * The lattice a planned region asks S-104 at (`areaPoints`): rows 0.1° (11 km) high, so no
- * position in a cell is more than about 8 km from its centre, inside `S104_REACH_METRES`. Its
- * points all go in one request, so a region may ask many more of them than of FMI.
+ * The lattice a planned region asks S-104 at (`areaPoints`): rows 0.1° (11 km) high and cells
+ * about as wide, so no position in a cell is more than `radiusMetres` from its centre (half the
+ * diagonal, 7.9 km, rounded up), inside `S104_REACH_METRES`. Its points all go in one request,
+ * so a region may ask many more of them than of FMI. A region's level is taken for every position
+ * in it, so a point's grid node may be at most the reach less this from it (`S104Ask.nodeMax`).
  */
-export const S104_LATTICE = { rowDeg: 0.1, maxPoints: 400 } as const;
+export const S104_LATTICE = { rowDeg: 0.1, maxPoints: 400, radiusMetres: 8000 } as const;
