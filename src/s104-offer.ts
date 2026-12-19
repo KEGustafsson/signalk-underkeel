@@ -1,6 +1,9 @@
 import type { LonLat } from "./foundation/geo";
 import type { S104Answer, S104Ask, S104Client } from "./model/s104";
 import { parseS104Answer } from "./model/s104";
+import { follow } from "./s104-changes";
+
+export { onS104Change } from "./s104-changes";
 
 /**
  * The S-104 water level another plugin offers in-process (plan §4.5, decision 2026-12-17):
@@ -32,6 +35,8 @@ export const ASK_ABANDON_MS = 5 * 60 * 1000;
 interface Running {
   began: number;
   settled: Promise<void>;
+  /** For an `idle` call: tells the offer to stop it and frees the offer, for an ask come to wait. */
+  giveWay?: () => void;
 }
 
 /** The call running on each offer, until it settles or is abandoned. */
@@ -43,6 +48,8 @@ const running = new WeakMap<object, Running>();
  */
 interface Turns {
   first: number;
+  /** The asks waiting on the offer, the vessel's and the planned regions'. */
+  waiting: number;
   next: Promise<void>;
   pass: () => void;
 }
@@ -52,7 +59,7 @@ const turns = new WeakMap<object, Turns>();
 function turnsOf(offer: object): Turns {
   let t = turns.get(offer);
   if (!t) {
-    t = { first: 0, next: Promise.resolve(), pass: () => undefined };
+    t = { first: 0, waiting: 0, next: Promise.resolve(), pass: () => undefined };
     renew(t);
     turns.set(offer, t);
   }
@@ -76,6 +83,13 @@ function renew(t: Turns): void {
 let generation = 0;
 
 const STOPPED = "the S-104 request was stopped";
+
+/** An `idle` ask made no call, or gave its call up, for another ask on the offer. */
+export class S104Busy extends Error {
+  constructor(why = "the S-104 offer is busy with another call") {
+    super(why);
+  }
+}
 const REPLACED = "the S-104 offer was replaced while it was asked";
 
 /** The part of the offer read here. */
@@ -89,6 +103,10 @@ interface S104Offer {
     end: string,
     opts?: Record<string, unknown>
   ) => Promise<unknown>;
+  onChange?: (
+    listener: (event: unknown) => void,
+    opts?: { onReady?: (info: unknown) => unknown }
+  ) => unknown;
 }
 
 /** The part of the server's PropertyValues API used here. */
@@ -132,9 +150,12 @@ function optsOf(offer: S104Offer): ReadonlySet<string> {
   return new Set(Array.isArray(opts) ? opts.filter((o) => typeof o === "string") : []);
 }
 
+const hasLevels = (o: S104Offer): boolean => typeof o.s104Levels === "function";
+
 /**
- * Follows the `tidalCurrentsS100` offers: the latest value of each setter. Returns the call that
- * stops following them and forgets them. A server with no PropertyValues offers none.
+ * Follows the `tidalCurrentsS100` offers: the latest value of each setter, and the change events
+ * of the one the levels are asked of (`onS104Change`). Returns the call that stops following them
+ * and forgets them. A server with no PropertyValues offers none.
  */
 export function watchS104(app: PropertyValues): () => void {
   if (typeof app.onPropertyValues !== "function") {
@@ -153,10 +174,12 @@ export function watchS104(app: PropertyValues): () => void {
         end(REPLACED);
       }
     });
+    follow(offers.find(hasLevels));
   });
   watched = true;
   return () => {
     unsubscribe();
+    follow(undefined);
     offers = [];
     watched = false;
     generation++;
@@ -184,36 +207,66 @@ function withTimeout<T>(p: Promise<T>, ms: number, offer: object): Promise<T> {
 }
 
 /**
+ * Whether a call holds `offer`: one running, not yet abandoned. A call past `ASK_ABANDON_MS` no
+ * longer holds it for any ask (`claimed`), so an idle one may call then too, unless asks wait.
+ */
+function busy(offer: object, mono: () => number): boolean {
+  const r = running.get(offer);
+  return r !== undefined && mono() - r.began < ASK_ABANDON_MS;
+}
+
+/** How an ask takes its turn on the offer (`callAlone`). */
+interface Turn {
+  /** The vessel's ask, due: it goes before the planned regions waiting. */
+  first?: boolean;
+  /**
+   * Calls only on a free offer with no ask waiting, and gives way to one that comes to wait: the
+   * ask rejects, and its client tells the offer to stop the call (`clientOf`).
+   */
+  idle?: boolean;
+}
+
+/**
  * Makes `call` on `offer` once no other call runs on it (`ASK_ABANDON_MS`). An ask waits for the
  * call running there up to `ASK_TIMEOUT_MS`, so the vessel's ask and a planned region's queue
  * rather than lose one; past that it rejects without calling. Taking the free offer is
  * synchronous, so two waiters woken together cannot both call. The vessel's ask (`first`) goes
  * before any planned region's waiting, so plans prepared one after another cannot keep the
- * vessel's level from its refresh.
+ * vessel's level from its refresh. An `idle` ask never waits: it rejects with `S104Busy` where it
+ * would, and its call, once made, gives way to an ask that comes to wait for it: the ask rejects
+ * with `S104Busy`, and the offer is told to stop the call.
  */
 async function callAlone(
   offer: object,
   call: () => Promise<unknown>,
   mono: () => number,
   refused: () => string | undefined,
-  first = false
+  how: Turn = {}
 ): Promise<unknown> {
+  const { first = false, idle = false } = how;
   const deadline = mono() + ASK_TIMEOUT_MS;
   const t = turnsOf(offer);
-  let waiting = first;
-  // The vessel's ask stops waiting once it calls, or gives up.
+  if (idle && (busy(offer, mono) || t.waiting > 0)) {
+    throw new S104Busy();
+  }
+  let queued = true;
+  // The ask stops waiting once it calls, or gives up.
   const leave = (): void => {
-    if (waiting) {
-      waiting = false;
-      t.first--;
-      t.pass();
+    if (queued) {
+      queued = false;
+      t.waiting--;
+      if (first) {
+        t.first--;
+        t.pass();
+      }
     }
   };
+  t.waiting++;
   if (first) {
     t.first++;
   }
   try {
-    return await claimed(offer, call, mono, refused, { first, deadline, t, leave });
+    return await claimed(offer, call, mono, refused, { first, deadline, t, leave, how });
   } finally {
     leave();
   }
@@ -224,7 +277,7 @@ async function claimed(
   call: () => Promise<unknown>,
   mono: () => number,
   refused: () => string | undefined,
-  turn: { first: boolean; deadline: number; t: Turns; leave: () => void }
+  turn: { first: boolean; deadline: number; t: Turns; leave: () => void; how: Turn }
 ): Promise<unknown> {
   const { first, deadline, t } = turn;
   for (;;) {
@@ -233,6 +286,10 @@ async function claimed(
       throw new Error(no);
     }
     const r = running.get(offer);
+    if (r?.giveWay) {
+      r.giveWay();
+      continue;
+    }
     const free = !r || mono() - r.began >= ASK_ABANDON_MS;
     if (free && !first && t.first > 0) {
       const turned = await withTimeout(t.next, Math.max(0, deadline - mono()), offer).then(
@@ -249,29 +306,7 @@ async function claimed(
       continue;
     }
     if (free) {
-      // Stopped in the same turn as the ask, the call is not made either.
-      const result = Promise.resolve().then(() => {
-        const late = refused();
-        if (late !== undefined) {
-          throw new Error(late);
-        }
-        return call();
-      });
-      const mine: Running = {
-        began: mono(),
-        settled: result.then(
-          () => undefined,
-          () => undefined
-        )
-      };
-      running.set(offer, mine);
-      turn.leave();
-      void mine.settled.then(() => {
-        if (running.get(offer) === mine) {
-          running.delete(offer);
-        }
-      });
-      return withTimeout(result, ASK_TIMEOUT_MS, offer);
+      return start(offer, call, mono, refused, turn);
     }
     const left = deadline - mono();
     const done = await withTimeout((r as Running).settled, Math.max(0, left), offer).then(
@@ -291,6 +326,53 @@ async function claimed(
   }
 }
 
+/** Makes `call` on the free `offer`, which it holds until the call settles or gives way. */
+function start(
+  offer: object,
+  call: () => Promise<unknown>,
+  mono: () => number,
+  refused: () => string | undefined,
+  turn: { leave: () => void; how: Turn }
+): Promise<unknown> {
+  // Stopped in the same turn as the ask, the call is not made either.
+  const result = Promise.resolve().then(() => {
+    const late = refused();
+    if (late !== undefined) {
+      throw new Error(late);
+    }
+    return call();
+  });
+  const mine: Running = {
+    began: mono(),
+    settled: result.then(
+      () => undefined,
+      () => undefined
+    )
+  };
+  const free = (): void => {
+    if (running.get(offer) === mine) {
+      running.delete(offer);
+    }
+  };
+  let answer = result;
+  if (turn.how.idle) {
+    answer = Promise.race([
+      result,
+      new Promise<never>((_, reject) => {
+        mine.giveWay = () => {
+          mine.giveWay = undefined;
+          free();
+          reject(new S104Busy("the S-104 call gave way to another ask"));
+        };
+      })
+    ]);
+  }
+  running.set(offer, mine);
+  turn.leave();
+  void mine.settled.then(free);
+  return withTimeout(answer, ASK_TIMEOUT_MS, offer);
+}
+
 /**
  * The client over the first offer that has `s104Levels`, or why there is none. Its answers are
  * checked (`parseS104Answer`); one that is not usable rejects with the reason. One call runs on an
@@ -308,9 +390,7 @@ export function clientOf(
   if (current.length === 0) {
     return `no plugin offers ${S104_PROPERTY} (signalk-tidal-currents)`;
   }
-  const offer = current.find(
-    (o): o is S104Offer => isOffer(o) && typeof o.s104Levels === "function"
-  );
+  const offer = current.find((o): o is S104Offer => isOffer(o) && hasLevels(o));
   if (!offer) {
     const version = (current[0] as S104Offer).apiVersion;
     return `${S104_PROPERTY} (apiVersion ${String(version)}) offers no s104Levels`;
@@ -324,7 +404,11 @@ export function clientOf(
     end: number,
     ask: S104Ask = {}
   ): Promise<S104Answer> => {
-    const { signal, first, datum, nodeMax } = ask;
+    const { signal, first, idle, datum, nodeMax } = ask;
+    if (idle && !takes.has("signal")) {
+      // A call that could not be told to stop could not give way to a planned region's ask.
+      throw new S104Busy("the S-104 offer takes no signal, so it is asked only when due");
+    }
     const refused = (): string | undefined =>
       generation !== made || signal?.aborted === true
         ? STOPPED
@@ -352,7 +436,7 @@ export function clientOf(
             : levels.call(offer, pts, from, to),
         mono,
         refused,
-        first
+        { first, idle }
       );
     } catch (e: unknown) {
       // Given up on, the call is told to stop: an offer that takes a signal frees itself sooner.

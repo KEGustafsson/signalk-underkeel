@@ -99,6 +99,12 @@ export interface S104Answer {
 export interface S104Ask {
   signal?: AbortSignal;
   first?: boolean;
+  /**
+   * Call only if the offer is free now and no ask waits, and give the call up for an ask that
+   * comes to wait for it (`S104Busy`), so it never costs a planned region any of its wait. Only an
+   * offer that takes a `signal` can be told to stop such a call; another is not asked this way.
+   */
+  idle?: boolean;
   datum?: number;
   /** The farthest a point's grid node may be from it; `S104_NODE_MAX_METRES` when unset. */
   nodeMax?: number;
