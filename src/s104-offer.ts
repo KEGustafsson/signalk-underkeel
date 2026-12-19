@@ -90,7 +90,8 @@ export class S104Busy extends Error {
     super(why);
   }
 }
-const REPLACED = "the S-104 offer was replaced while it was asked";
+/** Why an ask ended once its offer was replaced: an ask made again goes to the one that replaced it. */
+export const S104_REPLACED = "the S-104 offer was replaced while it was asked";
 
 /** The part of the offer read here. */
 interface S104Offer {
@@ -172,7 +173,7 @@ export function watchS104(app: PropertyValues): () => void {
     offers = [...latest.values()].filter(isOffer);
     waits.forEach((offer, end) => {
       if (!followed(offer)) {
-        end(REPLACED);
+        end(S104_REPLACED);
       }
     });
     follow(offers.find(hasLevels));
@@ -335,11 +336,15 @@ function start(
   refused: () => string | undefined,
   turn: { leave: () => void; how: Turn }
 ): Promise<unknown> {
-  // Stopped in the same turn as the ask, the call is not made either.
+  let gaveWay = false;
+  // Stopped, or given way, in the same turn as the ask, the call is not made either.
   const result = Promise.resolve().then(() => {
     const late = refused();
     if (late !== undefined) {
       throw new Error(late);
+    }
+    if (gaveWay) {
+      throw new S104Busy("the S-104 call gave way to another ask");
     }
     return call();
   });
@@ -362,6 +367,7 @@ function start(
       new Promise<never>((_, reject) => {
         mine.giveWay = () => {
           mine.giveWay = undefined;
+          gaveWay = true;
           // Told to stop before the offer is free, so the next call never meets it running.
           turn.how.stop?.();
           free();
@@ -406,7 +412,9 @@ export function clientOf(
   const levels = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
   const takes = optsOf(offer);
   const made = generation;
-  return async (
+  const dropped = (): string | undefined =>
+    generation !== made ? STOPPED : followed(offer) ? undefined : S104_REPLACED;
+  const client = async (
     points: readonly LonLat[],
     start: number,
     end: number,
@@ -417,12 +425,7 @@ export function clientOf(
       // A call that could not be told to stop could not give way to a planned region's ask.
       throw new S104Busy("the S-104 offer takes no signal, so it is asked only when due");
     }
-    const refused = (): string | undefined =>
-      generation !== made || signal?.aborted === true
-        ? STOPPED
-        : followed(offer)
-          ? undefined
-          : REPLACED;
+    const refused = (): string | undefined => (signal?.aborted === true ? STOPPED : dropped());
     const stop = new AbortController();
     const abort = (): void => stop.abort();
     signal?.addEventListener("abort", abort, { once: true });
@@ -463,6 +466,7 @@ export function clientOf(
     }
     return answer;
   };
+  return Object.assign(client, { dropped });
 }
 
 export function s104Client(): S104Client | string {

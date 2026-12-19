@@ -111,12 +111,18 @@ export interface S104Ask {
 }
 
 /** Asks the levels at `points` over [start, end] (epoch ms). */
-export type S104Client = (
+export type S104Client = ((
   points: readonly LonLat[],
   start: number,
   end: number,
   ask?: S104Ask
-) => Promise<S104Answer>;
+) => Promise<S104Answer>) & {
+  /**
+   * Why an answer the client gave may no longer be taken, if so: its offer was replaced, or
+   * stopped being followed, after the answer came.
+   */
+  readonly dropped?: () => string | undefined;
+};
 
 /**
  * How far the place an answer states for a point may be from the point asked: a provider may

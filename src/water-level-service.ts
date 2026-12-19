@@ -27,7 +27,7 @@ import {
 } from "./model/water-level";
 import type { S104Outcome } from "./s104-change-due";
 import { S104ChangeDue } from "./s104-change-due";
-import { onS104Change, S104Busy, s104Client } from "./s104-offer";
+import { onS104Change, S104Busy, s104Client, S104_REPLACED } from "./s104-offer";
 import type { ChartIndex } from "./spatial/chart-index";
 
 /**
@@ -267,8 +267,8 @@ export class WaterLevelService {
    * Asks the S-104 levels at `points` in one request and gives each provider its point's part.
    * With no client, or a failed ask, each provider keeps serving what it held and says why; a
    * point the answer refuses is no longer served it, which stays only as the fallback's floor
-   * (`S104Provider.take`). Resolves whether an answer came, or the offer was busy for an `idle`
-   * ask (no call made, the providers untouched); never rejects.
+   * (`S104Provider.take`). Resolves how the ask ended (`S104Outcome`); an `idle` ask the offer was
+   * busy for leaves the providers untouched. Never rejects.
    */
   private async askS104(
     providers: readonly S104Provider[],
@@ -286,15 +286,20 @@ export class WaterLevelService {
       if (this.stopped) {
         return "failed";
       }
+      // Its offer may be replaced between the client's last check and here.
+      const dropped = client.dropped?.();
+      if (dropped !== undefined) {
+        throw new Error(dropped);
+      }
       providers.forEach((p, i) => p.take(answer.points[i] ?? "no answer for the point", answer));
       return "answered";
     } catch (e: unknown) {
       if (e instanceof S104Busy) {
         return "busy";
       }
-      const why = `S-104 request failed: ${e instanceof Error ? e.message : String(e)}`;
-      providers.forEach((p) => p.fail(why));
-      return "failed";
+      const message = e instanceof Error ? e.message : String(e);
+      providers.forEach((p) => p.fail(`S-104 request failed: ${message}`));
+      return message === S104_REPLACED ? "replaced" : "failed";
     }
   }
 
@@ -368,13 +373,17 @@ export class WaterLevelService {
   ): Promise<[WaterLevelProvider, WaterLevelProvider]> {
     const points = areaPoints(region, S104_LATTICE.rowDeg, S104_LATTICE.maxPoints);
     const sources = (points ?? []).map(() => new S104Provider(this.config.waterLevel.s104Sigma));
-    if (points && !this.stopped) {
-      await this.askS104(sources, points, now, {
-        signal,
-        datum: sharedDatum(this.usesOf(cells)),
-        // The region's level is taken at every position in it, up to a cell's corner.
-        nodeMax: S104_REACH_METRES - S104_LATTICE.radiusMetres
-      });
+    const ask = {
+      signal,
+      datum: sharedDatum(this.usesOf(cells)),
+      // The region's level is taken at every position in it, up to a cell's corner.
+      nodeMax: S104_REACH_METRES - S104_LATTICE.radiusMetres
+    };
+    // An ask its offer's replacement ended is made once more, of the offer that replaced it.
+    for (let tries = 0; points && tries < 2 && !this.stopped; tries++) {
+      if ((await this.askS104(sources, points, now, ask)) !== "replaced") {
+        break;
+      }
     }
     const why =
       points === undefined

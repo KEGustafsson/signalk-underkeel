@@ -3,12 +3,14 @@ import type { LonLat } from "../src/foundation/geo";
 import { project } from "../src/foundation/geo";
 import type { FetchLike } from "../src/model/fmi";
 import { levelOf } from "../src/model/level-plan";
+import type { S104Client } from "../src/model/s104";
 import { S104_LATTICE } from "../src/model/s104";
 import {
   ASK_ABANDON_MS,
   clientOf,
   onS104Change,
   S104_PROPERTY,
+  S104_REPLACED,
   S104Busy,
   s104Client,
   watchS104
@@ -609,7 +611,6 @@ describe("the tidalCurrentsS100 offer", () => {
         (e: unknown) => String(e)
       );
       await settle();
-      // The earlier setter now offers levels: they are asked of it, and the other's answer is not taken.
       cb([
         { setter: "early", value: b.value },
         { setter: "late", value: held }
@@ -709,6 +710,22 @@ describe("the tidalCurrentsS100 offer", () => {
       2,
       2
     ]);
+  });
+
+  test("makes no idle call that gave way in the same turn as it was asked", async () => {
+    const o = offer({ takes: ["signal"] });
+    const client = clientOf([o.value], () => NOW);
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const idle = client([BREST], NOW, NOW + HOUR, { idle: true }).then(
+      () => "answered",
+      (e: unknown) => (e instanceof S104Busy ? "gave way" : String(e))
+    );
+    const region = client([BREST, [-4.4, 48.4]], NOW, NOW + HOUR);
+    expect([await idle, (await region).points.length, o.calls.map((c) => c.points.length)]).toEqual(
+      ["gave way", 2, [2]]
+    );
   });
 
   test("lets an idle call given up on give way no more: it counts until it settles", async () => {
@@ -1187,6 +1204,75 @@ describe("the S-104 water-level source", () => {
     expect(levels?.highest(NOW, NOW + 2 * HOUR, NOW).h).toBeCloseTo(2.2, 10);
     const plan = levels?.plan("low");
     expect(plan && levelOf(plan, () => NOW)(NOW, NOW + 2 * HOUR, [BREST])).toEqual(low);
+  });
+
+  test("asks a region again of the offer that replaced the one its ask was ended on", async () => {
+    const a = offer();
+    let release = (): void => undefined;
+    const held = {
+      ...a.value,
+      s104Levels(...args: Parameters<typeof a.value.s104Levels>) {
+        const answer = a.value.s104Levels(...args);
+        return new Promise((r) => (release = () => r(answer)));
+      }
+    };
+    const b = offer();
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    // The answer is dated by the wall clock.
+    const clock = jest.spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      cb([
+        { setter: "early", value: { apiVersion: 1 } },
+        { setter: "late", value: held }
+      ]);
+      const s = new WaterLevelService(
+        parseConfig({ waterLevel: { source: "s104" } }),
+        index(LAT),
+        noFetch,
+        () => 0
+      );
+      const levels = s.area([-4.7, 48.25, -4.4, 48.45], NOW);
+      await settle();
+      cb([
+        { setter: "early", value: b.value },
+        { setter: "late", value: held }
+      ]);
+      release();
+      const low = (await levels)?.over(NOW, NOW + 2 * HOUR, NOW);
+      expect([a.calls.length, b.calls.length, low?.h, low?.degraded]).toEqual([1, 1, 2, undefined]);
+    } finally {
+      clock.mockRestore();
+      stop();
+    }
+  });
+
+  test("takes no answer whose offer was replaced after the client's last check", async () => {
+    const o = offer();
+    let gone = false;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        gone = true;
+        return o.value.s104Levels(...args);
+      }
+    };
+    const s = service(value);
+    const made = s.s104;
+    s.s104 = () => {
+      const c = made();
+      return typeof c === "string"
+        ? c
+        : Object.assign((...args: Parameters<S104Client>) => c(...args), {
+            dropped: () => (gone ? S104_REPLACED : undefined)
+          });
+    };
+    s.refresh(BREST, NOW);
+    await settle();
+    expect([o.calls.length, s.now(BREST, NOW).degraded]).toEqual([
+      1,
+      expect.stringMatching(/replaced/)
+    ]);
   });
 
   test("leaves a planned region on the fallback where a point has no level", async () => {

@@ -15,7 +15,6 @@ describe("S104ChangeDue", () => {
       due(dueOutcome, 2);
       return [c.ready(2 + S104_CHANGE_MIN_MS), c.ready(2 + RETRY)];
     };
-    // Both failed: the change is asked again a minute later. The due ask answered: it is not.
     expect([run("failed"), run("answered")]).toEqual([
       [false, true],
       [false, false]

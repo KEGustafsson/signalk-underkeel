@@ -11,8 +11,12 @@
  */
 export const S104_CHANGE_MIN_MS = 10000;
 
-/** How the vessel's ask ended: `busy` made no call, or gave its call up for another ask. */
-export type S104Outcome = "answered" | "failed" | "busy";
+/**
+ * How an ask ended: `busy` made no call, or gave its call up for another ask; `replaced` was
+ * ended, or its answer dropped, as its offer was replaced, so the one that replaced it is asked
+ * as soon as a change is.
+ */
+export type S104Outcome = "answered" | "failed" | "busy" | "replaced";
 
 export class S104ChangeDue {
   /** Whether the levels changed since the vessel's last answered ask began. */
