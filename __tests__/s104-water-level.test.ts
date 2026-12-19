@@ -15,7 +15,8 @@ import {
 } from "../src/s104-offer";
 import type { CellInfo } from "../src/ingest/cells";
 import type { ChartIndex } from "../src/spatial/chart-index";
-import { S104_CHANGE_MIN_MS, WaterLevelService } from "../src/water-level-service";
+import { S104_CHANGE_MIN_MS } from "../src/s104-change-due";
+import { WaterLevelService } from "../src/water-level-service";
 
 /**
  * The S-104 water-level source (plan §4.5, decision 2026-12-17) through another plugin's
@@ -558,15 +559,19 @@ describe("the tidalCurrentsS100 offer", () => {
     const o = offer();
     const throwing = {
       ...o.value,
-      onChange(listener: Listener) {
+      onChange(listener: Listener, opts?: { onReady?: () => unknown }) {
         kept.push(listener);
+        // Called back while subscribing, then failing: none of it counts.
+        listener({ changes: [{ quantity: "waterLevel" }] });
+        opts?.onReady?.();
         throw new Error("no listeners today");
       }
     };
     const noStop = {
       ...offer().value,
-      onChange(listener: Listener) {
+      onChange(listener: Listener, opts?: { onReady?: () => unknown }) {
         kept.push(listener);
+        opts?.onReady?.();
         return "subscribed";
       }
     };
@@ -577,7 +582,10 @@ describe("the tidalCurrentsS100 offer", () => {
     const counted: number[] = [];
     try {
       for (const value of [throwing, noStop]) {
+        const taking = told;
         cb([{ setter: "tc", value }]);
+        // Only `follow`'s own: another offer serves the levels.
+        counted.push(told - taking);
         const before = told;
         kept.at(-1)?.({ changes: [{ quantity: "waterLevel" }] });
         counted.push(told - before);
@@ -593,16 +601,20 @@ describe("the tidalCurrentsS100 offer", () => {
       off();
       stop();
     }
-    expect([kept.length, ...counted]).toEqual([3, 0, 0]);
+    expect([kept.length, ...counted]).toEqual([3, 1, 0, 1, 0]);
   });
 
   test("gives an idle call up for an ask that comes to wait, and tells the offer to stop it", async () => {
     const o = offer({ takes: ["signal"] });
     let release = (): void => undefined;
+    let toldBefore: boolean | undefined;
     const value = {
       ...o.value,
       s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
         const answer = o.value.s104Levels(...args);
+        if (o.calls.length === 2) {
+          toldBefore = o.calls[0]?.opts?.signal?.aborted;
+        }
         return o.calls.length === 1 ? new Promise((r) => (release = () => r(answer))) : answer;
       }
     };
@@ -620,13 +632,48 @@ describe("the tidalCurrentsS100 offer", () => {
     await region;
     const told = o.calls[0]?.opts?.signal?.aborted;
     release();
-    // The region's call was made while the idle one had not settled.
-    expect([outcome, told, o.calls.length, o.calls[1]?.points.length]).toEqual([
+    // The region's call was made while the idle one had not settled, after it was told to stop.
+    expect([outcome, told, toldBefore, o.calls.length, o.calls[1]?.points.length]).toEqual([
       "gave way",
+      true,
       true,
       2,
       2
     ]);
+  });
+
+  test("lets an idle call given up on give way no more: it counts until it settles", async () => {
+    const calls: AbortSignal[] = [];
+    const hung = {
+      capabilities: { s104Levels: { opts: ["signal"] } },
+      s104Levels: (_p: unknown, _s: string, _e: string, o: { signal: AbortSignal }) => {
+        calls.push(o.signal);
+        return new Promise(() => undefined);
+      }
+    };
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => Date.now()
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    jest.useFakeTimers();
+    try {
+      const idle = client([BREST], NOW, NOW, { idle: true });
+      const out = jest.advanceTimersByTimeAsync(15000);
+      await expect(idle).rejects.toThrow(/no answer in 15 s/);
+      await out;
+      // The region waits for the call given up on, not past it.
+      const region = client([BREST, [-4.4, 48.4]], NOW, NOW);
+      const waited = jest.advanceTimersByTimeAsync(15000);
+      await expect(region).rejects.toThrow(/has not settled/);
+      await waited;
+      expect(calls.map((x) => x.aborted)).toEqual([true]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("makes no idle call while an ask waits, or on an offer that takes no signal", async () => {
@@ -831,6 +878,59 @@ describe("the S-104 water-level source", () => {
     expect(next).toBeGreaterThan(1);
     expect(busyHealth ?? "").not.toMatch(/failed|busy/);
     expect(o.calls.at(-1)?.points[0]?.[0]).toBeCloseTo(away[0], 6);
+    s.stop();
+  });
+
+  test("asks a due level while a change's ask is under way, which gives way to it", async () => {
+    const o = offer({ takes: ["signal"] });
+    let held = false;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        const answer = o.value.s104Levels(...args);
+        return held ? new Promise(() => undefined) : answer;
+      }
+    };
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    s.s104 = () =>
+      clientOf(
+        [value],
+        () => NOW,
+        () => mono
+      );
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => {
+      change = listener;
+      return () => undefined;
+    };
+    const M = S104_CHANGE_MIN_MS;
+    const away = project(BREST, 90, 6000);
+    const asks: number[] = [];
+    const at = async (t: number, where: LonLat = BREST): Promise<void> => {
+      mono = t;
+      s.refresh(where, NOW);
+      await settle();
+      asks.push(o.calls.length);
+    };
+    await at(0);
+    held = true;
+    change();
+    await at(M);
+    held = false;
+    await at(6 * M + 1, away);
+    await at(8 * M, away);
+    // Answered, the change's call hangs, the move's ask is made past it, and the change it covers
+    // is not asked again.
+    expect(asks).toEqual([1, 2, 3, 3]);
+    expect(o.calls[1]?.opts?.signal?.aborted).toBe(true);
+    expect(o.calls[2]?.points[0]?.[0]).toBeCloseTo(away[0], 6);
+    expect(s.now(away, NOW)).toMatchObject({ h: 2, source: "s104:ibi" });
     s.stop();
   });
 

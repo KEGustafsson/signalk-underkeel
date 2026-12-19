@@ -219,11 +219,10 @@ function busy(offer: object, mono: () => number): boolean {
 interface Turn {
   /** The vessel's ask, due: it goes before the planned regions waiting. */
   first?: boolean;
-  /**
-   * Calls only on a free offer with no ask waiting, and gives way to one that comes to wait: the
-   * ask rejects, and its client tells the offer to stop the call (`clientOf`).
-   */
+  /** Calls only on a free offer with no ask waiting, and gives way to one that comes to wait. */
   idle?: boolean;
+  /** Tells the offer to stop the call: an idle one, before it gives way. */
+  stop?: () => void;
 }
 
 /**
@@ -233,8 +232,9 @@ interface Turn {
  * synchronous, so two waiters woken together cannot both call. The vessel's ask (`first`) goes
  * before any planned region's waiting, so plans prepared one after another cannot keep the
  * vessel's level from its refresh. An `idle` ask never waits: it rejects with `S104Busy` where it
- * would, and its call, once made, gives way to an ask that comes to wait for it: the ask rejects
- * with `S104Busy`, and the offer is told to stop the call.
+ * would, and its call, once made, gives way to an ask that comes to wait for it: the offer is
+ * told to stop the call (`stop`), then freed, and the ask rejects with `S104Busy`. A call given up
+ * on gives way no more.
  */
 async function callAlone(
   offer: object,
@@ -361,6 +361,8 @@ function start(
       new Promise<never>((_, reject) => {
         mine.giveWay = () => {
           mine.giveWay = undefined;
+          // Told to stop before the offer is free, so the next call never meets it running.
+          turn.how.stop?.();
           free();
           reject(new S104Busy("the S-104 call gave way to another ask"));
         };
@@ -370,7 +372,12 @@ function start(
   running.set(offer, mine);
   turn.leave();
   void mine.settled.then(free);
-  return withTimeout(answer, ASK_TIMEOUT_MS, offer);
+  return withTimeout(answer, ASK_TIMEOUT_MS, offer).catch((e: unknown) => {
+    // Given up on (timed out or stopped), it gives way no more: it counts as any call does until
+    // it settles or is abandoned.
+    mine.giveWay = undefined;
+    throw e;
+  });
 }
 
 /**
@@ -436,7 +443,7 @@ export function clientOf(
             : levels.call(offer, pts, from, to),
         mono,
         refused,
-        { first, idle }
+        { first, idle, stop: abort }
       );
     } catch (e: unknown) {
       // Given up on, the call is told to stop: an offer that takes a signal frees itself sooner.

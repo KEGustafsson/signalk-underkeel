@@ -76,8 +76,10 @@ function subscribe(sub: Following, offer: ChangingOffer): void {
   if (typeof offer.onChange !== "function") {
     return;
   }
-  // Once subscribing failed, its callbacks never count, though the other plugin may keep them.
-  let live = true;
+  // Its callbacks count once `onChange` returned the call that ends them: one made while it runs
+  // is dropped (`follow` says the levels moved anyway), and none counts if subscribing failed,
+  // though the other plugin may keep them.
+  let live = false;
   const mine = (): boolean => live && following === sub;
   try {
     const stop = offer.onChange.call(
@@ -97,12 +99,10 @@ function subscribe(sub: Following, offer: ChangingOffer): void {
     );
     if (typeof stop === "function") {
       sub.stop = () => void (stop as () => unknown)();
-    } else {
-      live = false;
+      live = true;
     }
   } catch {
     // Followed by no events, the offer is asked on the interval.
-    live = false;
   }
 }
 

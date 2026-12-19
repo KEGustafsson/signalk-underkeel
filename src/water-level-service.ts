@@ -25,6 +25,8 @@ import {
   SignalKTideProvider,
   STALE_AFTER_MS
 } from "./model/water-level";
+import type { S104Outcome } from "./s104-change-due";
+import { S104ChangeDue } from "./s104-change-due";
 import { onS104Change, S104Busy, s104Client } from "./s104-offer";
 import type { ChartIndex } from "./spatial/chart-index";
 
@@ -49,12 +51,6 @@ const S104_REFETCH_METRES = S104_REACH_METRES / 2;
 /** How far before and after now an S-104 series is asked for. */
 const S104_BEFORE_MS = 3600 * 1000;
 const S104_AHEAD_MS = 48 * 3600 * 1000;
-/**
- * After the S-104 levels changed (`onS104Change`) the vessel's is asked again once this long has
- * passed since the last ask: a download sends its changes over a few seconds, each event at most
- * 2 s after the last.
- */
-export const S104_CHANGE_MIN_MS = 10000;
 
 /** Forecast points kept between plans; the one asked longest ago goes first. */
 const MAX_AREA_FORECASTS = 96;
@@ -128,16 +124,14 @@ export class WaterLevelService {
   s104: () => S104Client | string = s104Client;
   /** The vessel's S-104 ask in flight, if any. */
   private s104Asking?: Promise<void>;
+  /** The vessel's ask for a change alone in flight (`idle`), which a due one does not wait for. */
+  private s104Idle?: Promise<void>;
   /** Follows the changes of the S-104 levels (`s104-offer.ts`); replaced in tests. */
   s104Changes: (listener: () => void) => () => void = onS104Change;
   /** Stops following them; set once the vessel's level is first asked. */
   private s104Unwatch?: () => void;
-  /** Whether the S-104 levels changed since the vessel's last answered ask began. */
-  private s104Changed = false;
-  /** How long after the last ask settled a change is asked: longer once a change's ask failed. */
-  private s104ChangeWait = S104_CHANGE_MIN_MS;
-  /** When the vessel's last ask settled, on the monotonic clock. */
-  private s104Settled = -Infinity;
+  /** When the vessel's level is due again because the S-104 levels changed. */
+  private readonly s104Change = new S104ChangeDue(FMI_RETRY_MS);
 
   /** `mono` times fetch and retry intervals: a clock that never steps. */
   constructor(
@@ -197,11 +191,11 @@ export class WaterLevelService {
 
   /**
    * Asks the S-104 level at the vessel when it is due, as FMI is (`refresh`): on the interval,
-   * when the vessel is half the level's reach from where it was asked, when the answer is near
-   * stale, or `S104_CHANGE_MIN_MS` after the last ask settled once the levels changed
-   * (`FMI_RETRY_MS` after an ask that failed, so a change stays due until one is answered). An
-   * ask for a change alone does not go before the planned regions waiting on the offer: the
-   * level held meanwhile was a valid answer. One ask at a time here; and the client makes one call at a time on an offer, shared
+   * when the vessel is half the level's reach from where it was asked, or when the answer is near
+   * stale. Once the levels changed it is also asked `S104_CHANGE_MIN_MS` after the last ask
+   * settled (`S104ChangeDue`), alone (`idle`): on a free offer only, giving way to any ask that
+   * comes to wait, and never in place of a due ask, which goes ahead of it. One due ask and one
+   * for a change at a time here; and the client makes one call at a time on an offer, shared
    * with planned regions: an ask waits up to 15 s for the call running there, and a call that
    * never settles stops counting 5 minutes after it began, on the monotonic clock
    * (`ASK_ABANDON_MS`).
@@ -211,7 +205,7 @@ export class WaterLevelService {
       return;
     }
     this.s104Unwatch ??= this.s104Changes(() => {
-      this.s104Changed = true;
+      this.s104Change.mark();
     });
     if (this.s104Asking) {
       return;
@@ -225,8 +219,9 @@ export class WaterLevelService {
     const due =
       since >= this.config.waterLevel.updateInterval * 1000 ||
       ((moved || ageing) && since >= FMI_RETRY_MS);
-    // Spaced from when the last ask settled: it may have waited on the offer for its call.
-    if (due || (this.s104Changed && mono - this.s104Settled >= this.s104ChangeWait)) {
+    // A due ask does not wait for a change's: that one gives way to it on the offer.
+    // A change's is spaced from when the last ask settled: it may have waited for its call.
+    if (due || (!this.s104Idle && this.s104Change.ready(mono))) {
       this.askVessel(p, position, now, due, mono);
     }
   }
@@ -248,24 +243,24 @@ export class WaterLevelService {
     if (due) {
       this.lastFetch = mono;
     }
-    // A change during this ask may not be in its answer: it is asked again after it.
-    const pending = this.s104Changed;
-    this.s104Changed = false;
-    this.s104Asking = this.askS104([p], [position], now, {
+    const ended = this.s104Change.begin(due);
+    const asking = this.askS104([p], [position], now, {
       first: due,
       idle: !due,
       datum: sharedDatum(this.datums)
-    })
-      .then((outcome) => {
-        const answered = outcome === "answered";
-        // A busy offer, or a call given way: asked again as soon as a change is, not a minute later.
-        this.s104ChangeWait = outcome === "failed" ? FMI_RETRY_MS : S104_CHANGE_MIN_MS;
-        this.s104Changed ||= pending && !answered;
-      })
-      .finally(() => {
-        this.s104Settled = this.mono();
+    }).then((outcome) => {
+      ended(outcome, this.mono());
+      if (due) {
         this.s104Asking = undefined;
-      });
+      } else {
+        this.s104Idle = undefined;
+      }
+    });
+    if (due) {
+      this.s104Asking = asking;
+    } else {
+      this.s104Idle = asking;
+    }
   }
 
   /**
@@ -280,7 +275,7 @@ export class WaterLevelService {
     points: readonly LonLat[],
     now: number,
     ask: S104Ask = {}
-  ): Promise<"answered" | "failed" | "busy"> {
+  ): Promise<S104Outcome> {
     const client = this.s104();
     if (typeof client === "string") {
       providers.forEach((p) => p.fail(client));
