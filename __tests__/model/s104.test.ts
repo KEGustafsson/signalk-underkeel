@@ -16,6 +16,7 @@ import {
   S104_SIGMA,
   S104Provider
 } from "../../src/model/s104";
+import { timeReader } from "../../src/model/s104-read";
 import {
   CHART_DATUM_SIGMA,
   highestWaterLevel,
@@ -128,6 +129,10 @@ describe("an S-104 answer from another plugin", () => {
     expect(bad({ source: "ibi", times: ["2026-12-17T12:00:00Z"], heights: ["1"] })).toMatch(
       /does not pair/
     );
+    // eslint-disable-next-line no-sparse-arrays -- a hole an in-process answer can hold
+    const holed = [1, , 3];
+    const times = ["2026-12-17T12:00:00Z", "2026-12-17T13:00:00Z", "2026-12-17T14:00:00Z"];
+    expect(bad({ source: "ibi", times, heights: holed })).toMatch(/does not pair/);
     expect(bad({ source: "other", times: [], heights: [] })).toMatch(/without describing it/);
   });
 
@@ -260,9 +265,13 @@ describe("an S-104 answer from another plugin", () => {
       NOW
     ) as { points: unknown[] };
     expect(a.points[0]).toMatch(/does not pair one height with each time/);
-    expect(parseS104Answer({ ...raw, issued: long }, [BREST, [0, 0]], NOW)).toMatch(
-      /is not a time/
+    expect(parseS104Answer({ ...raw, issued: long.repeat(1000) }, [BREST, [0, 0]], NOW)).toBe(
+      "the S-104 answer's issue time is not a time"
     );
+    const reader = timeReader();
+    const read = Array.from({ length: 5000 }, (_, k) => reader.parse(`${long}${k}`));
+    expect(read.filter((t) => t !== undefined)).toEqual([]);
+    expect(reader.over).toBeUndefined();
   });
 
   test("is refused whole when it describes more sources than points asked", () => {
@@ -274,7 +283,7 @@ describe("an S-104 answer from another plugin", () => {
 
   test("is refused whole when it states an issue time that is not a time", () => {
     expect(parseS104Answer({ ...raw, issued: "yesterday" }, [BREST, [0, 0]], NOW)).toBe(
-      'the S-104 answer\'s issue time "yesterday" is not a time'
+      "the S-104 answer's issue time is not a time"
     );
     expect(parseS104Answer({ ...raw, issued: 0 }, [BREST, [0, 0]], NOW)).toMatch(/is not a time/);
     const unstated = parseS104Answer({ ...raw, issued: null }, [BREST, [0, 0]], NOW);
@@ -403,6 +412,14 @@ describe("the S-104 level at a point", () => {
       expect(wl.degraded).toMatch(/no S-104 source covers the point/);
       expect(wl.h).toBeCloseTo(-0.6);
     }
+  });
+
+  test("keeps as its floor a level before its fetch too, one a route check may have used", () => {
+    const p = provider(series((k) => (k === -1 ? -0.9 : -0.3)));
+    p.take("no S-104 source covers the point", { fetchedAt: NOW + HOUR });
+    const wl = resolveWaterLevel(p, onLat, BREST, NOW + HOUR, NOW + HOUR);
+    expect(wl.degraded).toMatch(/no S-104 source covers the point/);
+    expect(wl.h).toBeCloseTo(-0.9);
   });
 
   test("answers the same from its state on another thread", () => {

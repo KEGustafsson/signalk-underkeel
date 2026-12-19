@@ -82,7 +82,8 @@ export function timeReader(): TimeReader {
   const instants = new Set<number>();
   const r: TimeReader = {
     parse: (v) => {
-      if (typeof v !== "string" || r.over !== undefined) {
+      // A string too long to be a time is neither hashed nor kept.
+      if (typeof v !== "string" || v.length > MAX_TIME_LENGTH || r.over !== undefined) {
         return undefined;
       }
       if (!seen.has(v)) {

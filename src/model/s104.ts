@@ -173,8 +173,12 @@ function valuesOf(
   if (!Array.isArray(times) || !Array.isArray(heights) || times.length !== heights.length) {
     return undefined;
   }
-  if (heights.some((h) => h !== null && finiteNumber(h) === undefined)) {
-    return undefined;
+  // Every slot, a hole included: `some` skips holes, and a hole is no height.
+  for (let i = 0; i < heights.length; i++) {
+    const h: unknown = heights[i];
+    if (h !== null && finiteNumber(h) === undefined) {
+      return undefined;
+    }
   }
   const out: [number, number | null][] = [];
   for (let i = 0; i < times.length; i++) {
@@ -219,7 +223,7 @@ export function parseS104Answer(
   }
   const issued = timeOf(a.issued);
   if (stated(a.issued) && issued === undefined) {
-    return `the S-104 answer's issue time ${JSON.stringify(a.issued)} is not a time`;
+    return "the S-104 answer's issue time is not a time";
   }
   const time = timeReader();
   const sources = sourcesOf(a.sources);
@@ -258,19 +262,17 @@ export function parseS104Answer(
 }
 
 /**
- * The time from `from` on the series is lowest at, among `from` and its values after it; `from`
- * when it has none there.
+ * The time the series is lowest at, over all its values: linear between them, it is lowest at
+ * one. `none` when it has no value.
  */
-function lowestAt(values: readonly [number, number | null][], from: number): number {
+function lowestAt(values: readonly [number, number | null][], none: number): number {
   let best: [number, number] | undefined;
-  const times = [from, ...values.map(([t]) => t).filter((t) => t > from)];
-  for (const t of times) {
-    const h = interpolate(values, t);
-    if (h !== undefined && (best === undefined || h < best[1])) {
+  for (const [t, h] of values) {
+    if (h !== null && (best === undefined || h < best[1])) {
       best = [t, h];
     }
   }
-  return best?.[0] ?? from;
+  return best?.[0] ?? none;
 }
 
 /** The value at `t`, linear between two values; undefined outside them or next to a gap. */
@@ -365,8 +367,9 @@ export class S104Provider implements WaterLevelProvider {
    * refuses (no source covers it, or its part cannot be read) is no longer served the series held
    * before: the source's latest word is that it has no level there, so the level falls back,
    * marked, as a point FMI refuses does. The series stays as the fallback's floor
-   * (`lastLevel`): its lowest level from its fetch on, any time a look-ahead may have been served,
-   * so a fallback is never above a level it served, on a falling tide or across a gap too. An ask
+   * (`lastLevel`): its lowest level over all its times, any a look-ahead or a route check may have
+   * been served, so a fallback is never above a level it served, on a falling tide or across a gap
+   * too. An ask
    * that fails is `fail`.
    */
   take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
