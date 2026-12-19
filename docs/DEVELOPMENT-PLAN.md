@@ -1162,9 +1162,10 @@ and `h = 0` would then assume more water than was last observed.
     (`via`) adds 0.1 m to σ in quadrature, until its datums are checked against gauges
     (`datumValidated`, signalk-router-data#56). The datum only picks which level comes. The
     other two can lower P(UKC < 0), and the rule for each is stated here. The conversion widens
-    σ, which moves P toward one half: up where the mean clearance is positive, down only where it
-    is negative, where P stays over one half, at or above the route check's highest acceptance
-    (0.5) and the presets' alarm levels (a custom alarm level over 0.5 can be left). The node
+    σ, which moves P toward one half: up where the mean clearance is positive, down where it is
+    negative. There P stays over one half, but a feature beyond the buffer counts at its P
+    weighted by its chart position (§4.3), and that weighted risk can fall below a level the
+    look-ahead or a route check compares it with, the default alarm level 0.2 included. The node
     rule takes a level away: the vessel, or a planned region with such a point, is then on the
     fallback (chart datum, no higher than the last level the source gave, σ 0.3 m), marked, as
     with any point with no level. A region is asked afresh and has no last level, so where the
