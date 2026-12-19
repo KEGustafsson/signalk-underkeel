@@ -9,6 +9,7 @@ import {
   clientOf,
   onS104Change,
   S104_PROPERTY,
+  S104Busy,
   s104Client,
   watchS104
 } from "../src/s104-offer";
@@ -551,18 +552,37 @@ describe("the tidalCurrentsS100 offer", () => {
     expect([listeners.length, ...seen]).toEqual([2, 0, 1]);
   });
 
-  test("still asks an offer whose change events cannot be followed", async () => {
+  test("still asks an offer whose change events cannot be followed, and counts none of them", async () => {
+    type Listener = (event: unknown) => void;
+    const kept: Listener[] = [];
     const o = offer();
-    const value = {
+    const throwing = {
       ...o.value,
-      onChange() {
+      onChange(listener: Listener) {
+        kept.push(listener);
         throw new Error("no listeners today");
+      }
+    };
+    const noStop = {
+      ...offer().value,
+      onChange(listener: Listener) {
+        kept.push(listener);
+        return "subscribed";
       }
     };
     let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
     const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    let told = 0;
+    const off = onS104Change(() => told++);
+    const counted: number[] = [];
     try {
-      cb([{ setter: "tc", value }]);
+      for (const value of [throwing, noStop]) {
+        cb([{ setter: "tc", value }]);
+        const before = told;
+        kept.at(-1)?.({ changes: [{ quantity: "waterLevel" }] });
+        counted.push(told - before);
+      }
+      cb([{ setter: "tc", value: throwing }]);
       const client = s104Client();
       expect(typeof client).toBe("function");
       if (typeof client === "function") {
@@ -570,8 +590,37 @@ describe("the tidalCurrentsS100 offer", () => {
       }
       expect(o.calls).toHaveLength(1);
     } finally {
+      off();
       stop();
     }
+    expect([kept.length, ...counted]).toEqual([3, 0, 0]);
+  });
+
+  test("makes an idle ask's call only on a free offer, and rejects it as busy otherwise", async () => {
+    const o = offer();
+    let release = (): void => undefined;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        const answer = o.value.s104Levels(...args);
+        return o.calls.length === 1 ? new Promise((r) => (release = () => r(answer))) : answer;
+      }
+    };
+    const client = clientOf([value], () => NOW);
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const running = client([BREST], NOW, NOW + HOUR);
+    await settle();
+    const busy = await client([BREST], NOW, NOW + HOUR, { idle: true }).then(
+      () => "answered",
+      (e: unknown) => (e instanceof S104Busy ? "busy" : String(e))
+    );
+    const callsWhileBusy = o.calls.length;
+    release();
+    await running;
+    await client([BREST], NOW, NOW + HOUR, { idle: true });
+    expect([busy, callsWhileBusy, o.calls.length]).toEqual(["busy", 1, 2]);
   });
 });
 
@@ -629,6 +678,80 @@ describe("the S-104 water-level source", () => {
     // The first ask answered at 15 s: its change is asked 10 s after that, not after it began.
     expect(asks).toEqual([1, 1, 2]);
     expect(firsts).toEqual([true, false]);
+    s.stop();
+  });
+
+  test("asks a change only when the offer is free, and a failed one puts off no move's ask", async () => {
+    const o = offer();
+    let release = (): void => undefined;
+    let held = false;
+    let failing = false;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        if (failing) {
+          o.calls.push({ points: args[0], start: args[1], end: args[2], args: args.length });
+          return Promise.reject(new Error("down"));
+        }
+        const answer = o.value.s104Levels(...args);
+        return held ? new Promise((r) => (release = () => r(answer))) : answer;
+      }
+    };
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    s.s104 = () =>
+      clientOf(
+        [value],
+        () => NOW,
+        () => mono
+      );
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => {
+      change = listener;
+      return () => undefined;
+    };
+    const M = S104_CHANGE_MIN_MS;
+    const asks: number[] = [];
+    const at = async (t: number, where: LonLat = BREST): Promise<void> => {
+      mono = t;
+      s.refresh(where, NOW);
+      await settle();
+      asks.push(o.calls.length);
+    };
+    await at(0);
+    // A planned region's call holds the offer: the change's ask makes no call and stays due.
+    held = true;
+    const region = s.area([-4.6, 48.3, -4.4, 48.45], NOW);
+    await settle();
+    held = false;
+    const regionCalls = o.calls.length;
+    change();
+    await at(M);
+    const busyHealth = s.status(BREST, NOW).health?.message;
+    // A region asked after the change takes the offer's next call, not the vessel's change.
+    const later = s.area([-5, 48, -4, 49], NOW);
+    await settle();
+    release();
+    await Promise.all([region, later]);
+    const next = o.calls[regionCalls]?.points.length ?? 0;
+    await at(2 * M);
+    // A change whose ask fails does not put off the ask the vessel's move makes due.
+    failing = true;
+    change();
+    await at(5 * M);
+    failing = false;
+    const away = project(BREST, 90, 6000);
+    // 60 s after the answered ask at 20 s; the failed one at 50 s does not count.
+    await at(8 * M + 1, away);
+    expect(asks).toEqual([1, regionCalls, regionCalls + 2, regionCalls + 3, regionCalls + 4]);
+    expect(next).toBeGreaterThan(1);
+    expect(busyHealth ?? "").not.toMatch(/failed|busy/);
+    expect(o.calls.at(-1)?.points[0]?.[0]).toBeCloseTo(away[0], 6);
     s.stop();
   });
 

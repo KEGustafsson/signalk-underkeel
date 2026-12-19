@@ -76,6 +76,13 @@ function renew(t: Turns): void {
 let generation = 0;
 
 const STOPPED = "the S-104 request was stopped";
+
+/** An `idle` ask found the offer busy and made no call. */
+export class S104Busy extends Error {
+  constructor() {
+    super("the S-104 offer is busy with another call");
+  }
+}
 const REPLACED = "the S-104 offer was replaced while it was asked";
 
 /** The part of the offer read here. */
@@ -200,7 +207,9 @@ function subscribe(sub: Following, offer: S104Offer): void {
   if (typeof offer.onChange !== "function") {
     return;
   }
-  const mine = (): boolean => following === sub;
+  // Once subscribing failed, its callbacks never count, though the other plugin may keep them.
+  let live = true;
+  const mine = (): boolean => live && following === sub;
   try {
     const stop = offer.onChange.call(
       offer,
@@ -219,9 +228,12 @@ function subscribe(sub: Following, offer: S104Offer): void {
     );
     if (typeof stop === "function") {
       sub.stop = () => void (stop as () => unknown)();
+    } else {
+      live = false;
     }
   } catch {
     // Followed by no events, the offer is asked on the interval.
+    live = false;
   }
 }
 
@@ -298,23 +310,34 @@ function withTimeout<T>(p: Promise<T>, ms: number, offer: object): Promise<T> {
   });
 }
 
+/** Whether a call runs on `offer` that has not been abandoned (`ASK_ABANDON_MS`). */
+function busy(offer: object, mono: () => number): boolean {
+  const r = running.get(offer);
+  return r !== undefined && mono() - r.began < ASK_ABANDON_MS;
+}
+
 /**
  * Makes `call` on `offer` once no other call runs on it (`ASK_ABANDON_MS`). An ask waits for the
  * call running there up to `ASK_TIMEOUT_MS`, so the vessel's ask and a planned region's queue
  * rather than lose one; past that it rejects without calling. Taking the free offer is
  * synchronous, so two waiters woken together cannot both call. The vessel's ask (`first`) goes
  * before any planned region's waiting, so plans prepared one after another cannot keep the
- * vessel's level from its refresh.
+ * vessel's level from its refresh. An `idle` ask makes its call only if it would not wait, and
+ * rejects with `S104Busy` otherwise.
  */
 async function callAlone(
   offer: object,
   call: () => Promise<unknown>,
   mono: () => number,
   refused: () => string | undefined,
-  first = false
+  first = false,
+  idle = false
 ): Promise<unknown> {
   const deadline = mono() + ASK_TIMEOUT_MS;
   const t = turnsOf(offer);
+  if (idle && (busy(offer, mono) || (!first && t.first > 0))) {
+    throw new S104Busy();
+  }
   let waiting = first;
   // The vessel's ask stops waiting once it calls, or gives up.
   const leave = (): void => {
@@ -437,7 +460,7 @@ export function clientOf(
     end: number,
     ask: S104Ask = {}
   ): Promise<S104Answer> => {
-    const { signal, first, datum, nodeMax } = ask;
+    const { signal, first, idle, datum, nodeMax } = ask;
     const refused = (): string | undefined =>
       generation !== made || signal?.aborted === true
         ? STOPPED
@@ -465,7 +488,8 @@ export function clientOf(
             : levels.call(offer, pts, from, to),
         mono,
         refused,
-        first
+        first,
+        idle
       );
     } catch (e: unknown) {
       // Given up on, the call is told to stop: an offer that takes a signal frees itself sooner.

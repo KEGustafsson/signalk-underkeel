@@ -25,7 +25,7 @@ import {
   SignalKTideProvider,
   STALE_AFTER_MS
 } from "./model/water-level";
-import { onS104Change, s104Client } from "./s104-offer";
+import { onS104Change, S104Busy, s104Client } from "./s104-offer";
 import type { ChartIndex } from "./spatial/chart-index";
 
 /**
@@ -227,22 +227,41 @@ export class WaterLevelService {
       ((moved || ageing) && since >= FMI_RETRY_MS);
     // Spaced from when the last ask settled: it may have waited on the offer for its call.
     if (due || (this.s104Changed && mono - this.s104Settled >= this.s104ChangeWait)) {
-      this.lastFetch = mono;
-      this.askVessel(p, position, now, due);
+      this.askVessel(p, position, now, due, mono);
     }
   }
 
-  /** Asks the vessel's level; `first` (one due) goes before the planned regions waiting. */
-  private askVessel(p: S104Provider, position: LonLat, now: number, first: boolean): void {
+  /**
+   * Asks the vessel's level. One `due` goes before the planned regions waiting and sets the
+   * interval's clock. One for a change alone calls only when the offer is free (`idle`), so it
+   * takes no turn a region waits for, and moves the clock only once answered, so a failed one
+   * puts off no refresh the vessel's move or the answer's age makes due.
+   */
+  private askVessel(
+    p: S104Provider,
+    position: LonLat,
+    now: number,
+    due: boolean,
+    mono: number
+  ): void {
+    if (due) {
+      this.lastFetch = mono;
+    }
     // A change during this ask may not be in its answer: it is asked again after it.
     const pending = this.s104Changed;
     this.s104Changed = false;
     this.s104Asking = this.askS104([p], [position], now, {
-      first,
+      first: due,
+      idle: !due,
       datum: sharedDatum(this.datums)
     })
-      .then((answered) => {
-        this.s104ChangeWait = answered ? S104_CHANGE_MIN_MS : FMI_RETRY_MS;
+      .then((outcome) => {
+        const answered = outcome === "answered";
+        if (answered) {
+          this.lastFetch = Math.max(this.lastFetch, mono);
+        }
+        // A busy offer made no call: asked again as soon as a change is, not a minute later.
+        this.s104ChangeWait = outcome === "failed" ? FMI_RETRY_MS : S104_CHANGE_MIN_MS;
         this.s104Changed ||= pending && !answered;
       })
       .finally(() => {
@@ -255,30 +274,34 @@ export class WaterLevelService {
    * Asks the S-104 levels at `points` in one request and gives each provider its point's part.
    * With no client, or a failed ask, each provider keeps serving what it held and says why; a
    * point the answer refuses is no longer served it, which stays only as the fallback's floor
-   * (`S104Provider.take`). Resolves whether an answer came; never rejects.
+   * (`S104Provider.take`). Resolves whether an answer came, or the offer was busy for an `idle`
+   * ask (no call made, the providers untouched); never rejects.
    */
   private async askS104(
     providers: readonly S104Provider[],
     points: readonly LonLat[],
     now: number,
     ask: S104Ask = {}
-  ): Promise<boolean> {
+  ): Promise<"answered" | "failed" | "busy"> {
     const client = this.s104();
     if (typeof client === "string") {
       providers.forEach((p) => p.fail(client));
-      return false;
+      return "failed";
     }
     try {
       const answer = await client(points, now - S104_BEFORE_MS, now + S104_AHEAD_MS, ask);
       if (this.stopped) {
-        return false;
+        return "failed";
       }
       providers.forEach((p, i) => p.take(answer.points[i] ?? "no answer for the point", answer));
-      return true;
+      return "answered";
     } catch (e: unknown) {
+      if (e instanceof S104Busy) {
+        return "busy";
+      }
       const why = `S-104 request failed: ${e instanceof Error ? e.message : String(e)}`;
       providers.forEach((p) => p.fail(why));
-      return false;
+      return "failed";
     }
   }
 

@@ -1184,14 +1184,16 @@ and `h = 0` would then assume more water than was last observed.
     answered, not from when the ask began. 10 s is the least spacing, not a bound: the ask also
     waits for one under way. A change during an ask is asked again after it, as that answer may
     predate it. An ask after a change that gets no answer leaves the change due, asked again 60 s
-    after it (as a failed FMI fetch), so a transient failure does not wait for the interval and
-    a lasting one is not asked every 10 s. An ask for a change alone does not go before a planned
-    region waiting on the offer, so a burst of changes cannot use up a region's wait. Until the new
-    answer the vessel keeps the level it holds, which was a valid answer when given. The change's
-    box is not used: one point is asked, so any water-level change re-asks it. An offer without
-    change events, or one that cannot be subscribed to, is asked on the interval as before. A
-    subscription the other plugin fails to end is ignored from then on, even if that offer is
-    followed again. A planned region keeps the levels of its preparation; re-preparing it on a
+    after it (as a failed FMI fetch), so a transient failure does not wait for the interval and a
+    lasting one is not asked every 10 s. An ask for a change alone is made only when the offer is
+    free: one that would wait for another call makes none and stays due, so it never takes a turn a
+    planned region waits for, nor adds a call to a region's wait. It moves the clock of the
+    interval, the move and the age only once answered, so a failed one puts off no ask those make
+    due. Until the new answer the vessel keeps the level it holds, which was a valid answer when
+    given. The change's box is not used: one point is asked, so any water-level change re-asks it.
+    An offer without change events, or one that cannot be subscribed to, is asked on the interval as
+    before. A subscription the other plugin fails to end is ignored from then on, even if that offer
+    is followed again. A planned region keeps the levels of its preparation; re-preparing it on a
     change is a follow-up.
   - **Not yet.** An offer without `s104Levels` serves no level, and the status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
     `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges
