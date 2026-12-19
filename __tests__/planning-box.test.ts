@@ -319,6 +319,27 @@ describe("prepare", () => {
     });
   });
 
+  test("a prepare whose charts in use moved off the region during the level lookup is refused", async () => {
+    let box: Bbox | undefined;
+    let index = fixtureIndex();
+    const deps = (): RouteServiceDeps =>
+      routeDeps({
+        index,
+        chartBox: () => box,
+        areaLevels: () => {
+          box = FAR;
+          index = { ...index };
+          return Promise.resolve(undefined);
+        }
+      });
+    const api = planningApi(deps, "test");
+    expect(await api.prepare(REGION, NEVER)).toEqual({
+      ok: false,
+      status: 503,
+      error: "the chart box around the vessel no longer covers the region; prepare it again"
+    });
+  });
+
   test("a region kept after its index was replaced does not keep that index in memory", async () => {
     v8.setFlagsFromString("--expose-gc");
     const collect = vm.runInNewContext("gc") as () => void;
@@ -393,6 +414,39 @@ describe("prepare", () => {
     expect(b.current()).toBeUndefined();
     expect(await asked(c.value)).toEqual(released);
     expect(fake.jobs).toHaveLength(1);
+  });
+
+  test("a box released while the region's levels are fetched refuses the prepare", async () => {
+    const fake: Fake = { jobs: [], release: () => undefined };
+    const { b } = boxes({ fake });
+    let armed = false;
+    const deps = routeDeps({
+      chartBox: () => FAR,
+      areaLevels: () => {
+        if (armed) {
+          b.release();
+        }
+        return Promise.resolve(undefined);
+      }
+    });
+    const api = planningApi(
+      () => deps,
+      "test",
+      () => b
+    );
+    const first = api.prepare(REGION, NEVER);
+    await flush();
+    fake.release();
+    const a = await first;
+    if (!a.ok) {
+      throw new Error(a.error);
+    }
+    armed = true;
+    expect(await api.prepare(REGION, NEVER)).toEqual({
+      ok: false,
+      status: 503,
+      error: expect.stringMatching(/released/)
+    });
   });
 
   test("a released box no job reads is forgotten at once; one read is forgotten when it ends", async () => {

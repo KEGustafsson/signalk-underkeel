@@ -431,6 +431,31 @@ describe("a prepared region", () => {
     expect(await flagsIn(deps({ waterLevel: () => fallback }))).toContain("WATER_LEVEL_FALLBACK");
   });
 
+  test("follows the vessel's source only while that source runs (no levels by area)", async () => {
+    let source: object = {};
+    const d = deps({ levelSource: () => source, areaLevels: () => Promise.resolve(undefined) });
+    const api = planningApi(() => d, "test");
+    const prepared = await api.prepare(REGION, NEVER);
+    if (!prepared.ok) {
+      throw new Error(prepared.error);
+    }
+    const flags = async (): Promise<string[]> => {
+      const r = await prepared.value.session(
+        { departure: NOW, until: NOW + HOUR, speed: 3 },
+        NEVER,
+        async (s) => s.segment([22.01, 60.01], [22.02, 60.01]).flags
+      );
+      if (!r.ok) {
+        throw new Error(r.error);
+      }
+      return r.value;
+    };
+    expect(await flags()).not.toContain("WATER_LEVEL_FALLBACK");
+    // A restart, or a source change, makes another service; its levels are not this plan's.
+    source = {};
+    expect(await flags()).toContain("WATER_LEVEL_FALLBACK");
+  });
+
   test("a request aborted while the levels are fetched is refused", async () => {
     const c = new AbortController();
     const api = planningApi(

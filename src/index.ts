@@ -45,6 +45,7 @@ import {
 } from "./shared-enc";
 import { watchChartsProviderWfs } from "./charts-provider-wfs";
 import { watchChartTiles } from "./charts-provider-tiles";
+import { watchS104 } from "./s104-offer";
 import fs from "fs";
 import path from "path";
 
@@ -268,6 +269,7 @@ function begin(
   const { app, clock, state, fetch, build } = c;
   own.defer(watchChartTiles(app));
   own.defer(watchChartsProviderWfs(app));
+  own.defer(watchS104(app));
   const wfs = own.own(startBox({ app, clock, state, config, fetch, build, own }), (w) => w.stop());
   const planning = own.own(
     startPlanningBoxes({ app, clock, state, config, fetch, build, own }, wfs),

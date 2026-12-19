@@ -109,13 +109,15 @@ export interface OdcConfig {
 }
 
 export interface WaterLevelConfig {
-  source: "none" | "manual" | "signalk-tide" | "fmi";
+  source: "none" | "manual" | "signalk-tide" | "fmi" | "s104";
   /** Manual height above chart datum, metres. */
   height: number;
   /** σ of the manual or Signal K tide height, metres. */
   sigma: number;
-  /** FMI refresh interval, seconds. */
+  /** FMI and S-104 refresh interval, seconds. */
   updateInterval: number;
+  /** The least σ an S-104 level takes, metres; raises the source's own and the defaults. */
+  s104Sigma: number;
   /** Defaults followed by the configured entries; a configured code replaces its default. */
   datums: DatumMapping[];
 }
@@ -153,7 +155,7 @@ function parseDynamics(n: Ranged): DynamicsOptions {
   };
 }
 
-const SOURCES = ["none", "manual", "signalk-tide", "fmi"] as const;
+const SOURCES = ["none", "manual", "signalk-tide", "fmi", "s104"] as const;
 
 function parseDatums(v: unknown, n: Ranged): DatumMapping[] {
   const configured = (Array.isArray(v) ? v : [])
@@ -181,6 +183,7 @@ function parseWaterLevel(w: Record<string, unknown>, n: Ranged): WaterLevelConfi
     height: n.num("waterLevel.height", 0),
     sigma: n.num("waterLevel.sigma", 0.1),
     updateInterval: n.num("waterLevel.updateInterval", 600),
+    s104Sigma: n.num("waterLevel.s104Sigma", 0),
     datums: parseDatums(w.datums, n)
   };
 }

@@ -1,0 +1,336 @@
+import type { LonLat } from "./foundation/geo";
+import type { S104Answer, S104Client } from "./model/s104";
+import { parseS104Answer } from "./model/s104";
+
+/**
+ * The S-104 water level another plugin offers in-process (plan §4.5, decision 2026-12-17):
+ * signalk-tidal-currents publishes its S-100 calls as the PropertyValue `tidalCurrentsS100`
+ * (`{ apiVersion, providerId, coverage(), … }`). The levels at points are asked with
+ * `s104Levels(points, start, end)`, proposed in signalk-underkeel#124: the same resolver as its
+ * `/s104` file, answered as a time series per point, in S-104 terms (the S-100 vertical datum,
+ * the dataDynamicity, the source). An offer without it serves no level here, and the source says
+ * so (`s104Client`).
+ */
+
+/** The PropertyValue the S-100 calls are offered as. */
+export const S104_PROPERTY = "tidalCurrentsS100";
+
+/** How long one ask may take before it counts as unanswered. */
+const ASK_TIMEOUT_MS = 15000;
+
+/**
+ * How long a call that never settled still counts as running. The call takes no abort signal, so
+ * one that timed out goes on in the other plugin; until it settles, or this long after it began
+ * on the monotonic clock, no other call is made to that offer. A call hung forever then stops
+ * blocking the level, and the calls left running number at most one per this long.
+ */
+export const ASK_ABANDON_MS = 5 * 60 * 1000;
+
+/** The call running on an offer: when it began (monotonic) and its settling, never rejected. */
+interface Running {
+  began: number;
+  settled: Promise<void>;
+}
+
+/** The call running on each offer, until it settles or is abandoned. */
+const running = new WeakMap<object, Running>();
+
+/**
+ * The vessel's asks waiting on an offer, which go before a planned region's: `next` settles when
+ * the count changes or a call takes the offer, so a region's ask waiting its turn looks again.
+ */
+interface Turns {
+  first: number;
+  next: Promise<void>;
+  pass: () => void;
+}
+
+const turns = new WeakMap<object, Turns>();
+
+function turnsOf(offer: object): Turns {
+  let t = turns.get(offer);
+  if (!t) {
+    t = { first: 0, next: Promise.resolve(), pass: () => undefined };
+    renew(t);
+    turns.set(offer, t);
+  }
+  return t;
+}
+
+function renew(t: Turns): void {
+  t.next = new Promise((resolve) => {
+    t.pass = () => {
+      renew(t);
+      resolve();
+    };
+  });
+}
+
+/**
+ * Counts the stops of `watchS104`. A client made before a stop makes no call after it: an ask
+ * still waiting for the offer then would send the vessel's points for a plugin that has stopped,
+ * and hold the offer from the one that replaced it.
+ */
+let generation = 0;
+
+const STOPPED = "the S-104 request was stopped";
+const REPLACED = "the S-104 offer was replaced while it was asked";
+
+/** The part of the offer read here. */
+interface S104Offer {
+  apiVersion?: unknown;
+  providerId?: unknown;
+  s104Levels?: (
+    points: [number, number][],
+    start: string,
+    end: string,
+    opts?: Record<string, unknown>
+  ) => Promise<unknown>;
+}
+
+/** The part of the server's PropertyValues API used here. */
+export interface PropertyValues {
+  onPropertyValues?: (
+    name: string,
+    cb: (history: ({ setter?: string; value: unknown } | undefined)[]) => void
+  ) => () => void;
+}
+
+/** The offers taken last, one per setter. */
+let offers: S104Offer[] = [];
+
+/** Whether `watchS104` follows the offers now; tests make clients over offers of their own. */
+let watched = false;
+
+/**
+ * Ends the local waits of asks under way (`withTimeout`): `watchS104`'s stop clears their timers
+ * at once. A call already made in the other plugin still counts as running (`running`).
+ */
+const waits = new Set<() => void>();
+
+/**
+ * Whether `offer` is still the one followed: a call is not made to, nor an answer taken from, an
+ * offer its plugin has replaced since the ask began.
+ */
+const followed = (offer: S104Offer): boolean => !watched || offers.includes(offer);
+
+const isOffer = (v: unknown): v is S104Offer => typeof v === "object" && v !== null;
+
+/**
+ * Follows the `tidalCurrentsS100` offers: the latest value of each setter. Returns the call that
+ * stops following them and forgets them. A server with no PropertyValues offers none.
+ */
+export function watchS104(app: PropertyValues): () => void {
+  if (typeof app.onPropertyValues !== "function") {
+    return () => undefined;
+  }
+  const unsubscribe = app.onPropertyValues(S104_PROPERTY, (history) => {
+    const latest = new Map<string, unknown>();
+    for (const entry of history) {
+      if (entry) {
+        latest.set(entry.setter ?? "", entry.value);
+      }
+    }
+    offers = [...latest.values()].filter(isOffer);
+  });
+  watched = true;
+  return () => {
+    unsubscribe();
+    offers = [];
+    watched = false;
+    generation++;
+    waits.forEach((end) => end());
+    waits.clear();
+  };
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let end = (): void => undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${ms / 1000} s`)), ms);
+    end = () => {
+      clearTimeout(timer);
+      reject(new Error(STOPPED));
+    };
+  });
+  waits.add(end);
+  return Promise.race([p, late]).finally(() => {
+    clearTimeout(timer);
+    waits.delete(end);
+  });
+}
+
+/**
+ * Makes `call` on `offer` once no other call runs on it (`ASK_ABANDON_MS`). An ask waits for the
+ * call running there up to `ASK_TIMEOUT_MS`, so the vessel's ask and a planned region's queue
+ * rather than lose one; past that it rejects without calling. Taking the free offer is
+ * synchronous, so two waiters woken together cannot both call. The vessel's ask (`first`) goes
+ * before any planned region's waiting, so plans prepared one after another cannot keep the
+ * vessel's level from its refresh.
+ */
+async function callAlone(
+  offer: object,
+  call: () => Promise<unknown>,
+  mono: () => number,
+  refused: () => string | undefined,
+  first = false
+): Promise<unknown> {
+  const deadline = mono() + ASK_TIMEOUT_MS;
+  const t = turnsOf(offer);
+  let waiting = first;
+  // The vessel's ask stops waiting once it calls, or gives up.
+  const leave = (): void => {
+    if (waiting) {
+      waiting = false;
+      t.first--;
+      t.pass();
+    }
+  };
+  if (first) {
+    t.first++;
+  }
+  try {
+    return await claimed(offer, call, mono, refused, { first, deadline, t, leave });
+  } finally {
+    leave();
+  }
+}
+
+async function claimed(
+  offer: object,
+  call: () => Promise<unknown>,
+  mono: () => number,
+  refused: () => string | undefined,
+  turn: { first: boolean; deadline: number; t: Turns; leave: () => void }
+): Promise<unknown> {
+  const { first, deadline, t } = turn;
+  for (;;) {
+    const no = refused();
+    if (no !== undefined) {
+      throw new Error(no);
+    }
+    const r = running.get(offer);
+    const free = !r || mono() - r.began >= ASK_ABANDON_MS;
+    if (free && !first && t.first > 0) {
+      const turned = await withTimeout(t.next, Math.max(0, deadline - mono())).then(
+        () => true,
+        () => false
+      );
+      if (!turned) {
+        const no = refused();
+        if (no !== undefined) {
+          throw new Error(no);
+        }
+        throw new Error("the vessel's S-104 level is asked first; asking again later");
+      }
+      continue;
+    }
+    if (free) {
+      // Stopped in the same turn as the ask, the call is not made either.
+      const result = Promise.resolve().then(() => {
+        const late = refused();
+        if (late !== undefined) {
+          throw new Error(late);
+        }
+        return call();
+      });
+      const mine: Running = {
+        began: mono(),
+        settled: result.then(
+          () => undefined,
+          () => undefined
+        )
+      };
+      running.set(offer, mine);
+      turn.leave();
+      void mine.settled.then(() => {
+        if (running.get(offer) === mine) {
+          running.delete(offer);
+        }
+      });
+      return withTimeout(result, ASK_TIMEOUT_MS);
+    }
+    const left = deadline - mono();
+    const done = await withTimeout((r as Running).settled, Math.max(0, left)).then(
+      () => true,
+      () => false
+    );
+    if (!done) {
+      const no = refused();
+      if (no !== undefined) {
+        throw new Error(no);
+      }
+      const ago = Math.round((mono() - (r as Running).began) / 1000);
+      throw new Error(
+        `the call made ${ago} s ago has not settled; asking again once it has, or ${ASK_ABANDON_MS / 60000} min after it began`
+      );
+    }
+  }
+}
+
+/**
+ * The client over the first offer that has `s104Levels`, or why there is none. Its answers are
+ * checked (`parseS104Answer`); one that is not usable rejects with the reason. One call runs on an
+ * offer at a time (`callAlone`). None is made, and no answer taken, once `watchS104` stops, the
+ * ask's `signal` aborts or the offer is replaced. `now` is the wall clock the answer is dated by,
+ * `mono` the clock a call's age is measured on.
+ */
+export function clientOf(
+  current: readonly unknown[],
+  now: () => number = Date.now,
+  mono: () => number = () => performance.now()
+): S104Client | string {
+  if (current.length === 0) {
+    return `no plugin offers ${S104_PROPERTY} (signalk-tidal-currents)`;
+  }
+  const offer = current.find(
+    (o): o is S104Offer => isOffer(o) && typeof o.s104Levels === "function"
+  );
+  if (!offer) {
+    const version = (current[0] as S104Offer).apiVersion;
+    return `${S104_PROPERTY} (apiVersion ${String(version)}) offers no s104Levels`;
+  }
+  const ask = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
+  const made = generation;
+  return async (
+    points: readonly LonLat[],
+    start: number,
+    end: number,
+    signal?: AbortSignal,
+    first?: boolean
+  ): Promise<S104Answer> => {
+    const refused = (): string | undefined =>
+      generation !== made || signal?.aborted === true
+        ? STOPPED
+        : followed(offer)
+          ? undefined
+          : REPLACED;
+    const raw = await callAlone(
+      offer,
+      () =>
+        ask.call(
+          offer,
+          points.map((p): [number, number] => [p[0], p[1]]),
+          new Date(start).toISOString(),
+          new Date(end).toISOString()
+        ),
+      mono,
+      refused,
+      first
+    );
+    const late = refused();
+    if (late !== undefined) {
+      throw new Error(late);
+    }
+    const answer = parseS104Answer(raw, points, now());
+    if (typeof answer === "string") {
+      throw new Error(answer);
+    }
+    return answer;
+  };
+}
+
+export function s104Client(): S104Client | string {
+  return clientOf(offers);
+}

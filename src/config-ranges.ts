@@ -39,6 +39,7 @@ export const RANGES = {
   "waterLevel.height": { min: -20, max: 20, caution: "none" },
   "waterLevel.sigma": { min: 0, max: 5, caution: "up" },
   "waterLevel.updateInterval": { min: 60, max: 1800, caution: "down" },
+  "waterLevel.s104Sigma": { min: 0, max: 5, caution: "up" },
   "waterLevel.datums.sigma": { min: 0, max: 2, caution: "up" },
   "lookahead.distance": { min: 0, max: LOOKAHEAD_LIMITS.distance, caution: "up" },
   "lookahead.minHorizon": { min: 0, max: LOOKAHEAD_LIMITS.minHorizon, caution: "up" },

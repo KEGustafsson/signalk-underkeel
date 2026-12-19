@@ -62,14 +62,23 @@ export interface RouteServiceDeps {
    * related to `cells`' datums (the index in use's without them), once the source holds them:
    * a planned route takes the level of the water it crosses, not the vessel's
    * (`WaterLevelService.area`). Undefined from a source whose level is the same everywhere.
+   * With S-104, `signal` aborted, no request still waiting to be made is made; FMI's requests
+   * are not stopped by it.
    */
   areaLevels?: (
     region: Bbox,
-    cells?: readonly CellInfo[]
+    cells?: readonly CellInfo[],
+    signal?: AbortSignal
   ) => Promise<
     | { waterLevel: RouteServiceDeps["waterLevel"]; highWater: RouteServiceDeps["waterLevel"] }
     | undefined
   >;
+  /**
+   * The water-level service in use, as an identity: a plan that follows the source's own levels
+   * stops following them once it is replaced (`planning-levels.ts`). Absent, plans follow
+   * whatever source runs.
+   */
+  levelSource?: () => object | undefined;
   getRoute(id: string): Promise<unknown>;
   now(): number;
   queue: RouteQueue;

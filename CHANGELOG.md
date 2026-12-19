@@ -16,6 +16,22 @@ All notable changes to signalk-underkeel are documented here.
   read, or when its queries for one route use up their time budget with legs still to ask, the
   response says the warnings were not checked and why. The schemas
   (`route-check-response.json`, `defs.json`) describe the new fields.
+- An `s104` water-level source: the IHO S-104 level from signalk-tidal-currents, read in the
+  server through its `tidalCurrentsS100` offer (issue #124). The vessel's level is asked every
+  refresh interval and when the vessel moves 5 km; a planned region's at points about 11 km
+  apart, in one request, for a region of at most 400 such points (a larger region asks nothing
+  and is on chart datum, marked). A level applies only to charts on the vertical datum it is
+  above (LAT, MLLW, …): on any other chart it is not used, and the level is chart datum, marked,
+  with both datums named. σ is the source's own, else 0.15 m for a forecast plus 0.02 m an hour
+  after its issue (after it was asked when it states no issue), at most 1 m, and 0.3 m for an
+  astronomical prediction, never under the new _Least S-104 level uncertainty_ setting. It needs signalk-tidal-currents to offer `s104Levels`; until then the source says so
+  and the level is chart datum, marked. An answer that refuses the vessel's point is not served the level held before:
+  the level falls back, marked, with the reason, never above the lowest level of the series held, at any of its times; a
+  request that fails keeps it until it is 30 minutes old. The vessel's request goes before a
+  planned region's waiting on the same offer. A planning handle prepared on a source with no
+  levels by area (manual, Signal K tide, none) is at chart datum, marked, once that source is
+  stopped or changed, until it is prepared again; a planning box released while a region's
+  levels are fetched, or charts in use that moved off the region meanwhile, refuse the prepare.
 
 ## [0.16.0] - 2026-12-11
 

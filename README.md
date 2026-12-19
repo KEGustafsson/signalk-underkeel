@@ -196,7 +196,7 @@ style's. Each replacement is logged and named in the setup check, `GET /settings
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Charts provider   | the chart provider service whose ENC cells are read: signalk-charts-provider-simple; empty: no ENC                                                                 |
 | Boat              | draft (empty uses Signal K `design.draft.maximum`) and safety margin under the keel (0 m); only the keel's lowest point counts, and waves are added on top (below) |
-| Water level       | source (`none`, `manual`, `signalk-tide`, `fmi`, see below); only the chosen source's fields are shown                                                             |
+| Water level       | source (`none`, `manual`, `signalk-tide`, `fmi`, `s104`, see below); only the chosen source's fields are shown                                                     |
 | Warnings          | Early, Balanced or Late, in the table below                                                                                                                        |
 | Optional features | living chart (own soundings), Traficom WFS depths, Open Data Charts depths, grounding detector; all off until enabled                                              |
 
@@ -272,9 +272,21 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   planned through the planning API takes the forecast of its own region, wherever the vessel is:
   the lowest level across the region for depth and the highest for bridges, and chart datum,
   marked, where FMI has no forecast.
+- `s104`: an IHO S-104 water level from signalk-tidal-currents, read in the server through its
+  `tidalCurrentsS100` offer (`s104Levels`, proposed in issue #124): the level and its forecast
+  at the vessel, asked every refresh interval and when the vessel is 5 km from where it was
+  asked, and at points about 11 km apart across a planned region, all in one request. The level
+  is above the vertical datum the source states (LAT, MLLW, …) and applies only to charts on that
+  same datum. On any other chart, mean sea level included, the level is not used at all: chart
+  datum, marked, with a reason naming both datums, since a level above mean sea level added to
+  depths on LAT would claim metres of water that are not there. σ is the source's own where it
+  states one, else 0.15 m for a forecast, growing 0.02 m an hour ahead, and 0.3 m for an
+  astronomical prediction, which leaves out surge; _Least S-104 level uncertainty_ raises it.
+  A level applies within 10 km of where it was asked, and a forecast issued over 36 h ago is
+  stale.
 
 A source that stops updating falls back to chart datum, or to its last level when that was
-lower, with a wider σ. So does `fmi` or `signalk-tide` while the system clock differs from GNSS
+lower, with a wider σ. So does `fmi`, `s104` or `signalk-tide` while the system clock differs from GNSS
 time (`navigation.datetime`) by more than 60 s, since its level would be for another time.
 While the level is a fallback the state is at least `alert` with the reason, and route legs are
 `unverified`.

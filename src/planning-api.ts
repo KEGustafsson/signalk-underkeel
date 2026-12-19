@@ -431,20 +431,32 @@ const noop = (): void => undefined;
 
 /**
  * `over` prepared for `region`, held to the region's own water levels (`inRegion`); refused,
- * and its handle released, when the request was aborted while they were fetched: the box
- * itself goes only when no other prepared handle holds it.
+ * and its handle released, when the request was aborted, the planning box released, or the
+ * charts in use moved off the region while they were fetched: the box itself goes only when no
+ * other prepared handle holds it.
  */
 async function preparedIn(
   base: PlanningApiV1,
   over: () => RouteServiceDeps,
   region: Bbox,
-  box: { cells?: readonly CellInfo[]; coverage: Bbox | undefined; release: () => void },
+  box: {
+    cells?: readonly CellInfo[];
+    coverage: Bbox | undefined;
+    release: () => void;
+    live?: () => boolean;
+  },
   signal: AbortSignal
 ): Promise<PrepareResult> {
-  const levelled = await inRegion(over, region, box.cells);
+  const levelled = await inRegion(over, region, box.cells, signal);
   if (signal.aborted) {
     box.release();
     return ABORTED;
+  }
+  const now = levelled();
+  const lost = box.live?.() === false ? RELEASED : now.index ? undefined : now.indexReason;
+  if (lost !== undefined || !now.index) {
+    box.release();
+    return { ok: false, status: 503, error: lost ?? "no chart index loaded" };
   }
   return { ok: true, value: preparedOver(base, levelled, box.coverage, box.release) };
 }
@@ -517,7 +529,12 @@ function prepareOver(
         b.release();
       }
     };
-    const built = { cells: held.index.catalogue.cells, coverage: held.bbox, release };
+    const built = {
+      cells: held.index.catalogue.cells,
+      coverage: held.bbox,
+      release,
+      live: () => claim.live
+    };
     return preparedIn(api, onPlanningBox(deps, held, claim, b), r, built, signal);
   };
 }

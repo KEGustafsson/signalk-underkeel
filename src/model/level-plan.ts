@@ -5,6 +5,8 @@ import { FmiProvider } from "./fmi";
 import type { RegionState } from "./fmi-area";
 import { regionProvider } from "./fmi-area";
 import { IntervalLevels } from "./interval-levels";
+import type { S104State } from "./s104";
+import { S104Provider } from "./s104";
 import type { LevelSource } from "./level-over";
 import { highestOver, lowestOver } from "./level-over";
 import type { WaterLevel } from "./uncertainty";
@@ -27,7 +29,8 @@ export interface ManualState {
 }
 
 /** A provider's data (`WaterLevelProvider.state`). */
-export type ProviderState = ManualState | TideState | FmiState | RegionState | HeldState;
+export type ProviderState =
+  ManualState | TideState | FmiState | S104State | RegionState | HeldState;
 
 export type LevelFn = (
   start: number,
@@ -70,8 +73,16 @@ export function providerOf(state: ProviderState): WaterLevelProvider {
       return SignalKTideProvider.of(state);
     case "fmi":
       return FmiProvider.of(state);
+    case "s104":
+      return S104Provider.of(state);
     case "region":
-      return regionProvider(state.points.map(providerOf), state.pick, state.why);
+      return regionProvider(
+        state.points.map(providerOf),
+        state.pick,
+        state.why,
+        state.id,
+        state.reference
+      );
     case "held":
       return heldBack(providerOf(state.of), state.reason);
   }

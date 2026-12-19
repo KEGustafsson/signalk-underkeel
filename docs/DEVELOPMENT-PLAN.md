@@ -1090,6 +1090,68 @@ and `h = 0` would then assume more water than was last observed.
   datum. The check runs over the whole catalogue, so one mean-water cell anywhere in an
   otherwise low-water index degrades the level everywhere; per-cell levels are the follow-up
   above.
+- **S-104 water level** (decision, 2026-12-17; issue #124). A source `s104` reads an IHO S-104
+  level in the server from the plugin that offers the PropertyValue `tidalCurrentsS100`
+  (signalk-tidal-currents), with a call proposed there: `s104Levels(points, start, end)`, the
+  same resolver as its `/s104` file, answered as a time series per point, each with its source,
+  the source's S-100 vertical datum, dataDynamicity and, where it states one, its uncertainty.
+  The plugin needs levels at a few points (the vessel, legs' ends, a planned region's lattice),
+  never a grid, so it reads no HDF5 and adds no runtime dependency. The answer is another
+  plugin's data and is checked (`parseS104Answer`); anything off its shape is no level. Times are
+  ISO 8601 and real dates (not 30 February). An issue time that is stated but is not a time
+  refuses the whole answer, so a stale forecast cannot pass as one with no issue time; a source
+  described twice gives its points no level, as its datum is not known; and a point whose stated
+  place is more than 1 km from the point asked has none (a provider may answer from its nearest
+  grid node; the series stays at the point asked, inside the reach's margin). A source stating
+  an uncertainty or a dataDynamicity that is not a number of its kind gives its points no level
+  rather than the default σ; a series with two values at one time has none; an answer holding
+  more than 1 000 distinct times is refused whole, which bounds a planned region's work (each
+  time is read over all its points).
+  - **Datum.** A sample carries the S-100 vertical datum code it is above; S-100's codes are
+    S-57's VERDAT codes. Its provider's reference is `"datum"`: the level applies to a cell group
+    only when the group's depths are on that same datum, and any group on another datum, on more
+    than one or on none leaves no level, so the engine falls back, marked, naming both datums.
+    This is stricter than an unmapped datum under `fmi`, which takes the level with σ 0.5 m: a
+    level above mean sea level on depths on LAT is metres out in tidal water (4.0 m at Brest), and
+    no σ prices that in. It weakens no invariant: a datum mismatch only ever gives the fallback.
+  - **σ.** The source's own where it states one, else 0.15 m for a forecast plus 0.02 m per hour
+    since it was issued (since it was asked when it states no issue), capped at 1 m, and 0.3 m
+    for an astronomical prediction, which leaves out surge. A setting raises it
+    (`waterLevel.s104Sigma`, the least σ a level takes); none lowers it. Not yet calibrated.
+  - **Reach and refresh.** A level asked for a point applies within 10 km of it (FMI's is 30 km;
+    tide levels change faster in estuaries). The vessel's point is asked again on the refresh
+    interval, when the vessel is 5 km from it, or when the answer is near stale (30 minutes, as
+    every source). A forecast issued more than 36 h ago is stale however recently it was asked
+    for; a prediction is not aged. A failed ask (no client, no answer, an answer that cannot be
+    read) keeps the series held, as FMI keeps its forecast, and the status says why: a level
+    fetched under 30 minutes ago is still that source's level, and once it is older it is stale
+    and the engine falls back, marked. An answer that refuses the vessel's point (no source
+    covers it, or its part cannot be read) is no longer served the series held (decision,
+    2026-12-18, invariant 3): the source's latest word is that it has no level there, so the
+    engine falls back, marked, with the point's reason, as for a point FMI refuses. The series stays only as the fallback's floor, its lowest level over all its times, any a look-ahead or a route check may have been served, so the fallback is never above a level it served, on a falling tide or across a gap too. An answer is bounded before it is read, since it is read on the server's thread: a source per point at most, 1000 times per point, a time at most 40 characters (a longer one is not read, nor quoted back), each distinct time string read once and at most 4000 of them, and no more than 1000 distinct instants over the points that can be read. A plan prepared from a
+    source with no levels by area follows the source's own levels only while that source runs;
+    once it is replaced the plan falls back, marked, as one with levels by area does. A planned region asks the centres of a lattice 0.1° high
+    (about 11 km; no position more than about 8 km from a centre), at most 400 points, in one
+    request; unlike FMI no point is left out, so a point with no level leaves the region on the
+    fallback. Levels above two datums in one region give it no level. One call runs on an offer
+    at a time, the vessel's and planned regions' alike: an ask waits up to 15 s for the call
+    running there, then up to 15 s for its own answer. The vessel's ask goes before any planned
+    region's waiting, so plans prepared one after another cannot keep the vessel's level from its
+    refresh. A planning box released, or charts in use that moved off the region, while its region's levels are fetched refuse the prepare.
+    The call takes no abort signal, so one
+    that timed out still counts until it settles or 5 minutes after it began, on the monotonic
+    clock. An ask still waiting when the plugin stops, when its planning request is cancelled,
+    or when the other plugin has replaced its offer, makes no call, and an answer arriving after
+    any of these is not taken; stopping ends the asks' waits at once. Lattice longitudes past 180° are asked within ±180°. A region whose
+    points are above two datums has no level, and its fallback says so, naming them. A plan
+    prepared before the water-level service stopped (its source changed or the plugin
+    restarted) reads its levels no more: it is on the fallback, marked, until prepared again.
+    This holds for FMI's planned regions too.
+  - **Not yet.** The call is a proposal: an offer without `s104Levels` serves no level, and the
+    status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
+    `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges
+    and a datum separation (MSL→LAT) on underkeel's side are follow-ups; signalk-router-data
+    publishes the separation upstream (#28), and its sources are S-104-eligible only with it.
 - Decision (no automatic water-level source): there is no `auto` source, and `none` stays the
   default. A default `auto` would send the vessel position to FMI without the user opting in
   (FMI open data is CC BY 4.0, and neither the README nor the About text attributes it yet),

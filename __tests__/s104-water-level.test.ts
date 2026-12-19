@@ -1,0 +1,460 @@
+import { parseConfig } from "../src/config";
+import type { LonLat } from "../src/foundation/geo";
+import type { FetchLike } from "../src/model/fmi";
+import { levelOf } from "../src/model/level-plan";
+import { S104_LATTICE } from "../src/model/s104";
+import { ASK_ABANDON_MS, clientOf, S104_PROPERTY, s104Client, watchS104 } from "../src/s104-offer";
+import type { ChartIndex } from "../src/spatial/chart-index";
+import { WaterLevelService } from "../src/water-level-service";
+
+/**
+ * The S-104 water-level source (plan §4.5, decision 2026-12-17) through another plugin's
+ * `tidalCurrentsS100` offer: the vessel's level, a planned region's, and what happens with no
+ * offer or no answer.
+ */
+
+const NOW = Date.parse("2026-12-17T12:00:00Z");
+const HOUR = 3600 * 1000;
+const BREST: LonLat = [-4.49, 48.38];
+const LAT = 23;
+const noFetch: FetchLike = () => Promise.reject(new Error("offline"));
+const index = (sdat: number): ChartIndex =>
+  ({
+    catalogue: {
+      cells: [{ name: "FR5BREST", edition: 1, update: 0, band: 5, soundingDatum: sdat }]
+    }
+  }) as unknown as ChartIndex;
+
+/** An offer answering each point with 2 m + 0.1 m an hour above `datum`, or none west of `noWest`. */
+function offer(opts: { datum?: number | null; noWest?: number; apiVersion?: number } = {}) {
+  const calls: { points: [number, number][]; start: string; end: string }[] = [];
+  const value = {
+    apiVersion: opts.apiVersion ?? 1,
+    providerId: "signalk-tidal-currents",
+    s104Levels(points: [number, number][], start: string, end: string) {
+      calls.push({ points, start, end });
+      const times: string[] = [];
+      const heights: number[] = [];
+      for (let k = -1; k <= 48; k++) {
+        times.push(new Date(NOW + k * HOUR).toISOString());
+        heights.push(2 + 0.1 * k);
+      }
+      return Promise.resolve({
+        etag: '"v1"',
+        issued: new Date(NOW - 3 * HOUR).toISOString(),
+        sources: [
+          {
+            id: "ibi",
+            dataDynamicity: 5,
+            s100VerticalDatum: opts.datum === undefined ? LAT : opts.datum
+          }
+        ],
+        points: points.map((p) =>
+          opts.noWest !== undefined && p[0] < opts.noWest
+            ? { at: p, source: null, times: [], heights: [] }
+            : { at: p, source: "ibi", times, heights }
+        )
+      });
+    }
+  };
+  return { value, calls };
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
+function service(o: unknown, sdat = LAT, s104Sigma = 0): WaterLevelService {
+  const s = new WaterLevelService(
+    parseConfig({ waterLevel: { source: "s104", s104Sigma } }),
+    index(sdat),
+    noFetch,
+    () => 0
+  );
+  s.s104 = () => clientOf(o === undefined ? [] : [o], () => NOW);
+  return s;
+}
+
+describe("the tidalCurrentsS100 offer", () => {
+  test("is followed through PropertyValues, the latest value of each setter", async () => {
+    let cb: ((h: ({ setter?: string; value: unknown } | undefined)[]) => void) | undefined;
+    const stop = watchS104({
+      onPropertyValues: (name, f) => {
+        expect(name).toBe(S104_PROPERTY);
+        cb = f;
+        return () => undefined;
+      }
+    });
+    expect(s104Client()).toMatch(/no plugin offers tidalCurrentsS100/);
+    cb?.([
+      { setter: "tc", value: { apiVersion: 1 } },
+      { setter: "tc", value: offer().value }
+    ]);
+    const client = s104Client();
+    expect(typeof client).toBe("function");
+    stop();
+    expect(s104Client()).toMatch(/no plugin offers/);
+    expect(watchS104({})()).toBeUndefined();
+  });
+
+  test("without s104Levels serves no level, and says which offer it was", () => {
+    expect(clientOf([{ apiVersion: 1, coverage: () => ({}) }])).toBe(
+      "tidalCurrentsS100 (apiVersion 1) offers no s104Levels"
+    );
+  });
+
+  test("is asked with the points and the window as ISO times; a bad answer rejects", async () => {
+    const o = offer();
+    const client = clientOf([o.value], () => NOW);
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const a = await client([BREST], NOW - HOUR, NOW + 2 * HOUR);
+    expect(o.calls).toEqual([
+      {
+        points: [BREST],
+        start: new Date(NOW - HOUR).toISOString(),
+        end: new Date(NOW + 2 * HOUR).toISOString()
+      }
+    ]);
+    expect(a).toMatchObject({ fetchedAt: NOW, etag: '"v1"', issued: NOW - 3 * HOUR });
+    const bad = clientOf([{ s104Levels: () => Promise.resolve({ points: [] }) }]);
+    if (typeof bad === "string") {
+      throw new Error(bad);
+    }
+    await expect(bad([BREST], NOW, NOW)).rejects.toThrow(/no points and sources/);
+  });
+
+  test("makes no call for an ask still waiting when the plugin stops", async () => {
+    const settle: ((v: unknown) => void)[] = [];
+    const hung = { s104Levels: () => new Promise((resolve) => settle.push(resolve)) };
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => 0
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const running = client([BREST], NOW, NOW);
+    await new Promise((r) => setImmediate(r));
+    const waiting = client([BREST], NOW, NOW);
+    watchS104({ onPropertyValues: () => () => undefined })();
+    settle[0]?.({ sources: [], points: [{ source: null }] });
+    await expect(running).rejects.toThrow(/S-104 request was stopped/);
+    await expect(waiting).rejects.toThrow(/S-104 request was stopped/);
+    expect(settle).toHaveLength(1);
+  });
+
+  test("makes no call when stopped in the same turn as the ask, or its signal aborts", async () => {
+    const calls: unknown[] = [];
+    const answer = { sources: [], points: [{ source: null }] };
+    const quick = { s104Levels: () => (calls.push(1), Promise.resolve(answer)) };
+    const client = clientOf(
+      [quick],
+      () => NOW,
+      () => 0
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const asked = client([BREST], NOW, NOW);
+    watchS104({ onPropertyValues: () => () => undefined })();
+    await expect(asked).rejects.toThrow(/S-104 request was stopped/);
+    expect(calls).toHaveLength(0);
+
+    const again = clientOf(
+      [quick],
+      () => NOW,
+      () => 0
+    );
+    if (typeof again === "string") {
+      throw new Error(again);
+    }
+    const abort = new AbortController();
+    const cancelled = again([BREST], NOW, NOW, abort.signal);
+    abort.abort();
+    await expect(cancelled).rejects.toThrow(/S-104 request was stopped/);
+    expect(calls).toHaveLength(0);
+    await expect(again([BREST], NOW, NOW)).resolves.toBeDefined();
+    expect(calls).toHaveLength(1);
+  });
+
+  test("takes no call or answer from an offer replaced while it was asked", async () => {
+    let cb: ((h: ({ setter?: string; value: unknown } | undefined)[]) => void) | undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    const settle: ((v: unknown) => void)[] = [];
+    const hung = { s104Levels: () => new Promise((resolve) => settle.push(resolve)) };
+    try {
+      cb?.([{ setter: "tc", value: hung }]);
+      const client = s104Client();
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      const asked = client([BREST], NOW, NOW);
+      await new Promise((r) => setImmediate(r));
+      const queued = client([BREST], NOW, NOW);
+      cb?.([{ setter: "tc", value: offer().value }]);
+      settle[0]?.({ sources: [], points: [{ source: null }] });
+      await expect(asked).rejects.toThrow(/offer was replaced while it was asked/);
+      await expect(queued).rejects.toThrow(/offer was replaced/);
+      expect(settle).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  test("ends the asks' waits and their timers at once when it stops", async () => {
+    const hung = { s104Levels: () => new Promise(() => undefined) };
+    let cb: ((h: ({ setter?: string; value: unknown } | undefined)[]) => void) | undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    cb?.([{ setter: "tc", value: hung }]);
+    jest.useFakeTimers();
+    try {
+      const client = s104Client();
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      const running = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      const waiting = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(jest.getTimerCount()).toBe(2);
+      stop();
+      await expect(running).rejects.toThrow(/S-104 request was stopped/);
+      await expect(waiting).rejects.toThrow(/S-104 request was stopped/);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      stop();
+      jest.useRealTimers();
+    }
+  });
+
+  test("makes one call at a time on an offer: an ask waits for the running call", async () => {
+    const answer = { sources: [], points: [{ source: null }] };
+    const settle: ((v: unknown) => void)[] = [];
+    const hung = {
+      s104Levels: () => new Promise((resolve) => settle.push(resolve))
+    };
+    let mono = 0;
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => mono
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const none = { points: ["no S-104 source covers the point"] };
+    jest.useFakeTimers();
+    try {
+      const vessel = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      const region = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(settle).toHaveLength(1);
+      settle[0]?.(answer);
+      await expect(vessel).resolves.toMatchObject(none);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settle).toHaveLength(2);
+      settle[1]?.(answer);
+      await expect(region).resolves.toMatchObject(none);
+
+      const first = client([BREST], NOW, NOW);
+      const timedOut = expect(first).rejects.toThrow(/no answer in 15 s/);
+      await jest.advanceTimersByTimeAsync(15000);
+      await timedOut;
+      mono += 60000;
+      const second = client([BREST], NOW, NOW);
+      const refused = expect(second).rejects.toThrow(/60 s ago has not settled/);
+      await jest.advanceTimersByTimeAsync(15000);
+      await refused;
+      expect(settle).toHaveLength(3);
+
+      settle[2]?.(answer);
+      await jest.advanceTimersByTimeAsync(0);
+      const third = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settle).toHaveLength(4);
+
+      const thirdOut = expect(third).rejects.toThrow(/no answer/);
+      await jest.advanceTimersByTimeAsync(15000);
+      await thirdOut;
+      mono += ASK_ABANDON_MS;
+      const fourth = client([BREST], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settle).toHaveLength(5);
+      settle[4]?.(answer);
+      await expect(fourth).resolves.toMatchObject(none);
+      settle[3]?.(answer);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("calls for the vessel before the planned regions waiting on the offer", async () => {
+    const answer = { sources: [], points: [{ source: null }] };
+    const asked: { at: [number, number][]; resolve: (v: unknown) => void }[] = [];
+    const hung = {
+      s104Levels: (at: [number, number][]) => new Promise((resolve) => asked.push({ at, resolve }))
+    };
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => 0
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const REGION: [number, number] = [-4, 48];
+    jest.useFakeTimers();
+    try {
+      const running = client([REGION], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      const waiting = client([REGION], NOW, NOW);
+      await jest.advanceTimersByTimeAsync(0);
+      const vessel = client([BREST], NOW, NOW, undefined, true);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(asked).toHaveLength(1);
+      asked[0]?.resolve(answer);
+      await expect(running).resolves.toBeDefined();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(asked.map((a) => a.at)).toEqual([[REGION], [BREST]]);
+      asked[1]?.resolve(answer);
+      await expect(vessel).resolves.toBeDefined();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(asked.map((a) => a.at)).toEqual([[REGION], [BREST], [REGION]]);
+      asked[2]?.resolve(answer);
+      await expect(waiting).resolves.toBeDefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe("the S-104 water-level source", () => {
+  test("gives the vessel's level on charts on the level's datum", async () => {
+    const o = offer();
+    const s = service(o.value);
+    expect(s.now(BREST, NOW).degraded).toMatch(/no S-104 level asked for yet/);
+    s.refresh(BREST, NOW);
+    await settle();
+    expect(o.calls).toHaveLength(1);
+    const wl = s.now(BREST, NOW);
+    expect(wl).toMatchObject({ h: 2, source: "s104:ibi" });
+    expect(s.over(NOW, NOW + HOUR, [BREST], NOW).h).toBe(2);
+    expect(wl.degraded).toBeUndefined();
+    expect(s.status(BREST, NOW).source).toBe("s104");
+  });
+
+  test("falls back, marked, on charts on another datum", async () => {
+    const s = service(offer().value, 3);
+    s.refresh(BREST, NOW);
+    await settle();
+    expect(s.now(BREST, NOW).degraded).toMatch(/above VERDAT 23.*on VERDAT 3/);
+  });
+
+  test("falls back, marked, with no offer or a source with no datum", async () => {
+    const none = service(undefined);
+    none.refresh(BREST, NOW);
+    await settle();
+    expect(none.now(BREST, NOW).degraded).toMatch(/no plugin offers tidalCurrentsS100/);
+    const noDatum = service(offer({ datum: null }).value);
+    noDatum.refresh(BREST, NOW);
+    await settle();
+    expect(noDatum.now(BREST, NOW).degraded).toMatch(/states no vertical datum/);
+  });
+
+  test("takes the configured least σ", async () => {
+    const s = service(offer().value, LAT, 0.4);
+    s.refresh(BREST, NOW);
+    await settle();
+    expect(s.now(BREST, NOW).sigma).toBe(0.4);
+  });
+
+  test("asks a planned region's lattice in one request, and its plan answers the same", async () => {
+    const o = offer();
+    const s = service(o.value);
+    const region: [number, number, number, number] = [-4.7, 48.25, -4.4, 48.45];
+    const levels = await s.area(region, NOW);
+    expect(o.calls).toHaveLength(1);
+    const asked = o.calls[0]?.points.length ?? 0;
+    expect(asked).toBeGreaterThan(4);
+    expect(asked).toBeLessThanOrEqual(S104_LATTICE.maxPoints);
+    const low = levels?.over(NOW, NOW + 2 * HOUR, NOW);
+    expect(low).toMatchObject({ h: 2, source: "s104:ibi" });
+    expect(low?.degraded).toBeUndefined();
+    expect(levels?.highest(NOW, NOW + 2 * HOUR, NOW).h).toBeCloseTo(2.2, 10);
+    const plan = levels?.plan("low");
+    expect(plan && levelOf(plan, () => NOW)(NOW, NOW + 2 * HOUR, [BREST])).toEqual(low);
+  });
+
+  test("leaves a planned region on the fallback where a point has no level", async () => {
+    const s = service(offer({ noWest: -4.6 }).value);
+    const levels = await s.area([-4.7, 48.25, -4.4, 48.45], NOW);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(
+      /a point of the planned region: no S-104 source covers the point/
+    );
+  });
+
+  test("asks a region across 180° at longitudes within ±180°, so an echo of them is taken", async () => {
+    const o = offer();
+    const levels = await service(o.value).area([179.98, 48.38, 179.99, 48.39], NOW);
+    const lons = o.calls[0]?.points.map((p) => p[0]) ?? [];
+    expect(lons.length).toBeGreaterThan(0);
+    expect(lons.every((lon) => lon >= -180 && lon < 180)).toBe(true);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
+  });
+
+  test("says so when a region's points are above two datums", async () => {
+    const two = {
+      s104Levels(points: [number, number][]) {
+        const times = [new Date(NOW - HOUR).toISOString(), new Date(NOW + 2 * HOUR).toISOString()];
+        return Promise.resolve({
+          sources: [
+            { id: "msl", dataDynamicity: 5, s100VerticalDatum: 3 },
+            { id: "lat", dataDynamicity: 5, s100VerticalDatum: LAT }
+          ],
+          points: points.map((p) => ({
+            source: p[0] < -4.6 ? "msl" : "lat",
+            times,
+            heights: [2, 2]
+          }))
+        });
+      }
+    };
+    const levels = await service(two).area([-4.7, 48.25, -4.4, 48.45], NOW);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(
+      /above more than one vertical datum \(VERDAT 3, 23\)/
+    );
+  });
+
+  test("asks nothing for a region whose preparation was cancelled", async () => {
+    const o = offer();
+    const abort = new AbortController();
+    abort.abort();
+    const levels = await service(o.value).area([-4.7, 48.25, -4.4, 48.45], NOW, abort.signal);
+    expect(o.calls).toHaveLength(0);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(/S-104 request was stopped/);
+  });
+
+  test("holds back a prepared region's levels once the service stops", async () => {
+    const s = service(offer().value);
+    const levels = await s.area([-4.7, 48.25, -4.4, 48.45], NOW);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toBeUndefined();
+    s.stop();
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(
+      /stopped or changed since the plan/
+    );
+    expect(levels?.highest(NOW, NOW + HOUR, NOW).degraded).toMatch(/prepare it again/);
+  });
+
+  test("refuses a region too large for its lattice", async () => {
+    const o = offer();
+    const levels = await service(o.value).area([-10, 40, 5, 55], NOW);
+    expect(o.calls).toHaveLength(0);
+    expect(levels?.over(NOW, NOW + HOUR, NOW).degraded).toMatch(/too large for the S-104/);
+  });
+});
