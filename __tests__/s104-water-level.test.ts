@@ -596,8 +596,86 @@ describe("the tidalCurrentsS100 offer", () => {
     expect([kept.length, ...counted]).toEqual([3, 0, 0]);
   });
 
+  test("gives an idle call up for an ask that comes to wait, and tells the offer to stop it", async () => {
+    const o = offer({ takes: ["signal"] });
+    let release = (): void => undefined;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        const answer = o.value.s104Levels(...args);
+        return o.calls.length === 1 ? new Promise((r) => (release = () => r(answer))) : answer;
+      }
+    };
+    const client = clientOf([value], () => NOW);
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const idle = client([BREST], NOW, NOW + HOUR, { idle: true }).then(
+      () => "answered",
+      (e: unknown) => (e instanceof S104Busy ? "gave way" : String(e))
+    );
+    await settle();
+    const region = client([BREST, [-4.4, 48.4]], NOW, NOW + HOUR);
+    const outcome = await idle;
+    await region;
+    const told = o.calls[0]?.opts?.signal?.aborted;
+    release();
+    // The region's call was made while the idle one had not settled.
+    expect([outcome, told, o.calls.length, o.calls[1]?.points.length]).toEqual([
+      "gave way",
+      true,
+      2,
+      2
+    ]);
+  });
+
+  test("makes no idle call while an ask waits, or on an offer that takes no signal", async () => {
+    let mono = 0;
+    const o = offer({ takes: ["signal"] });
+    let release = (): void => undefined;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        const answer = o.value.s104Levels(...args);
+        return o.calls.length === 1 ? new Promise((r) => (release = () => r(answer))) : answer;
+      }
+    };
+    const client = clientOf(
+      [value],
+      () => NOW,
+      () => mono
+    );
+    const plain = clientOf([offer().value], () => NOW);
+    if (typeof client === "string" || typeof plain === "string") {
+      throw new Error("no client");
+    }
+    const why = (p: Promise<unknown>): Promise<string> =>
+      p.then(
+        () => "answered",
+        (e: unknown) => (e instanceof S104Busy ? e.message : String(e))
+      );
+    // A call hung; a region waits for it just before it is abandoned; at the abandon time an idle
+    // ask finds the offer free but the region waiting.
+    const hung = why(client([BREST], NOW, NOW + HOUR));
+    await settle();
+    mono = ASK_ABANDON_MS - 1000;
+    const region = why(client([BREST, [-4.4, 48.4]], NOW, NOW + HOUR));
+    await settle();
+    mono = ASK_ABANDON_MS;
+    const idle = await why(client([BREST], NOW, NOW + HOUR, { idle: true }));
+    const calls = o.calls.length;
+    release();
+    await Promise.all([hung, region]);
+    const noSignal = await why(plain([BREST], NOW, NOW + HOUR, { idle: true }));
+    expect([idle, calls, noSignal]).toEqual([
+      "the S-104 offer is busy with another call",
+      1,
+      "the S-104 offer takes no signal, so it is asked only when due"
+    ]);
+  });
+
   test("makes an idle ask's call only on a free offer, and rejects it as busy otherwise", async () => {
-    const o = offer();
+    const o = offer({ takes: ["signal"] });
     let release = (): void => undefined;
     const value = {
       ...o.value,
@@ -626,7 +704,7 @@ describe("the tidalCurrentsS100 offer", () => {
 
 describe("the S-104 water-level source", () => {
   test("spaces a change's ask from when the last was answered, and puts it after the regions", async () => {
-    const o = offer();
+    const o = offer({ takes: ["signal"] });
     let release = (): void => undefined;
     let held = false;
     const value = {
@@ -682,7 +760,7 @@ describe("the S-104 water-level source", () => {
   });
 
   test("asks a change only when the offer is free, and a failed one puts off no move's ask", async () => {
-    const o = offer();
+    const o = offer({ takes: ["signal"] });
     let release = (): void => undefined;
     let held = false;
     let failing = false;
@@ -746,8 +824,9 @@ describe("the S-104 water-level source", () => {
     await at(5 * M);
     failing = false;
     const away = project(BREST, 90, 6000);
-    // 60 s after the answered ask at 20 s; the failed one at 50 s does not count.
-    await at(8 * M + 1, away);
+    // 60 s after the due ask at 0: the change's asks, answered at 20 s or failed at 50 s, do not
+    // count.
+    await at(6 * M + 1, away);
     expect(asks).toEqual([1, regionCalls, regionCalls + 2, regionCalls + 3, regionCalls + 4]);
     expect(next).toBeGreaterThan(1);
     expect(busyHealth ?? "").not.toMatch(/failed|busy/);
@@ -756,7 +835,7 @@ describe("the S-104 water-level source", () => {
   });
 
   test("keeps a change due while its ask fails, asked a minute apart", async () => {
-    const o = offer();
+    const o = offer({ takes: ["signal"] });
     let failing = false;
     let calls = 0;
     const value = {
@@ -808,7 +887,7 @@ describe("the S-104 water-level source", () => {
   });
 
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
-    const o = offer();
+    const o = offer({ takes: ["signal"] });
     let mono = 0;
     const s = new WaterLevelService(
       parseConfig({ waterLevel: { source: "s104" } }),

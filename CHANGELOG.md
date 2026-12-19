@@ -41,7 +41,8 @@ All notable changes to signalk-underkeel are documented here.
   the level falls back, marked, with the reason, never above the lowest level of the series held, at any of its times; a
   request that fails keeps it until it is 30 minutes old. The vessel's request, when it is due,
   goes before a planned region's waiting on the same offer; one made only because the levels
-  changed is made when the offer is free, and waits for no other. A planning handle prepared on a source with no
+  changed is made when the offer is free and no other waits, and gives way to one that comes to
+  wait. A planning handle prepared on a source with no
   levels by area (manual, Signal K tide, none) is at chart datum, marked, once that source is
   stopped or changed, until it is prepared again; a planning box released while a region's
   levels are fetched, or charts in use that moved off the region meanwhile, refuse the prepare.

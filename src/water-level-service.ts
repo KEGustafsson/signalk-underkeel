@@ -233,9 +233,10 @@ export class WaterLevelService {
 
   /**
    * Asks the vessel's level. One `due` goes before the planned regions waiting and sets the
-   * interval's clock. One for a change alone calls only when the offer is free (`idle`), so it
-   * takes no turn a region waits for, and moves the clock only once answered, so a failed one
-   * puts off no refresh the vessel's move or the answer's age makes due.
+   * clock of the interval, the move and the age. One for a change alone is `idle`: it calls only
+   * on a free offer with no ask waiting, and gives way to an ask that comes to wait, so it costs a
+   * planned region no wait; and it leaves that clock, so it puts off no refresh the vessel's move
+   * or the answer's age makes due, answered or not.
    */
   private askVessel(
     p: S104Provider,
@@ -257,10 +258,7 @@ export class WaterLevelService {
     })
       .then((outcome) => {
         const answered = outcome === "answered";
-        if (answered) {
-          this.lastFetch = Math.max(this.lastFetch, mono);
-        }
-        // A busy offer made no call: asked again as soon as a change is, not a minute later.
+        // A busy offer, or a call given way: asked again as soon as a change is, not a minute later.
         this.s104ChangeWait = outcome === "failed" ? FMI_RETRY_MS : S104_CHANGE_MIN_MS;
         this.s104Changed ||= pending && !answered;
       })

@@ -100,8 +100,9 @@ export interface S104Ask {
   signal?: AbortSignal;
   first?: boolean;
   /**
-   * Call only if the offer is free now: an ask that would wait for another call rejects at once
-   * (`S104Busy`), so it never takes a turn a planned region is waiting for.
+   * Call only if the offer is free now and no ask waits, and give the call up for an ask that
+   * comes to wait for it (`S104Busy`), so it never costs a planned region any of its wait. Only an
+   * offer that takes a `signal` can be told to stop such a call; another is not asked this way.
    */
   idle?: boolean;
   datum?: number;
