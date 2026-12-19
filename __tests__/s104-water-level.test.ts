@@ -515,6 +515,42 @@ describe("the tidalCurrentsS100 offer", () => {
     expect(told).toBe(seen.reduce((x, y) => x + y, 0));
   });
 
+  test("ignores a subscription the offer failed to end, also when it is followed again", () => {
+    type Listener = (event: unknown) => void;
+    const listeners: Listener[] = [];
+    const a = {
+      ...offer().value,
+      onChange(listener: Listener) {
+        listeners.push(listener);
+        return () => {
+          throw new Error("cannot unsubscribe");
+        };
+      }
+    };
+    const b = offer().value;
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    let told = 0;
+    const off = onS104Change(() => told++);
+    const level = { changes: [{ quantity: "waterLevel" }] };
+    const seen: number[] = [];
+    try {
+      cb([{ setter: "tc", value: a }]);
+      cb([{ setter: "tc", value: b }]);
+      cb([{ setter: "tc", value: a }]);
+      const before = told;
+      listeners[0]?.(level);
+      seen.push(told - before);
+      listeners[1]?.(level);
+      seen.push(told - before);
+    } finally {
+      off();
+      stop();
+    }
+    // Followed twice; the first subscription's event does not count, the second's does.
+    expect([listeners.length, ...seen]).toEqual([2, 0, 1]);
+  });
+
   test("still asks an offer whose change events cannot be followed", async () => {
     const o = offer();
     const value = {
@@ -540,6 +576,62 @@ describe("the tidalCurrentsS100 offer", () => {
 });
 
 describe("the S-104 water-level source", () => {
+  test("spaces a change's ask from when the last was answered, and puts it after the regions", async () => {
+    const o = offer();
+    let release = (): void => undefined;
+    let held = false;
+    const value = {
+      ...o.value,
+      s104Levels(...args: Parameters<typeof o.value.s104Levels>) {
+        const answer = o.value.s104Levels(...args);
+        return held ? new Promise((r) => (release = () => r(answer))) : answer;
+      }
+    };
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    const firsts: (boolean | undefined)[] = [];
+    s.s104 = () => {
+      const client = clientOf([value], () => NOW);
+      return typeof client === "string"
+        ? client
+        : (points, start, end, ask) => {
+            firsts.push(ask?.first);
+            return client(points, start, end, ask);
+          };
+    };
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => {
+      change = listener;
+      return () => undefined;
+    };
+    const M = S104_CHANGE_MIN_MS;
+    const asks: number[] = [];
+    const at = async (t: number): Promise<void> => {
+      mono = t;
+      s.refresh(BREST, NOW);
+      await settle();
+      asks.push(o.calls.length);
+    };
+    held = true;
+    await at(0);
+    change();
+    mono = 1.5 * M;
+    release();
+    await settle();
+    held = false;
+    await at(2.5 * M - 1);
+    await at(2.5 * M);
+    // The first ask answered at 15 s: its change is asked 10 s after that, not after it began.
+    expect(asks).toEqual([1, 1, 2]);
+    expect(firsts).toEqual([true, false]);
+    s.stop();
+  });
+
   test("keeps a change due while its ask fails, asked a minute apart", async () => {
     const o = offer();
     let failing = false;
@@ -583,9 +675,11 @@ describe("the S-104 water-level source", () => {
     failing = false;
     await at(M + 2 * RETRY);
     await at(M + 2 * RETRY + M);
+    change();
+    await at(M + 2 * RETRY + M);
     // Answered, the change's ask failed, not 10 s later, nor just under a minute, a minute later
-    // (failed), a minute after that (answered), and then no more.
-    expect(asks).toEqual([1, 2, 2, 2, 3, 4, 4]);
+    // (failed), a minute after that (answered), no more, and a new change 10 s after, not a minute.
+    expect(asks).toEqual([1, 2, 2, 2, 3, 4, 4, 5]);
     expect(s.now(BREST, NOW)).toMatchObject({ h: 2, source: "s104:ibi" });
     s.stop();
   });

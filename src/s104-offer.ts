@@ -139,11 +139,17 @@ function optsOf(offer: S104Offer): ReadonlySet<string> {
 /** Told when the S-104 levels the offers serve may have changed (`onS104Change`). */
 const changeListeners = new Set<() => void>();
 
-/** The offer whose change events are followed, and the call that stops following them. */
-let following: { offer: S104Offer | undefined; stop: () => void } = {
-  offer: undefined,
-  stop: () => undefined
-};
+/**
+ * The subscription to change events now: one record per subscription, so a callback of an earlier
+ * one that the other plugin failed to unsubscribe never counts, even when its offer is followed
+ * again.
+ */
+interface Following {
+  offer: S104Offer | undefined;
+  stop: () => void;
+}
+
+let following: Following = { offer: undefined, stop: () => undefined };
 
 const hasLevels = (o: S104Offer): boolean => typeof o.s104Levels === "function";
 
@@ -186,14 +192,15 @@ function touchesLevels(event: unknown): boolean {
 }
 
 /**
- * Follows the change events of `offer`, the one the levels are asked of, where it has `onChange`;
- * returns the call that stops it. A listener that throws, or no call back, follows none.
+ * Follows the change events of `sub.offer`, the one the levels are asked of, where it has
+ * `onChange`, and sets `sub.stop` to the call that stops it. A callback counts only while `sub` is
+ * the subscription now. An `onChange` that throws, or gives no call back, follows none.
  */
-function subscribe(offer: S104Offer): () => void {
+function subscribe(sub: Following, offer: S104Offer): void {
   if (typeof offer.onChange !== "function") {
-    return () => undefined;
+    return;
   }
-  const mine = (): boolean => following.offer === offer;
+  const mine = (): boolean => following === sub;
   try {
     const stop = offer.onChange.call(
       offer,
@@ -210,9 +217,11 @@ function subscribe(offer: S104Offer): () => void {
         }
       }
     );
-    return typeof stop === "function" ? () => void (stop as () => unknown)() : () => undefined;
+    if (typeof stop === "function") {
+      sub.stop = () => void (stop as () => unknown)();
+    }
   } catch {
-    return () => undefined;
+    // Followed by no events, the offer is asked on the interval.
   }
 }
 
@@ -222,14 +231,15 @@ function follow(offer: S104Offer | undefined): void {
     return;
   }
   const { stop } = following;
-  following = { offer, stop: () => undefined };
+  const sub: Following = { offer, stop: () => undefined };
+  following = sub;
   try {
     stop();
   } catch {
     // The other plugin's unsubscribe failing leaves its listener, which no longer counts (`mine`).
   }
   if (offer) {
-    following = { offer, stop: subscribe(offer) };
+    subscribe(sub, offer);
   }
   changed();
 }

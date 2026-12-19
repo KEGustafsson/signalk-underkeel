@@ -1174,18 +1174,25 @@ and `h = 0` would then assume more water than was last observed.
     a node that far from where it is used is not served as that water.
     The answer's `issued` is the newest file time of its sources, never earlier than the model
     run, so a forecast's lead and age may read short; an issue time per source is asked upstream.
-  - **Change events** (2026-12-19). The offer's `onChange(listener, { onReady })`
-    (signalk-tidal-currents#37) is followed on the offer the levels are asked of. An event that
-    is not about currents alone (a water-level entry added, updated, removed or reranked, an
-    entry with no quantity, or one that cannot be read), a `restart`, `onReady` (the baseline held
-    again), and another offer or none serving the levels, each mark the levels changed. The
-    vessel's level is then asked again 10 s after its last ask at the soonest
-    (`S104_CHANGE_MIN_MS`): a download sends its changes over a few seconds. A change while an ask
-    is under way is asked again after it, as that answer may predate it. An ask after a change that gets no answer leaves the change due, asked again 60 s after it (`FMI_RETRY_MS`, as a failed FMI fetch), so a transient failure does not wait for the interval and a lasting one is not asked every 10 s; the vessel's ask also waits for one under way, here or on the offer, so 10 s is the least spacing, not a bound. Until the new answer the
-    vessel keeps the level it holds, which was a valid answer when given. The change's `bbox` is
-    not used: one point is asked, so any water-level change re-asks it. An offer without
-    `onChange`, or one whose `onChange` throws, is asked on the interval as before. A planned
-    region keeps the levels of its preparation; re-preparing it on a change is a follow-up.
+  - **Change events** (2026-12-19). The offer's change events (signalk-tidal-currents#37) are
+    followed on the offer the levels are asked of. An event that is not about currents alone (a
+    water-level entry added, updated, removed or reranked, an entry with no quantity, or one that
+    cannot be read), a restart, the offer holding its baseline again, and another offer or none
+    serving the levels, each mark the levels changed. The vessel's level is then asked again no
+    sooner than 10 s after its last ask settled: a download sends its changes over a few seconds,
+    and an ask may wait on the offer for its call, so the spacing is counted from when the offer
+    answered, not from when the ask began. 10 s is the least spacing, not a bound: the ask also
+    waits for one under way. A change during an ask is asked again after it, as that answer may
+    predate it. An ask after a change that gets no answer leaves the change due, asked again 60 s
+    after it (as a failed FMI fetch), so a transient failure does not wait for the interval and
+    a lasting one is not asked every 10 s. An ask for a change alone does not go before a planned
+    region waiting on the offer, so a burst of changes cannot use up a region's wait. Until the new
+    answer the vessel keeps the level it holds, which was a valid answer when given. The change's
+    box is not used: one point is asked, so any water-level change re-asks it. An offer without
+    change events, or one that cannot be subscribed to, is asked on the interval as before. A
+    subscription the other plugin fails to end is ignored from then on, even if that offer is
+    followed again. A planned region keeps the levels of its preparation; re-preparing it on a
+    change is a follow-up.
   - **Not yet.** An offer without `s104Levels` serves no level, and the status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
     `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges
     and a datum separation (MSL→LAT) on underkeel's side are follow-ups; signalk-router-data
