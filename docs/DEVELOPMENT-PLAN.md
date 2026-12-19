@@ -1160,8 +1160,17 @@ and `h = 0` would then assume more water than was last observed.
     position in it, up to 8 km from a lattice point (`S104_LATTICE.radiusMetres`), so there its
     node may be at most 2 km away, and a point past that leaves the region on the fallback, marked. A source served through a separation grid
     (`via`) adds 0.1 m to σ in quadrature, until its datums are checked against gauges
-    (`datumValidated`, signalk-router-data#56). None of these lowers P(UKC < 0): the datum only
-    picks which level comes, and the node and the conversion only narrow the reach or widen σ.
+    (`datumValidated`, signalk-router-data#56). The datum only picks which level comes. The
+    other two can lower P(UKC < 0), and the rule for each is stated here. The conversion widens
+    σ, which moves P toward one half: up where the mean clearance is positive, down only where it
+    is negative, where P stays over one half, at or above the route check's highest acceptance
+    (0.5) and the presets' alarm levels (a custom alarm level over 0.5 can be left). The node
+    rule takes a level away: the vessel, or a planned region with such a point, is then on the
+    fallback (chart datum, no higher than the last level the source gave, σ 0.3 m), marked, as
+    with any point with no level. A region is asked afresh and has no last level, so where the
+    forecast was below chart datum the fallback reports more water than the forecast did; the
+    mark says its results are the fallback's, not comparable with a forecast's. A level read at
+    a node that far from where it is used is not served as that water.
     The answer's `issued` is the newest file time of its sources, never earlier than the model
     run, so a forecast's lead and age may read short; an issue time per source is asked upstream.
   - **Not yet.** An offer without `s104Levels` serves no level, and the status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
