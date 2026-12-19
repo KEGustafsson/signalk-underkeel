@@ -110,10 +110,24 @@ export class S104Replaced extends Error {
   }
 }
 
-/** The error an ask is refused with for `why`: `S104Replaced` for a replacement. */
+/**
+ * Takes only the reasons this module gives (`refused`, `dropped`, `waits`), so a text equal to
+ * `S104_REPLACED` here is the selection's own word, never an offer's.
+ */
 export function s104Refusal(why: string): Error {
   return why === S104_REPLACED ? new S104Replaced() : new Error(why);
 }
+
+/**
+ * How a wait on the offer ended short of its end: `false`, or the replacement that ended it, kept
+ * though the selection may have turned back since, so the ask is made again of the offer selected.
+ */
+const kept = (e: unknown): false => {
+  if (e instanceof S104Replaced) {
+    throw e;
+  }
+  return false;
+};
 
 /** The part of the offer read here. */
 interface S104Offer {
@@ -320,7 +334,7 @@ async function claimed(
     if (free && !first && t.first > 0) {
       const turned = await withTimeout(t.next, Math.max(0, deadline - mono()), offer).then(
         () => true,
-        () => false
+        kept
       );
       if (!turned) {
         const no = refused();
@@ -337,7 +351,7 @@ async function claimed(
     const left = deadline - mono();
     const done = await withTimeout((r as Running).settled, Math.max(0, left), offer).then(
       () => true,
-      () => false
+      kept
     );
     if (!done) {
       const no = refused();

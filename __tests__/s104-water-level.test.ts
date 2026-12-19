@@ -1280,6 +1280,51 @@ describe("the S-104 water-level source", () => {
     }
   });
 
+  test("asks a region again when its offer was replaced and taken back while it waited", async () => {
+    const a = offer();
+    let release = (): void => undefined;
+    const held = {
+      ...a.value,
+      s104Levels(...args: Parameters<typeof a.value.s104Levels>) {
+        const answer = a.value.s104Levels(...args);
+        return a.calls.length === 1 ? new Promise((r) => (release = () => r(answer))) : answer;
+      }
+    };
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    const clock = jest.spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      const list = (early: unknown): void =>
+        cb([
+          { setter: "early", value: early },
+          { setter: "late", value: held }
+        ]);
+      list({ apiVersion: 1 });
+      const vessel = s104Client();
+      if (typeof vessel === "string") {
+        throw new Error(vessel);
+      }
+      const running = vessel([BREST], NOW, NOW + HOUR).catch(() => undefined);
+      const s = new WaterLevelService(
+        parseConfig({ waterLevel: { source: "s104" } }),
+        index(LAT),
+        noFetch,
+        () => 0
+      );
+      const levels = s.area([-4.7, 48.25, -4.4, 48.45], NOW);
+      await settle();
+      list(offer().value);
+      list({ apiVersion: 1 });
+      release();
+      await running;
+      const low = (await levels)?.over(NOW, NOW + 2 * HOUR, NOW);
+      expect([a.calls.length, low?.h, low?.degraded]).toEqual([2, 2, undefined]);
+    } finally {
+      clock.mockRestore();
+      stop();
+    }
+  });
+
   test("asks a region once of an offer whose own error reads as a replacement", async () => {
     let calls = 0;
     const s = service({
