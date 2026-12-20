@@ -574,8 +574,8 @@ When grids are read:
   fairways). A grid may read deeper than a depth area only where it states a vertical uncertainty
   and its quality coverage names a survey, and that takes its own decision against invariant 1
   first. None of the datasets read qualifies.
-- Swept and dredged areas give way over nodes as they do over a cell's own depth area
-  (`spatial/give-way.ts`). Otherwise a 55 m node of a depth model across a 30 m fairway reads
+- Nodes give way to swept and dredged areas, as a cell's own depth area gives way to its dredged
+  areas (`spatial/give-way.ts`). Otherwise a 55 m node of a depth model across a 30 m fairway reads
   the bank into the fairway and closes it. Soundings, rocks, wrecks, obstructions and land stay.
 - A node with no stated uncertainty takes the depth σ and position σ of the assumed survey
   quality (`catzoc`), never less than its tile's own.
