@@ -569,8 +569,9 @@ overview dataset and 11–14 m in the detail ones, and their vertical datum is 4
 When grids are read:
 
 - A node only adds caution. A tile reads the least of the nodes in it and its S-57 features, so
-  `minDepthOver` is never deeper than any S-57 feature intersecting the polygon (invariant 1 as
-  written). A grid may read deeper than a depth area only where it states a vertical uncertainty
+  `minDepthOver` is never deeper than any node it keeps, nor than any S-57 feature that still
+  bounds the tile: every one but a depth area its own cell's dredged areas cover (§4.11, Swept
+  fairways). A grid may read deeper than a depth area only where it states a vertical uncertainty
   and its quality coverage names a survey, and that takes its own decision against invariant 1
   first. None of the datasets read qualifies.
 - Swept and dredged areas give way over nodes as they do over a cell's own depth area
