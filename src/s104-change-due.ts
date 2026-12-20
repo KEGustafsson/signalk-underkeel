@@ -1,7 +1,7 @@
 /**
  * When the vessel's S-104 level is due again because the levels changed (plan §4.5, change
  * events): `WaterLevelService` marks each change, asks once one is ready, and tells how each of
- * the vessel's asks ended.
+ * the vessel's asks ended; and from when the vessel's age refresh counts (`agedFrom`).
  */
 
 /**
@@ -29,12 +29,23 @@ export class S104ChangeDue {
   private dueAsks = 0;
   /** Whether the change's ask under way took a change: a due ask begun meanwhile carries it. */
   private carried = false;
+  /** When the last due ask that was answered was made, on the wall clock. */
+  private dueAnswered = -Infinity;
 
   /** `retryMs` spaces the asks of a change while they fail. */
   constructor(private readonly retryMs: number) {}
 
   mark(): void {
     this.changed = true;
+  }
+
+  /**
+   * When the vessel's level counts as fetched for its age refresh: `lastUpdate`, or the last due
+   * ask answered if earlier, so an answer to a change alone, which may hold the same forecast,
+   * puts that refresh off not.
+   */
+  agedFrom(lastUpdate: number): number {
+    return Math.min(lastUpdate, this.dueAnswered);
   }
 
   /**
@@ -51,7 +62,7 @@ export class S104ChangeDue {
    * left unanswered stays due, unless a due ask begun since asks it anyway; a busy offer made no
    * call, so the change is asked again as soon as any is, and a failed ask `retryMs` after it.
    */
-  begin(due: boolean): (outcome: S104Outcome, mono: number) => void {
+  begin(due: boolean, now: number): (outcome: S104Outcome, mono: number) => void {
     // A due ask takes the change a change's ask under way took, so it stays due if both fail.
     const pending = this.changed || (due && this.carried);
     this.changed = false;
@@ -66,6 +77,9 @@ export class S104ChangeDue {
       this.wait = outcome === "failed" ? this.retryMs : S104_CHANGE_MIN_MS;
       if (!due && this.dueAsks === epoch) {
         this.carried = false;
+      }
+      if (due && outcome === "answered") {
+        this.dueAnswered = Math.max(this.dueAnswered, now);
       }
       this.changed ||= pending && outcome !== "answered" && this.dueAsks === epoch;
     };

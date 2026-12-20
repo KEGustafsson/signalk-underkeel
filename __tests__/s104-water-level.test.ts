@@ -1319,6 +1319,35 @@ describe("the S-104 water-level source", () => {
     s.stop();
   });
 
+  test("puts off no age refresh for an answer to a change alone", async () => {
+    const o = offer({ takes: ["signal"] });
+    let mono = 0;
+    let wall = NOW;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104", updateInterval: 1800 } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    s.s104 = () => clientOf([o.value], () => wall);
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => ((change = listener), () => undefined);
+    const at = async (t: number): Promise<number> => {
+      mono = t;
+      wall = NOW + t;
+      s.refresh(BREST, wall);
+      await settle();
+      return o.calls.length;
+    };
+    const M = 60000;
+    const asks = [await at(0)];
+    change();
+    // The change's answer comes a minute before the age refresh (25 min), the same forecast again.
+    asks.push(await at(24 * M), await at(25 * M));
+    s.stop();
+    expect(asks).toEqual([1, 2, 3]);
+  });
+
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
     const o = offer({ takes: ["signal"] });
     let mono = 0;

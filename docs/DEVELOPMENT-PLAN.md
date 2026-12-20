@@ -1198,8 +1198,9 @@ and `h = 0` would then assume more water than was last observed.
     never after it. So, until it is given up on, it costs a planned region none of its wait,
     whenever the region comes. Only an offer that takes a `signal` can be told so; another gets no
     such ask, and its changes wait for the interval. An ask for a change alone leaves the clock of
-    the interval, the move and the age, answered or not: its answer is for where the vessel was, so
-    it puts off no ask those make due. Until the new answer the vessel keeps the level it holds,
+    the interval, the move and the age, answered or not (the age refresh counts from the last due
+    ask answered, as the answer may hold the same forecast): its answer is for where the vessel was,
+    so it puts off no ask those make due. Until the new answer the vessel keeps the level it holds,
     which was a valid answer when given. The change's box is not used: one point is asked, so any
     water-level change re-asks it. Asks, and their answers, go only to and from the offer the levels
     are asked of now: when another, listed earlier, starts offering them, the asks under way on the

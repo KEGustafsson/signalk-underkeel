@@ -9,8 +9,8 @@ describe("S104ChangeDue", () => {
     const run = (dueOutcome: "answered" | "failed"): boolean[] => {
       const c = new S104ChangeDue(RETRY);
       c.mark();
-      const idle = c.begin(false);
-      const due = c.begin(true);
+      const idle = c.begin(false, 0);
+      const due = c.begin(true, 0);
       idle("busy", 1);
       due(dueOutcome, 2);
       return [c.ready(2 + S104_CHANGE_MIN_MS), c.ready(2 + RETRY)];
@@ -24,9 +24,9 @@ describe("S104ChangeDue", () => {
   test("a change's ask that is not answered leaves the change due, unless a due ask covers it", () => {
     const c = new S104ChangeDue(RETRY);
     c.mark();
-    c.begin(false)("busy", 0);
+    c.begin(false, 0)("busy", 0);
     const afterBusy = c.ready(S104_CHANGE_MIN_MS);
-    c.begin(false)("answered", S104_CHANGE_MIN_MS);
+    c.begin(false, 0)("answered", S104_CHANGE_MIN_MS);
     expect([afterBusy, c.ready(10 * RETRY)]).toEqual([true, false]);
   });
 });
