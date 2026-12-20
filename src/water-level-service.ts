@@ -249,14 +249,11 @@ export class WaterLevelService {
       datum: sharedDatum(this.datums)
     }).then((outcome) => {
       const { ok, lastUpdate } = p.health(now);
-      // A change's answer that leaves no level is asked again as a failed one, where the vessel is
-      // then: the point it refused may be one the vessel has left.
-      ended(!due && outcome === "answered" && !ok ? "failed" : outcome, this.mono(), lastUpdate);
-      if (due) {
-        this.s104Asking = undefined;
-      } else {
-        this.s104Idle = undefined;
-      }
+      // A change's answer that leaves no level (a point refused, or a gap now) is asked again as a
+      // failed one, where the vessel is then: the point refused may be one the vessel has left.
+      const left = !due && outcome === "answered" && !(ok && p.levelAt(position, now));
+      ended(left ? "failed" : outcome, this.mono(), lastUpdate);
+      this[due ? "s104Asking" : "s104Idle"] = undefined;
     });
     if (due) {
       this.s104Asking = asking;
