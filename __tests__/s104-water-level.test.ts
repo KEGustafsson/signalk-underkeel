@@ -1660,6 +1660,56 @@ describe("the S-104 water-level source", () => {
     ]);
   });
 
+  test("keeps a change due when the first answer that took it has no level by the time it comes", async () => {
+    const o = offer({ takes: ["signal"] });
+    let clock = NOW;
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    // The first ask fails, so none is held; the next, which takes the change, is answered with
+    // levels that end an hour after it was asked, and comes two hours after.
+    const value = {
+      ...o.value,
+      s104Levels: (...args: Parameters<typeof o.value.s104Levels>) =>
+        o.value.s104Levels(...args).then((a) => {
+          const n = o.calls.length;
+          if (n === 1) {
+            throw new Error("offline");
+          }
+          if (n === 2) {
+            clock = NOW + 2 * HOUR;
+            const cut = (pt: (typeof a.points)[number]) =>
+              pt.source === null
+                ? pt
+                : { ...pt, times: pt.times.slice(0, 3), heights: pt.heights.slice(0, 3) };
+            return { ...a, points: a.points.map(cut) };
+          }
+          return a;
+        })
+    };
+    s.s104 = () => clientOf([value], () => clock);
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => ((change = listener), () => undefined);
+    const at = async (t: number): Promise<number> => {
+      mono = t;
+      s.refresh(BREST, clock);
+      await settle();
+      return o.calls.length;
+    };
+    const asks = [await at(0)];
+    change();
+    asks.push(await at(71000));
+    const level = s.now(BREST, clock);
+    // Asked when it had a level, it came with none: the change is asked again a minute on.
+    asks.push(await at(132000));
+    s.stop();
+    expect([asks, level.degraded]).toEqual([[1, 2, 3], expect.stringMatching(/./)]);
+  });
+
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
     const o = offer({ takes: ["signal"] });
     let mono = 0;
