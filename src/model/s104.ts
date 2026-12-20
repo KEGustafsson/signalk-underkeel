@@ -2,7 +2,17 @@ import type { LonLat } from "../foundation/geo";
 import { haversine } from "../foundation/geo";
 import { ageOf } from "../foundation/time";
 import type { TimeReader } from "./s104-read";
-import { finiteNumber, lonLatOf, oversized, record, stated, timeOf, timeReader } from "./s104-read";
+import {
+  finiteNumber,
+  interpolate,
+  lonLatOf,
+  lowestAt,
+  oversized,
+  record,
+  stated,
+  timeOf,
+  timeReader
+} from "./s104-read";
 import type { LevelReach, LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
 
 export { S104_MAX_TIMES } from "./s104-read";
@@ -330,55 +340,6 @@ export function parseS104Answer(
   };
 }
 
-/**
- * The time the series is lowest at, over all its values: linear between them, it is lowest at
- * one. `none` when it has no value.
- */
-function lowestAt(values: readonly [number, number | null][], none: number): number {
-  let best: [number, number] | undefined;
-  for (const [t, h] of values) {
-    if (h !== null && (best === undefined || h < best[1])) {
-      best = [t, h];
-    }
-  }
-  return best?.[0] ?? none;
-}
-
-/** The value at `t`, linear between two values; undefined outside them or next to a gap. */
-function interpolate(values: readonly [number, number | null][], t: number): number | undefined {
-  let lo = 0;
-  let hi = values.length - 1;
-  const first = values[lo];
-  const last = values[hi];
-  if (!first || !last || t < first[0] || t > last[0]) {
-    return undefined;
-  }
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if ((values[mid] as [number, number | null])[0] <= t) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  const [t0, h0] = values[lo] as [number, number | null];
-  const [t1, h1] = values[hi] as [number, number | null];
-  if (t === t0 && h0 !== null) {
-    return h0;
-  }
-  if (t === t1 && h1 !== null) {
-    return h1;
-  }
-  if (h0 === null || h1 === null || t1 === t0) {
-    return undefined;
-  }
-  // A weighted mean of the two, held between them against rounding: `h1 - h0` of heights near the
-  // largest number is Infinity, and a level that is not finite is none.
-  const f = (t - t0) / (t1 - t0);
-  const h = Math.min(Math.max(h0 * (1 - f) + h1 * f, Math.min(h0, h1)), Math.max(h0, h1));
-  return Number.isFinite(h) ? h : undefined;
-}
-
 /** What an `S104Provider` holds (`ProviderState`). */
 export interface S104State {
   kind: "s104";
@@ -442,16 +403,15 @@ export class S104Provider implements WaterLevelProvider {
    * marked, as a point FMI refuses does. The series stays as the fallback's floor
    * (`lastLevel`): its lowest level over all its times, any a look-ahead or a route check may have
    * been served, so a fallback is never above a level it served, on a falling tide or across a gap
-   * too. A series with no level when it comes is taken so over the one held: put in its place it
-   * would leave the fallback no floor at that time. An ask that fails is `fail`.
+   * too. A series the charts cannot use in place of the one held is taken so too (`unfit`). An
+   * ask that fails is `fail`.
    */
-  take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
-    const none =
-      typeof point === "string"
-        ? point
-        : this.held && interpolate(point.values, answer.fetchedAt) === undefined
-          ? `the S-104 answer has no level at ${new Date(answer.fetchedAt).toISOString()}`
-          : undefined;
+  take(
+    point: S104Series | string,
+    answer: Pick<S104Answer, "fetchedAt" | "issued">,
+    datum?: number
+  ): void {
+    const none = typeof point === "string" ? point : this.unfit(point, answer.fetchedAt, datum);
     if (none !== undefined) {
       if (this.held) {
         if (this.refused === undefined) {
@@ -474,6 +434,25 @@ export class S104Provider implements WaterLevelProvider {
     this.error = undefined;
     this.refused = undefined;
     this.fetches++;
+  }
+
+  /**
+   * Why `series` is not put in place of the one held, if so: put there it would leave the fallback
+   * no floor, as it has no level when it comes (`at`), or is on another datum than the charts'
+   * (`datum`, VERDAT) where the one held is on theirs. With none held it is taken as it is.
+   */
+  private unfit(series: S104Series, at: number, datum?: number): string | undefined {
+    const held = this.held?.series.source.datum;
+    if (!this.held) {
+      return undefined;
+    }
+    if (interpolate(series.values, at) === undefined) {
+      return `the S-104 answer has no level at ${new Date(at).toISOString()}`;
+    }
+    if (datum !== undefined && held === datum && series.source.datum !== datum) {
+      return `the S-104 answer is on VERDAT ${String(series.source.datum)}, the charts on VERDAT ${datum}`;
+    }
+    return undefined;
   }
 
   /** Records why an ask failed; the series held before stays until it is stale. */

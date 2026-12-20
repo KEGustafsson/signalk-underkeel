@@ -10,8 +10,9 @@ All notable changes to signalk-underkeel are documented here.
   levels it serves change (a download, a delete, a priority change or a restart), the vessel's
   level is asked again without waiting for the next interval: at least 10 s after its last
   request was answered, and 60 s apart while such requests fail. An S-104 answer with no level
-  at the time it arrives is taken as a refusal of the point when a level is already held, so the
-  held level stays the fallback's floor instead of being replaced by a series with a gap.
+  at the time it arrives, or on another datum than the charts while the level held is on theirs,
+  is taken as a refusal of the point when a level is already held, so the held level stays the
+  fallback's floor instead of being replaced by a series the charts cannot use then.
 
 - The `s104` water-level source asks signalk-tidal-currents for the level on the datum the charts
   in use are on, and tells it to stop a request it has given up, where the offer announces these

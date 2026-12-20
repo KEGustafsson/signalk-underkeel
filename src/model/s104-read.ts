@@ -128,3 +128,55 @@ export function timeReader(): TimeReader {
   };
   return r;
 }
+
+/**
+ * The time the series is lowest at, over all its values: linear between them, it is lowest at
+ * one. `none` when it has no value.
+ */
+export function lowestAt(values: readonly [number, number | null][], none: number): number {
+  let best: [number, number] | undefined;
+  for (const [t, h] of values) {
+    if (h !== null && (best === undefined || h < best[1])) {
+      best = [t, h];
+    }
+  }
+  return best?.[0] ?? none;
+}
+
+/** The value at `t`, linear between two values; undefined outside them or next to a gap. */
+export function interpolate(
+  values: readonly [number, number | null][],
+  t: number
+): number | undefined {
+  let lo = 0;
+  let hi = values.length - 1;
+  const first = values[lo];
+  const last = values[hi];
+  if (!first || !last || t < first[0] || t > last[0]) {
+    return undefined;
+  }
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if ((values[mid] as [number, number | null])[0] <= t) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const [t0, h0] = values[lo] as [number, number | null];
+  const [t1, h1] = values[hi] as [number, number | null];
+  if (t === t0 && h0 !== null) {
+    return h0;
+  }
+  if (t === t1 && h1 !== null) {
+    return h1;
+  }
+  if (h0 === null || h1 === null || t1 === t0) {
+    return undefined;
+  }
+  // A weighted mean of the two, held between them against rounding: `h1 - h0` of heights near the
+  // largest number is Infinity, and a level that is not finite is none.
+  const f = (t - t0) / (t1 - t0);
+  const h = Math.min(Math.max(h0 * (1 - f) + h1 * f, Math.min(h0, h1)), Math.max(h0, h1));
+  return Number.isFinite(h) ? h : undefined;
+}

@@ -1485,6 +1485,98 @@ describe("the S-104 water-level source", () => {
     expect(asks).toEqual([1, 2, 2, 3]);
   });
 
+  test("keeps a change a due ask took due when its answer leaves no level", async () => {
+    const o = offer({ takes: ["signal"] });
+    // Lowest now, so no age refresh comes; the due ask's answer has a gap when it comes.
+    const value = {
+      ...o.value,
+      s104Levels: (...args: Parameters<typeof o.value.s104Levels>) =>
+        o.value.s104Levels(...args).then((a) => ({
+          ...a,
+          points: a.points.map((pt) => ({
+            ...pt,
+            heights: pt.heights.map((_, i) =>
+              o.calls.length === 2 && i === 2 ? null : 2 + 0.1 * Math.abs(i - 1)
+            )
+          }))
+        }))
+    };
+    let mono = 0;
+    let wall = NOW;
+    let receipt = NOW;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    s.s104 = () => clientOf([value], () => receipt);
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => ((change = listener), () => undefined);
+    const at = async (t: number): Promise<number> => {
+      mono = t;
+      s.refresh(BREST, wall);
+      await settle();
+      return o.calls.length;
+    };
+    const asks = [await at(0)];
+    change();
+    // The interval's ask takes the change; its answer comes five minutes on, in a gap.
+    receipt = NOW + 5 * 60000;
+    asks.push(await at(600000));
+    wall = receipt;
+    asks.push(await at(630000), await at(661000));
+    s.stop();
+    expect(asks).toEqual([1, 2, 2, 3]);
+  });
+
+  test("keeps the level held as the floor when a change's answer is on another datum", async () => {
+    const o = offer({ takes: ["signal"] });
+    // Below chart datum, lowest now; the change's answer is on MSL.
+    const value = {
+      ...o.value,
+      s104Levels: (...args: Parameters<typeof o.value.s104Levels>) =>
+        o.value.s104Levels(...args).then((a) => ({
+          ...a,
+          sources: a.sources.map((src) => ({
+            ...src,
+            s100VerticalDatum: o.calls.length === 2 ? 3 : LAT
+          })),
+          points: a.points.map((pt) => ({
+            ...pt,
+            heights: pt.heights.map((_, i) => -0.5 + 0.1 * Math.abs(i - 1))
+          }))
+        }))
+    };
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    s.s104 = () => clientOf([value], () => NOW);
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => ((change = listener), () => undefined);
+    const at = async (t: number): Promise<number> => {
+      mono = t;
+      s.refresh(BREST, NOW);
+      await settle();
+      return o.calls.length;
+    };
+    const asks = [await at(0)];
+    change();
+    asks.push(await at(S104_CHANGE_MIN_MS));
+    const level = s.now(BREST, NOW);
+    asks.push(await at(71000));
+    s.stop();
+    expect([asks, level.degraded, level.h]).toEqual([
+      [1, 2, 3],
+      expect.stringMatching(/on VERDAT 3, the charts on VERDAT 23/),
+      expect.closeTo(-0.5, 10)
+    ]);
+  });
+
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
     const o = offer({ takes: ["signal"] });
     let mono = 0;

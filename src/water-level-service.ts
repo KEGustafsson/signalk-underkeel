@@ -249,9 +249,9 @@ export class WaterLevelService {
       datum: sharedDatum(this.datums)
     }).then((outcome) => {
       const { ok, lastUpdate } = p.health(now);
-      // A change's answer that leaves no level (a point refused, or a gap now) is asked again as a
-      // failed one, where the vessel is then: the point refused may be one the vessel has left.
-      const left = !due && outcome === "answered" && !(ok && p.levelAt(position, now));
+      // An answer that leaves no level (a point refused, or a gap now) leaves a change it took due,
+      // asked again as after a failed one, where the vessel is then.
+      const left = outcome === "answered" && !(ok && p.levelAt(position, now));
       ended(left ? "failed" : outcome, this.mono(), lastUpdate);
       this[due ? "s104Asking" : "s104Idle"] = undefined;
     });
@@ -290,7 +290,9 @@ export class WaterLevelService {
       if (dropped !== undefined) {
         throw s104Refusal(dropped);
       }
-      providers.forEach((p, i) => p.take(answer.points[i] ?? "no answer for the point", answer));
+      const take = (p: S104Provider, i: number): void =>
+        p.take(answer.points[i] ?? "no answer for the point", answer, ask.datum);
+      providers.forEach(take);
       return "answered";
     } catch (e: unknown) {
       if (e instanceof S104Busy) {

@@ -500,6 +500,31 @@ describe("the S-104 level at a point", () => {
     ]);
   });
 
+  test("takes an answer on another datum than the charts' as a refusal over one held on theirs", () => {
+    const p = provider(series((k) => (k === 2 ? -0.8 : -0.2)));
+    const msl = series(() => 0.5, { datum: 3 });
+    p.take(msl, { fetchedAt: NOW + HOUR }, LAT);
+    const wl = resolveWaterLevel(p, onLat, BREST, NOW + HOUR, NOW + HOUR);
+    // Without the charts' datum it is taken, as it is when the charts are on its own.
+    const loose = provider(series());
+    loose.take(msl, { fetchedAt: NOW + HOUR });
+    const theirs = provider(series());
+    theirs.take(msl, { fetchedAt: NOW + HOUR }, 3);
+    expect([
+      p.health(NOW + HOUR).ok,
+      wl.degraded,
+      wl.h,
+      loose.health(NOW + HOUR).ok,
+      theirs.health(NOW + HOUR).ok
+    ]).toEqual([
+      false,
+      expect.stringMatching(/on VERDAT 3, the charts on VERDAT 23/),
+      expect.closeTo(-0.8, 10),
+      true,
+      true
+    ]);
+  });
+
   test("keeps as its floor a level before its fetch too, one a route check may have used", () => {
     const p = provider(series((k) => (k === -1 ? -0.9 : -0.3)));
     p.take("no S-104 source covers the point", { fetchedAt: NOW + HOUR });
