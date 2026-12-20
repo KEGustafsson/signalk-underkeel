@@ -1710,6 +1710,52 @@ describe("the S-104 water-level source", () => {
     expect([asks, level.degraded]).toEqual([[1, 2, 3], expect.stringMatching(/./)]);
   });
 
+  test("keeps a change due when the first answer that took it is too old to serve by the time it comes", async () => {
+    const o = offer({ takes: ["signal"] });
+    let clock = NOW;
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    // The first ask fails, so none is held; the next, which takes the change, is answered with a
+    // forecast 35.5 h old when asked, which comes an hour after, past the 36 h it is served.
+    const value = {
+      ...o.value,
+      s104Levels: (...args: Parameters<typeof o.value.s104Levels>) =>
+        o.value.s104Levels(...args).then((a) => {
+          const n = o.calls.length;
+          if (n === 1) {
+            throw new Error("offline");
+          }
+          if (n === 2) {
+            clock = NOW + HOUR;
+            return { ...a, issued: new Date(NOW - 35.5 * HOUR).toISOString() };
+          }
+          return a;
+        })
+    };
+    s.s104 = () => clientOf([value], () => clock);
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => ((change = listener), () => undefined);
+    const at = async (t: number): Promise<number> => {
+      mono = t;
+      s.refresh(BREST, clock);
+      await settle();
+      return o.calls.length;
+    };
+    const asks = [await at(0)];
+    change();
+    asks.push(await at(71000));
+    const level = s.now(BREST, clock);
+    // Served when asked, it came too old: the change is asked again a minute on.
+    asks.push(await at(132000));
+    s.stop();
+    expect([asks, level.degraded]).toEqual([[1, 2, 3], expect.stringMatching(/./)]);
+  });
+
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
     const o = offer({ takes: ["signal"] });
     let mono = 0;

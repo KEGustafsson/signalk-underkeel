@@ -1195,8 +1195,9 @@ and `h = 0` would then assume more water than was last observed.
     would leave the fallback no floor then, so the held one stays, marked, and is the floor where
     the charts can use it (on their datum); on charts it cannot be applied to, the fallback is 0 m
     as with none held. An answer counts as leaving the vessel a level only where the charts can use
-    it at the time it came: one on another datum than theirs as they are when it is taken, or one
-    whose levels end before it came, leaves a change due too. Any answer that leaves the vessel no level so leaves a
+    it at the time it came, by its health and its levels then: one on another datum than theirs as
+    they are when it is taken, a forecast too old to serve by then, or one whose levels end before
+    it came, leaves a change due too. Any answer that leaves the vessel no level so leaves a
     change it took due, a due ask's too. An ask for a change alone is made only when the offer is
     free and no other ask waits on it, and its call gives way to an ask that comes to wait: the
     offer is told to stop it before it is freed, no call for a change alone is made until it settles

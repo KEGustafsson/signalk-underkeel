@@ -247,21 +247,18 @@ export class WaterLevelService {
     const charts = (): number | undefined => sharedDatum(this.datums);
     const ask = { first: due, idle: !due, datum: charts() };
     const asking = this.askS104([p], [position], now, ask, charts).then((outcome) => {
-      const { ok, lastUpdate } = p.health(now);
-      // An answer that leaves no level the charts can use when it came (`lastUpdate`, the time
-      // of the answer taken: a point refused, a gap then, or a level on another datum than theirs,
-      // as they are now) leaves a change it took due, asked again as after a failed one, where the
-      // vessel is then.
+      // Judged at the time the answer taken came (its `lastUpdate`), not at the time it was asked.
+      const { ok, lastUpdate } = p.health(p.health(now).lastUpdate ?? now);
+      // An answer that leaves no level the charts can use when it came (a point refused, a
+      // forecast too old then, a gap then, or a level on another datum than theirs, as they are
+      // now) leaves a change it took due, asked again as after a failed one, where the vessel is
+      // then.
       const level = ok ? p.levelAt(position, lastUpdate ?? now) : undefined;
       const left = outcome === "answered" && !usable(level, charts());
       ended(left ? "failed" : outcome, this.mono(), lastUpdate);
       this[due ? "s104Asking" : "s104Idle"] = undefined;
     });
-    if (due) {
-      this.s104Asking = asking;
-    } else {
-      this.s104Idle = asking;
-    }
+    this[due ? "s104Asking" : "s104Idle"] = asking;
   }
 
   /**
