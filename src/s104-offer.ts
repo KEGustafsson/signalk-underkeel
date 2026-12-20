@@ -295,6 +295,7 @@ async function claimed(
   turn: { first: boolean; deadline: number; t: Turns; leave: () => void; how: Turn }
 ): Promise<unknown> {
   const { first, deadline, t } = turn;
+  let waited = false;
   for (;;) {
     const no = refused();
     if (no !== undefined) {
@@ -311,6 +312,7 @@ async function claimed(
         () => true,
         kept
       );
+      waited = true;
       if (!turned) {
         const no = refused();
         if (no !== undefined) {
@@ -320,17 +322,26 @@ async function claimed(
       }
       continue;
     }
+    if (free && waited && mono() >= deadline) {
+      // Woken past its deadline (a call settled, or its turn came, late): it calls no more.
+      throw new Error(
+        `no turn on the S-104 offer in ${ASK_TIMEOUT_MS / 1000} s; asking again later`
+      );
+    }
     if (free) {
       return start(offer, call, mono, refused, turn);
     }
     await outlast(offer, r as Running, deadline, mono, refused);
+    waited = true;
   }
 }
 
 /**
  * Waits until `held` settles or is abandoned, within the ask's `deadline`: woken at abandonment
  * too, so the ask takes the offer then. Past the deadline it rejects without calling, even if the
- * call was abandoned by the time the timer ran. A timer that ran early waits the rest.
+ * call was abandoned by the time the timer ran; one that settled is left to `claimed`, which
+ * checks the deadline as the offer is taken. A timer that ran early waits the rest; a wait ended by a stop or a replacement rejects at
+ * once.
  */
 async function outlast(
   offer: object,
@@ -342,7 +353,12 @@ async function outlast(
   const until = (): number => Math.ceil(Math.min(deadline, held.began + ASK_ABANDON_MS) - mono());
   let left = until();
   for (;;) {
-    if (await withTimeout(held.settled, Math.max(0, left), offer).then(() => true, kept)) {
+    const done = await withTimeout(held.settled, Math.max(0, left), offer).then(() => true, kept);
+    const no = refused();
+    if (no !== undefined) {
+      throw s104Refusal(no);
+    }
+    if (done) {
       return;
     }
     if (mono() >= deadline) {
@@ -357,10 +373,6 @@ async function outlast(
       break;
     }
     left = rest;
-  }
-  const no = refused();
-  if (no !== undefined) {
-    throw s104Refusal(no);
   }
   const ago = Math.round((mono() - held.began) / 1000);
   throw new Error(

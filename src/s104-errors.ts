@@ -5,7 +5,7 @@
 
 /** An `idle` ask made no call, or gave its call up, for another ask on the offer. */
 export class S104Busy extends Error {
-  constructor(why = "the S-104 offer is busy with another call") {
+  constructor(why: string = "the S-104 offer is busy with another call") {
     super(why);
   }
 }

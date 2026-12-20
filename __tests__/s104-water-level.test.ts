@@ -650,6 +650,28 @@ describe("the tidalCurrentsS100 offer", () => {
     }
   });
 
+  test("still asks an offer whose change events throw when read", async () => {
+    const o = offer();
+    const value = Object.defineProperty({ ...o.value }, "onChange", {
+      get() {
+        throw new Error("no hook today");
+      }
+    });
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    try {
+      expect(() => cb([{ setter: "tc", value }])).not.toThrow();
+      const client = s104Client();
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      await client([BREST], NOW, NOW + HOUR);
+      expect(o.calls).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
   test("still asks an offer whose change events cannot be followed, and counts none of them", async () => {
     type Listener = (event: unknown) => void;
     const kept: Listener[] = [];
@@ -905,6 +927,83 @@ describe("the tidalCurrentsS100 offer", () => {
         2,
         [1, 2]
       ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("makes no call for an ask woken past its deadline by a call that settled late", async () => {
+    let mono = 0;
+    const calls: number[] = [];
+    const answers = offer();
+    let release = (): void => undefined;
+    const value = {
+      s104Levels: (...args: Parameters<typeof answers.value.s104Levels>) => {
+        calls.push(args[0].length);
+        const answer = answers.value.s104Levels(...args);
+        return calls.length === 1 ? new Promise((r) => (release = () => r(answer))) : answer;
+      }
+    };
+    const client = clientOf(
+      [value],
+      () => NOW,
+      () => mono
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    jest.useFakeTimers();
+    try {
+      const first = client([BREST], NOW, NOW).catch((e: unknown) => String(e));
+      await jest.advanceTimersByTimeAsync(0);
+      mono = 1000;
+      const region = client([BREST, [-4.4, 48.4]], NOW, NOW + HOUR).then(
+        (a) => a.points.length,
+        (e: unknown) => String(e)
+      );
+      // The call settles past the region's deadline, before its wait's timer has run.
+      mono = 17000;
+      release();
+      await jest.advanceTimersByTimeAsync(0);
+      await first;
+      expect([await region, calls]).toEqual([
+        expect.stringMatching(/no turn on the S-104 offer/),
+        [1]
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("ends a waiting ask at once when it stops, though the clock moved on", async () => {
+    let mono = 0;
+    const hung = { s104Levels: () => new Promise(() => undefined) };
+    let cb: (h: ({ setter?: string; value: unknown } | undefined)[]) => void = () => undefined;
+    const stop = watchS104({ onPropertyValues: (_n, f) => ((cb = f), () => undefined) });
+    cb([{ setter: "tc", value: hung }]);
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => mono
+    );
+    if (typeof client === "string") {
+      stop();
+      throw new Error(client);
+    }
+    jest.useFakeTimers();
+    try {
+      const first = client([BREST], NOW, NOW).catch((e: unknown) => String(e));
+      await jest.advanceTimersByTimeAsync(0);
+      mono = 1000;
+      let outcome = "waiting";
+      const region = client([BREST], NOW, NOW).catch((e: unknown) => {
+        outcome = String(e);
+      });
+      mono = 2000;
+      stop();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(outcome).toMatch(/stopped/);
+      await Promise.all([first, region]);
     } finally {
       jest.useRealTimers();
     }

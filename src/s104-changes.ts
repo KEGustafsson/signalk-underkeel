@@ -82,16 +82,18 @@ function readsAsLevels(event: unknown): boolean {
  * the subscription now. An `onChange` that throws, or gives no call back, follows none.
  */
 function subscribe(sub: Following, offer: ChangingOffer): void {
-  if (typeof offer.onChange !== "function") {
-    return;
-  }
   // Its callbacks count once `onChange` returned the call that ends them: one made while it runs
   // is dropped (`follow` says the levels moved anyway), and none counts if subscribing failed,
   // though the other plugin may keep them.
   let live = false;
   const mine = (): boolean => live && following === sub;
   try {
-    const stop = offer.onChange.call(
+    // Read here too: a hook that throws when read leaves the offer asked on the interval.
+    const on = offer.onChange;
+    if (typeof on !== "function") {
+      return;
+    }
+    const stop = on.call(
       offer,
       (event) => {
         if (mine() && touchesLevels(event)) {
