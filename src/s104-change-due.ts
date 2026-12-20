@@ -21,6 +21,14 @@ export const S104_CHANGE_MIN_MS = 10000;
  */
 export type S104Outcome = "answered" | "failed" | "busy" | "replaced";
 
+/**
+ * Whether an answer left the vessel a level the charts on `datum` can use: one on their datum,
+ * or any on charts on no one datum, as asking again cannot give them one.
+ */
+export function usable(level: { datum?: number } | undefined, datum: number | undefined): boolean {
+  return level !== undefined && (datum === undefined || level.datum === datum);
+}
+
 export class S104ChangeDue {
   /** Whether the levels changed since the vessel's last answered ask began. */
   private changed = false;

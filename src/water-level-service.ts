@@ -26,7 +26,7 @@ import {
   STALE_AFTER_MS
 } from "./model/water-level";
 import type { S104Outcome } from "./s104-change-due";
-import { S104ChangeDue } from "./s104-change-due";
+import { S104ChangeDue, usable } from "./s104-change-due";
 import { onS104Change, S104Busy, s104Client, s104Refusal, S104Replaced } from "./s104-offer";
 import type { ChartIndex } from "./spatial/chart-index";
 
@@ -248,9 +248,11 @@ export class WaterLevelService {
     const ask = { first: due, idle: !due, datum: charts() };
     const asking = this.askS104([p], [position], now, ask, charts).then((outcome) => {
       const { ok, lastUpdate } = p.health(now);
-      // An answer that leaves no level (a point refused, or a gap now) leaves a change it took due,
-      // asked again as after a failed one, where the vessel is then.
-      const left = outcome === "answered" && !(ok && p.levelAt(position, now));
+      // An answer that leaves no level the charts can use (a point refused, a gap now, or a level
+      // on another datum than theirs, as they are now) leaves a change it took due, asked again as
+      // after a failed one, where the vessel is then.
+      const level = ok ? p.levelAt(position, now) : undefined;
+      const left = outcome === "answered" && !usable(level, charts());
       ended(left ? "failed" : outcome, this.mono(), lastUpdate);
       this[due ? "s104Asking" : "s104Idle"] = undefined;
     });

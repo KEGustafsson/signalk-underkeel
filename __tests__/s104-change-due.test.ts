@@ -1,4 +1,4 @@
-import { S104_CHANGE_MIN_MS, S104ChangeDue } from "../src/s104-change-due";
+import { S104_CHANGE_MIN_MS, S104ChangeDue, usable } from "../src/s104-change-due";
 
 /** When the vessel's S-104 level is due again because the levels changed (plan §4.5). */
 
@@ -61,5 +61,17 @@ describe("S104ChangeDue", () => {
       c.moved(held, east(-2000), R),
       c.moved(held, east(7000), R)
     ]).toEqual([true, false, false, true, true]);
+  });
+});
+
+describe("usable", () => {
+  test("counts a level the charts can use: on their datum, or any on charts on no one datum", () => {
+    expect([
+      usable({ datum: 23 }, 23),
+      usable({ datum: 3 }, 23),
+      usable({ datum: 3 }, undefined),
+      usable(undefined, 23),
+      usable(undefined, undefined)
+    ]).toEqual([true, false, true, false, false]);
   });
 });

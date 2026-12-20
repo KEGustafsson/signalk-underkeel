@@ -1189,10 +1189,13 @@ and `h = 0` would then assume more water than was last observed.
     (its point refused, or no height at the time) is taken, the conservative reading, and asked
     again as a failed one, 60 s on, where the vessel is then, as the point refused may be one it has
     left. Any answer, a change's or a due one, that would not be served at the time it comes (it
-    states no datum, or is a forecast issued over 36 h before), has no level then, or is on another
-    datum than the charts' as they are when it comes while the level held is on theirs, is taken
-    over a level held as a refusal of the point: put in its place, such a series would leave the
-    fallback no floor then, so the held one stays the floor, marked. Any answer that leaves the vessel no level so leaves a
+    states no datum, or is a forecast issued over 36 h before it, or after it), has no level then,
+    or is on another datum than the charts' as they are when it comes while the level held is on
+    theirs, is taken over a level held as a refusal of the point: put in its place, such a series
+    would leave the fallback no floor then, so the held one stays, marked, and is the floor where
+    the charts can use it (on their datum); on charts it cannot be applied to, the fallback is 0 m
+    as with none held. An answer counts as leaving the vessel a level only where the charts can use
+    it: one on another datum than theirs as they are when it is taken leaves a change due too. Any answer that leaves the vessel no level so leaves a
     change it took due, a due ask's too. An ask for a change alone is made only when the offer is
     free and no other ask waits on it, and its call gives way to an ask that comes to wait: the
     offer is told to stop it before it is freed, no call for a change alone is made until it settles
