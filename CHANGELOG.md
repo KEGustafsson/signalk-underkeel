@@ -6,6 +6,15 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Added
 
+- The `s104` water-level source follows signalk-tidal-currents' change events. Once the water
+  levels it serves change (a download, a delete, a priority change or a restart), the vessel's
+  level is asked again without waiting for the next interval: at least 10 s after its last
+  request was answered, and 60 s apart while such requests fail. An S-104 answer that would not
+  be served when it arrives (no vertical datum, or a forecast issued too long ago), with no level
+  then, or on another datum than the charts in use then while the level held is on theirs, is
+  taken as a refusal of the point when a level is already held, so the held level stays the
+  fallback's floor instead of being replaced by a series the charts cannot use then.
+
 - The `s104` water-level source asks signalk-tidal-currents for the level on the datum the charts
   in use are on, and tells it to stop a request it has given up, where the offer announces these
   options. A level is served only within 10 km of the grid node it is read at, and a point whose
@@ -34,8 +43,10 @@ All notable changes to signalk-underkeel are documented here.
   astronomical prediction, never under the new _Least S-104 level uncertainty_ setting. It needs signalk-tidal-currents to offer `s104Levels`; until then the source says so
   and the level is chart datum, marked. An answer that refuses the vessel's point is not served the level held before:
   the level falls back, marked, with the reason, never above the lowest level of the series held, at any of its times; a
-  request that fails keeps it until it is 30 minutes old. The vessel's request goes before a
-  planned region's waiting on the same offer. A planning handle prepared on a source with no
+  request that fails keeps it until it is 30 minutes old. The vessel's request, when it is due,
+  goes before a planned region's waiting on the same offer; one made only because the levels
+  changed is made when the offer is free and no other waits, and gives way to one that comes to
+  wait. A planning handle prepared on a source with no
   levels by area (manual, Signal K tide, none) is at chart datum, marked, once that source is
   stopped or changed, until it is prepared again; a planning box released while a region's
   levels are fetched, or charts in use that moved off the region meanwhile, refuse the prepare.

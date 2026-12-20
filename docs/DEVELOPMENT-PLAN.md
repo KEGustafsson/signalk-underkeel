@@ -1174,6 +1174,61 @@ and `h = 0` would then assume more water than was last observed.
     a node that far from where it is used is not served as that water.
     The answer's `issued` is the newest file time of its sources, never earlier than the model
     run, so a forecast's lead and age may read short; an issue time per source is asked upstream.
+  - **Change events** (2026-12-19). The offer's change events (signalk-tidal-currents#37) are
+    followed on the offer the levels are asked of. An event that is not about currents alone (a
+    water-level entry added, updated, removed or reranked, an entry with no quantity, or one that
+    cannot be read), a restart, the offer holding its baseline again, and another offer or none
+    serving the levels, each mark the levels changed. The vessel's level is then asked again no
+    sooner than 10 s after its last ask settled: a download sends its changes over a few seconds,
+    and an ask may wait on the offer for its call, so the spacing is counted from when the offer
+    answered, not from when the ask began. 10 s is the least spacing, not a bound: the ask also
+    waits for one under way. A change during an ask is asked again after it, as that answer may
+    predate it. An ask after a change that gets no answer leaves the change due, asked again 60 s
+    after it (as a failed FMI fetch), so a transient failure does not wait for the interval and a
+    lasting one is not asked every 10 s. An answer to a change alone that leaves the vessel no level
+    (its point refused, or no height at the time) is taken, the conservative reading, and asked
+    again as a failed one, 60 s on, where the vessel is then, as the point refused may be one it has
+    left. Any answer, a change's or a due one, that would not be served at the time it comes (it
+    states no datum, or is a forecast issued over 36 h before it, or after it), has no level then,
+    or is on another datum than the charts' as they are when it comes while the level held is on
+    theirs, is taken over a level held as a refusal of the point: put in its place, such a series
+    would leave the fallback no floor then, so the held one stays, marked, and is the floor where
+    the charts can use it (on their datum); on charts it cannot be applied to, the fallback is 0 m
+    as with none held. An answer counts as leaving the vessel a level only where the charts can use
+    it at the time it came, by its health and its levels then: one on another datum than theirs as
+    they are when it is taken, a forecast too old to serve by then, or one whose levels end before
+    it came, leaves a change due too. Any answer that leaves the vessel no level so leaves a
+    change it took due, a due ask's too. An ask for a change alone is made only when the offer is
+    free and no other ask waits on it, and its call gives way to an ask that comes to wait: the
+    offer is told to stop it before it is freed, no call for a change alone is made until it settles
+    or is abandoned, so at most one such call not yet abandoned runs beside the one holding the
+    offer, and the change stays due; where the ask that came is the vessel's own, due, that ask
+    carries the change, which stays due if it fails too. A due ask of the vessel's is not held back
+    by a call for a change alone under way. A call for a change alone given up on (timed out, or its
+    ask stopped) gives way no more: it counts until it settles or is abandoned, as any call, and
+    then holds back the asks that come, a planned region's and the vessel's, as any call does; an
+    ask waiting on it takes the offer as soon as it is abandoned, if that is within the ask's wait,
+    never after it. So, until it is given up on, it costs a planned region none of its wait,
+    whenever the region comes. Only an offer that takes a `signal` can be told so; another gets no
+    such ask, and its changes wait for the interval. An ask for a change alone leaves the clock of
+    the interval, the move and the age, answered or not (the age refresh also counts from the level
+    held just after the latest due ask answered, as the answer may hold the same forecast, and a
+    level dated after the clock is due at once; the move refresh counts from where that ask was made
+    as well as from the level held, so the vessel is not left past the reach of the level it
+    serves): its answer is for where the vessel was, so it puts off no ask those make due. Until the
+    new answer the vessel keeps the level it holds, which was a valid answer when given. The
+    change's box is not used: one point is asked, so any water-level change re-asks it. Asks, and
+    their answers, go only to and from the offer the levels are asked of now: when another, listed
+    earlier, starts offering them, the asks under way on the former one end, and an answer from it
+    that came just before is not taken, also when it was taken back since (told by the selection,
+    never by an offer's error text), so two offers never write the same levels. A planned region's
+    ask so ended is made once more, of the offer selected then, also when that is the former one
+    again; the vessel's is asked again as after a change, 10 s after it settled. An offer without
+    change events, or one that cannot be subscribed to, is asked on the interval as before;
+    callbacks made while subscribing do not count, as the levels are asked anyway once another offer
+    serves them. A subscription the other plugin fails to end is ignored from then on, even if that
+    offer is followed again. A planned region keeps the levels of its preparation; re-preparing it
+    on a change is a follow-up.
   - **Not yet.** An offer without `s104Levels` serves no level, and the status says so. Reading an S-104 file (`/s104`, an exchange set in Charts Provider) through
     `@dirkwa/s-100` is the fallback should the call not be taken. Calibrating σ against gauges
     and a datum separation (MSL→LAT) on underkeel's side are follow-ups; signalk-router-data
