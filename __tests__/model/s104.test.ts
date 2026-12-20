@@ -484,6 +484,22 @@ describe("the S-104 level at a point", () => {
     }
   });
 
+  test("takes an answer with no level when it comes as a refusal, so the one held stays its floor", () => {
+    const p = provider(series((k) => (k === 2 ? -0.8 : -0.2)));
+    const gap = series((k) => (k >= 0 && k <= 2 ? null : 0.5));
+    p.take(gap, { fetchedAt: NOW + HOUR });
+    const wl = resolveWaterLevel(p, onLat, BREST, NOW + HOUR, NOW + HOUR);
+    // A first answer with no level now is taken as it is: there is no floor to keep.
+    const first = new S104Provider();
+    first.take(gap, { fetchedAt: NOW + HOUR });
+    expect([p.health(NOW + HOUR).ok, wl.degraded, wl.h, first.health(NOW + HOUR).ok]).toEqual([
+      false,
+      expect.stringMatching(/the S-104 answer has no level at/),
+      expect.closeTo(-0.8, 10),
+      true
+    ]);
+  });
+
   test("keeps as its floor a level before its fetch too, one a route check may have used", () => {
     const p = provider(series((k) => (k === -1 ? -0.9 : -0.3)));
     p.take("no S-104 source covers the point", { fetchedAt: NOW + HOUR });

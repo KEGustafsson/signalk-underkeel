@@ -1438,6 +1438,53 @@ describe("the S-104 water-level source", () => {
     expect([asks, gap !== undefined, level.degraded]).toEqual([[1, 2, 2, 3], true, undefined]);
   });
 
+  test("asks a change again when its answer reaches a gap by the time it comes", async () => {
+    const o = offer({ takes: ["signal"] });
+    // The change's answer has a level when asked, none five minutes on, when it comes.
+    const value = {
+      ...o.value,
+      s104Levels: (...args: Parameters<typeof o.value.s104Levels>) =>
+        o.value.s104Levels(...args).then((a) =>
+          o.calls.length !== 2
+            ? a
+            : {
+                ...a,
+                points: a.points.map((pt) => ({
+                  ...pt,
+                  heights: pt.heights.map((h, i) => (i === 2 ? null : h))
+                }))
+              }
+        )
+    };
+    let mono = 0;
+    let wall = NOW;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    const later = NOW + 5 * 60000;
+    let receipt = NOW;
+    s.s104 = () => clientOf([value], () => receipt);
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => ((change = listener), () => undefined);
+    const at = async (t: number): Promise<number> => {
+      mono = t;
+      s.refresh(BREST, wall);
+      await settle();
+      return o.calls.length;
+    };
+    const asks = [await at(0)];
+    change();
+    receipt = later;
+    asks.push(await at(S104_CHANGE_MIN_MS));
+    wall = later;
+    asks.push(await at(30000), await at(71000));
+    s.stop();
+    expect(asks).toEqual([1, 2, 2, 3]);
+  });
+
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
     const o = offer({ takes: ["signal"] });
     let mono = 0;

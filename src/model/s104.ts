@@ -442,23 +442,30 @@ export class S104Provider implements WaterLevelProvider {
    * marked, as a point FMI refuses does. The series stays as the fallback's floor
    * (`lastLevel`): its lowest level over all its times, any a look-ahead or a route check may have
    * been served, so a fallback is never above a level it served, on a falling tide or across a gap
-   * too. An ask
-   * that fails is `fail`.
+   * too. A series with no level when it comes is taken so over the one held: put in its place it
+   * would leave the fallback no floor at that time. An ask that fails is `fail`.
    */
   take(point: S104Series | string, answer: Pick<S104Answer, "fetchedAt" | "issued">): void {
-    if (typeof point === "string") {
+    const none =
+      typeof point === "string"
+        ? point
+        : this.held && interpolate(point.values, answer.fetchedAt) === undefined
+          ? `the S-104 answer has no level at ${new Date(answer.fetchedAt).toISOString()}`
+          : undefined;
+    if (none !== undefined) {
       if (this.held) {
         if (this.refused === undefined) {
           this.fetches++;
         }
         this.refused = {
-          reason: point,
+          reason: none,
           at: this.refused?.at ?? lowestAt(this.held.series.values, this.held.fetchedAt)
         };
       }
-      this.error = point;
+      this.error = none;
       return;
     }
+    point = point as S104Series;
     this.held = {
       fetchedAt: answer.fetchedAt,
       ...(answer.issued !== undefined && { issued: answer.issued }),
