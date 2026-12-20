@@ -525,6 +525,36 @@ describe("the S-104 level at a point", () => {
     ]);
   });
 
+  test("takes an answer it would not serve as a refusal over one held, so that stays its floor", () => {
+    const held = series((k) => (k === 2 ? -0.8 : -0.2));
+    const old = provider(held);
+    old.take(
+      series(() => 0.5),
+      { fetchedAt: NOW + HOUR, issued: NOW - 40 * HOUR }
+    );
+    const none = provider(held);
+    none.take(
+      series(() => 0.5, { datum: undefined }),
+      { fetchedAt: NOW + HOUR }
+    );
+    const levels = [old, none].map((p) =>
+      resolveWaterLevel(p, onLat, BREST, NOW + HOUR, NOW + HOUR)
+    );
+    // A first answer too old to serve is taken as it is: there is no floor to keep.
+    const first = new S104Provider();
+    first.take(
+      series(() => 0.5),
+      { fetchedAt: NOW + HOUR, issued: NOW - 40 * HOUR }
+    );
+    expect([levels.map((wl) => [wl.degraded, wl.h]), first.health(NOW + HOUR).message]).toEqual([
+      [
+        [expect.stringMatching(/forecast of ibi was issued 41 h ago/), expect.closeTo(-0.8, 10)],
+        [expect.stringMatching(/source ibi states no vertical datum/), expect.closeTo(-0.8, 10)]
+      ],
+      expect.stringMatching(/forecast of ibi was issued 41 h ago/)
+    ]);
+  });
+
   test("keeps as its floor a level before its fetch too, one a route check may have used", () => {
     const p = provider(series((k) => (k === -1 ? -0.9 : -0.3)));
     p.take("no S-104 source covers the point", { fetchedAt: NOW + HOUR });

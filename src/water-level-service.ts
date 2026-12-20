@@ -243,11 +243,10 @@ export class WaterLevelService {
       this.lastFetch = mono;
     }
     const ended = this.s104Change.begin(due, position);
-    const asking = this.askS104([p], [position], now, {
-      first: due,
-      idle: !due,
-      datum: sharedDatum(this.datums)
-    }).then((outcome) => {
+    // The charts' datum is read again as the answer is taken: the charts may change meanwhile.
+    const charts = (): number | undefined => sharedDatum(this.datums);
+    const ask = { first: due, idle: !due, datum: charts() };
+    const asking = this.askS104([p], [position], now, ask, charts).then((outcome) => {
       const { ok, lastUpdate } = p.health(now);
       // An answer that leaves no level (a point refused, or a gap now) leaves a change it took due,
       // asked again as after a failed one, where the vessel is then.
@@ -266,14 +265,16 @@ export class WaterLevelService {
    * Asks the S-104 levels at `points` in one request and gives each provider its point's part.
    * With no client, or a failed ask, each provider keeps serving what it held and says why; a
    * point the answer refuses is no longer served it, which stays only as the fallback's floor
-   * (`S104Provider.take`). Resolves how the ask ended (`S104Outcome`); an `idle` ask the offer was
-   * busy for leaves the providers untouched. Never rejects.
+   * (`S104Provider.take`), as is one the charts' datum when it comes (`charts`) cannot use in
+   * place of the level held. Resolves how the ask ended (`S104Outcome`); an `idle` ask the offer
+   * was busy for leaves the providers untouched. Never rejects.
    */
   private async askS104(
     providers: readonly S104Provider[],
     points: readonly LonLat[],
     now: number,
-    ask: S104Ask = {}
+    ask: S104Ask = {},
+    charts = (): number | undefined => ask.datum
   ): Promise<S104Outcome> {
     const client = this.s104();
     if (typeof client === "string") {
@@ -290,8 +291,9 @@ export class WaterLevelService {
       if (dropped !== undefined) {
         throw s104Refusal(dropped);
       }
+      const datum = charts();
       const take = (p: S104Provider, i: number): void =>
-        p.take(answer.points[i] ?? "no answer for the point", answer, ask.datum);
+        p.take(answer.points[i] ?? "no answer for the point", answer, datum);
       providers.forEach(take);
       return "answered";
     } catch (e: unknown) {

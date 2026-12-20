@@ -1577,6 +1577,47 @@ describe("the S-104 water-level source", () => {
     ]);
   });
 
+  test("judges a change's answer by the charts it comes to, not those it was asked for", async () => {
+    const o = offer({ takes: ["signal"] });
+    let mono = 0;
+    const s = new WaterLevelService(
+      parseConfig({ waterLevel: { source: "s104" } }),
+      index(LAT),
+      noFetch,
+      () => mono
+    );
+    // While the change's answer is on its way the charts move to MSL, the datum it comes on.
+    const value = {
+      ...o.value,
+      s104Levels: (...args: Parameters<typeof o.value.s104Levels>) =>
+        o.value.s104Levels(...args).then((a) => {
+          const moved = o.calls.length === 2;
+          if (moved) {
+            s.setIndex(index(3));
+          }
+          const datum = moved ? 3 : LAT;
+          return { ...a, sources: a.sources.map((src) => ({ ...src, s100VerticalDatum: datum })) };
+        })
+    };
+    s.s104 = () => clientOf([value], () => NOW);
+    let change = (): void => undefined;
+    s.s104Changes = (listener) => ((change = listener), () => undefined);
+    const at = async (t: number): Promise<number> => {
+      mono = t;
+      s.refresh(BREST, NOW);
+      await settle();
+      return o.calls.length;
+    };
+    const asks = [await at(0)];
+    change();
+    asks.push(await at(S104_CHANGE_MIN_MS));
+    const level = s.now(BREST, NOW);
+    // Taken, it leaves the change answered: no ask again a minute on.
+    asks.push(await at(71000));
+    s.stop();
+    expect([asks, level.degraded, level.source]).toEqual([[1, 2, 2], undefined, "s104:ibi"]);
+  });
+
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
     const o = offer({ takes: ["signal"] });
     let mono = 0;

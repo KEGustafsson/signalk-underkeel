@@ -340,6 +340,26 @@ export function parseS104Answer(
   };
 }
 
+/**
+ * Why a series of `source`, issued at `issued`, is not served at `now`: it states no vertical
+ * datum, or it is a forecast issued over `MAX_FORECAST_AGE_MS` before, or after the clock.
+ */
+function unserved(
+  source: S104SourceInfo,
+  issued: number | undefined,
+  now: number
+): string | undefined {
+  if (source.datum === undefined) {
+    return `S-104 source ${source.id} states no vertical datum`;
+  }
+  const age = issued === undefined ? 0 : ageOf(issued, now);
+  if (source.dataDynamicity !== DYNAMICITY_PREDICTION && age > MAX_FORECAST_AGE_MS) {
+    const when = age === Infinity ? "after the system clock" : `${Math.round(age / 3600000)} h ago`;
+    return `S-104 forecast of ${source.id} was issued ${when}`;
+  }
+  return undefined;
+}
+
 /** What an `S104Provider` holds (`ProviderState`). */
 export interface S104State {
   kind: "s104";
@@ -403,15 +423,15 @@ export class S104Provider implements WaterLevelProvider {
    * marked, as a point FMI refuses does. The series stays as the fallback's floor
    * (`lastLevel`): its lowest level over all its times, any a look-ahead or a route check may have
    * been served, so a fallback is never above a level it served, on a falling tide or across a gap
-   * too. A series the charts cannot use in place of the one held is taken so too (`unfit`). An
-   * ask that fails is `fail`.
+   * too. A series that would not be served, or that the charts cannot use, in place of the one
+   * held is taken so too (`unfit`). An ask that fails is `fail`.
    */
   take(
     point: S104Series | string,
     answer: Pick<S104Answer, "fetchedAt" | "issued">,
     datum?: number
   ): void {
-    const none = typeof point === "string" ? point : this.unfit(point, answer.fetchedAt, datum);
+    const none = typeof point === "string" ? point : this.unfit(point, answer, datum);
     if (none !== undefined) {
       if (this.held) {
         if (this.refused === undefined) {
@@ -438,13 +458,23 @@ export class S104Provider implements WaterLevelProvider {
 
   /**
    * Why `series` is not put in place of the one held, if so: put there it would leave the fallback
-   * no floor, as it has no level when it comes (`at`), or is on another datum than the charts'
-   * (`datum`, VERDAT) where the one held is on theirs. With none held it is taken as it is.
+   * no floor, as it would not be served when it comes (`unserved`, at `answer.fetchedAt`), has no
+   * level then, or is on another datum than the charts' (`datum`, VERDAT) where the one held is
+   * on theirs. With none held it is taken as it is.
    */
-  private unfit(series: S104Series, at: number, datum?: number): string | undefined {
+  private unfit(
+    series: S104Series,
+    answer: Pick<S104Answer, "fetchedAt" | "issued">,
+    datum?: number
+  ): string | undefined {
     const held = this.held?.series.source.datum;
     if (!this.held) {
       return undefined;
+    }
+    const at = answer.fetchedAt;
+    const why = unserved(series.source, answer.issued, at);
+    if (why !== undefined) {
+      return why;
     }
     if (interpolate(series.values, at) === undefined) {
       return `the S-104 answer has no level at ${new Date(at).toISOString()}`;
@@ -532,17 +562,13 @@ export class S104Provider implements WaterLevelProvider {
       return { ok: false, lastUpdate: this.refused.at, message: this.refused.reason };
     }
     const { source } = held.series;
-    if (source.datum === undefined) {
-      return { ok: false, message: `S-104 source ${source.id} states no vertical datum` };
-    }
-    const age = held.issued === undefined ? 0 : ageOf(held.issued, now);
-    if (source.dataDynamicity !== DYNAMICITY_PREDICTION && age > MAX_FORECAST_AGE_MS) {
-      const when =
-        age === Infinity ? "after the system clock" : `${Math.round(age / 3600000)} h ago`;
+    const why = unserved(source, held.issued, now);
+    if (why !== undefined) {
+      // A source with no datum has no level to date; a forecast too old, the one it last gave.
       return {
         ok: false,
-        lastUpdate: held.fetchedAt,
-        message: `S-104 forecast of ${source.id} was issued ${when}`
+        ...(source.datum !== undefined && { lastUpdate: held.fetchedAt }),
+        message: why
       };
     }
     return { ok: true, lastUpdate: held.fetchedAt, ...(this.error && { message: this.error }) };
