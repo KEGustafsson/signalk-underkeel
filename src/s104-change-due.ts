@@ -4,6 +4,7 @@
  * the vessel's asks ended; and from when and where its age and move refreshes count.
  */
 import type { LonLat } from "./foundation/geo";
+import { haversine } from "./foundation/geo";
 import { ageOf } from "./foundation/time";
 
 /**
@@ -31,7 +32,10 @@ export class S104ChangeDue {
   private dueAsks = 0;
   /** Whether the change's ask under way took a change: a due ask begun meanwhile carries it. */
   private carried = false;
-  /** When (wall clock) and where the latest due ask that was answered was made. */
+  /**
+   * Of the latest due ask that was answered: where it was made, and the held level's time just
+   * after (`lastUpdate`), the reference the age refresh had before change events.
+   */
   private dueAnswered?: { at: number; where: LonLat };
 
   /** `retryMs` spaces the asks of a change while they fail. */
@@ -52,11 +56,14 @@ export class S104ChangeDue {
   }
 
   /**
-   * Where the vessel's move refresh counts from: the latest due ask answered, not an answer to a
-   * change alone, so that one puts it off not. None while no level is `held`.
+   * Whether the vessel at `position` moved more than `metres` from where the latest due ask
+   * answered was made, so an answer to a change alone puts the move refresh off not; or from the
+   * level `held`, so it does not leave the vessel past the reach of the level it serves. Moved
+   * while none is held.
    */
-  movedFrom(held: LonLat | undefined): LonLat | undefined {
-    return held && (this.dueAnswered?.where ?? held);
+  moved(held: LonLat | undefined, position: LonLat, metres: number): boolean {
+    const from = [held, this.dueAnswered?.where ?? held];
+    return from.some((at) => at === undefined || haversine(at, position) > metres);
   }
 
   /**
@@ -72,8 +79,12 @@ export class S104ChangeDue {
    * ended. A change during the ask may not be in its answer, so it is asked again after it. One
    * left unanswered stays due, unless a due ask begun since asks it anyway; a busy offer made no
    * call, so the change is asked again as soon as any is, and a failed ask `retryMs` after it.
+   * A due ask tells, with its end, the held level's `lastUpdate` just after it.
    */
-  begin(due: boolean, now: number, where: LonLat): (outcome: S104Outcome, mono: number) => void {
+  begin(
+    due: boolean,
+    where: LonLat
+  ): (outcome: S104Outcome, mono: number, lastUpdate?: number) => void {
     // A due ask takes the change a change's ask under way took, so it stays due if both fail.
     const pending = this.changed || (due && this.carried);
     this.changed = false;
@@ -83,7 +94,7 @@ export class S104ChangeDue {
       this.carried = pending;
     }
     const epoch = due ? ++this.dueAsks : this.dueAsks;
-    return (outcome, mono) => {
+    return (outcome, mono, lastUpdate = -Infinity) => {
       this.settled = mono;
       this.wait = outcome === "failed" ? this.retryMs : S104_CHANGE_MIN_MS;
       if (!due && this.dueAsks === epoch) {
@@ -91,7 +102,7 @@ export class S104ChangeDue {
       }
       // Due asks run one at a time, so the latest answered is the last begun, whatever the clock.
       if (due && outcome === "answered") {
-        this.dueAnswered = { at: now, where };
+        this.dueAnswered = { at: lastUpdate, where };
       }
       this.changed ||= pending && outcome !== "answered" && this.dueAsks === epoch;
     };

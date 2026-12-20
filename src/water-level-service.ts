@@ -210,8 +210,7 @@ export class WaterLevelService {
     if (this.s104Asking) {
       return;
     }
-    const at = this.s104Change.movedFrom(p.position());
-    const moved = at === undefined || haversine(at, position) > S104_REFETCH_METRES;
+    const moved = this.s104Change.moved(p.position(), position, S104_REFETCH_METRES);
     const age = this.s104Change.age(p.health(now).lastUpdate ?? -Infinity, now);
     const ageing = age >= STALE_AFTER_MS - FMI_REFRESH_BEFORE_STALE_MS;
     const mono = this.mono();
@@ -243,13 +242,13 @@ export class WaterLevelService {
     if (due) {
       this.lastFetch = mono;
     }
-    const ended = this.s104Change.begin(due, now, position);
+    const ended = this.s104Change.begin(due, position);
     const asking = this.askS104([p], [position], now, {
       first: due,
       idle: !due,
       datum: sharedDatum(this.datums)
     }).then((outcome) => {
-      ended(outcome, this.mono());
+      ended(outcome, this.mono(), p.health(now).lastUpdate);
       if (due) {
         this.s104Asking = undefined;
       } else {

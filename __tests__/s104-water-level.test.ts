@@ -1321,6 +1321,7 @@ describe("the S-104 water-level source", () => {
 
   test("puts off no age refresh for an answer to a change alone", async () => {
     const o = offer({ takes: ["signal"] });
+    const M = 60000;
     let mono = 0;
     let wall = NOW;
     const s = new WaterLevelService(
@@ -1329,7 +1330,8 @@ describe("the S-104 water-level source", () => {
       noFetch,
       () => mono
     );
-    s.s104 = () => clientOf([o.value], () => wall);
+    // Each answer is received 2 min after it is asked: the age counts from when it came.
+    s.s104 = () => clientOf([o.value], () => wall + 2 * M);
     let change = (): void => undefined;
     s.s104Changes = (listener) => ((change = listener), () => undefined);
     const at = async (t: number): Promise<number> => {
@@ -1339,13 +1341,13 @@ describe("the S-104 water-level source", () => {
       await settle();
       return o.calls.length;
     };
-    const M = 60000;
     const asks = [await at(0)];
     change();
-    // The change's answer comes a minute before the age refresh (25 min), the same forecast again.
-    asks.push(await at(24 * M), await at(25 * M));
+    // The change's answer comes before the age refresh (25 min after the first came), the same
+    // forecast again.
+    asks.push(await at(24 * M), await at(26 * M), await at(27 * M));
     s.stop();
-    expect(asks).toEqual([1, 2, 3]);
+    expect(asks).toEqual([1, 2, 2, 3]);
   });
 
   test("asks the vessel's level again soon after the levels changed, and stops following", async () => {
