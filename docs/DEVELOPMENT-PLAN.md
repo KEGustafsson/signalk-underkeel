@@ -556,6 +556,38 @@ cells drop out as a smaller scale does, and the tile carries no `NOT_FOR_NAVIGAT
 only advisory cells cover, they share the lowest rank: all of them count and the shallowest
 depth wins. Cell names, `CellInfo.band` and the 1–6 check stay as they are.
 
+**S-102 depth grids (decision, 2026-12-20, issue #130; not implemented).** Charts Provider lists
+an S-100 exchange set's S-102 datasets as a chart of type `S-102` (`<identifier>-s102`, its files
+listed at `<url>/datasets`), and `@dirkwa/s-100` reads one (`readS102`: grids of depth and
+uncertainty, NaN where a node has none, and the dataset's vertical datum). Open Data Charts' index
+of 2026-12-14 has S-102 for 3,046 of its 3,754 units, none in Finland (finland-south, -central
+and -north: 0 of 260), and gives 2,490 of them the quality `model`. The datasets read (units
+z9-281-150, Stockholm, and z9-459-318, Tasmania) state no uncertainty: `verticalUncertainty` and
+`horizontalPositionUncertainty` are −1 and every node's uncertainty is the fill value. They carry
+no quality coverage (`QualityOfBathymetryCoverage`), their node spacing is 28–55 m in the
+overview dataset and 11–14 m in the detail ones, and their vertical datum is 44 or 23 (LAT).
+When grids are read:
+
+- A node only adds caution. A tile reads the least of the nodes in it and its S-57 features, so
+  `minDepthOver` is never deeper than any S-57 feature intersecting the polygon (invariant 1 as
+  written). A grid may read deeper than a depth area only where it states a vertical uncertainty
+  and its quality coverage names a survey, and that takes its own decision against invariant 1
+  first. None of the datasets read qualifies.
+- Swept and dredged areas give way over nodes as they do over a cell's own depth area
+  (`spatial/give-way.ts`). Otherwise a 55 m node of a depth model across a 30 m fairway reads
+  the bank into the fairway and closes it. Soundings, rocks, wrecks, obstructions and land stay.
+- A node with no stated uncertainty takes the depth σ and position σ of the assumed survey
+  quality (`catzoc`), never less than its tile's own.
+- A grid is used only over cells on its vertical datum, as an S-104 level is (§4.5); elsewhere it
+  is not used, and the status names the datum.
+- An Open Data Charts grid is advisory: where an ENC cell covers a tile it drops out, as the
+  advisory cells do (advisory rank above).
+- Node count against the §6 budgets is measured before the build reads grids: the Tasmania
+  overview dataset holds 1.5 million nodes.
+
+Implementation waits until a grid states its uncertainty, or S-102 covers the waters underkeel
+is tested in.
+
 **Output:** the index (§4.3), plus `cells.json` recording edition, update number, issue date,
 datum and the cell's files' hash. The chart edition is stamped onto every route-check result, so
 the user can see what data a result was based on.
