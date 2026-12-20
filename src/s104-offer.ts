@@ -278,7 +278,8 @@ interface Turn {
 /**
  * Makes `call` on `offer` once no other call runs on it (`ASK_ABANDON_MS`). An ask waits for the
  * call running there up to `ASK_TIMEOUT_MS`, so the vessel's ask and a planned region's queue
- * rather than lose one; past that it rejects without calling. Taking the free offer is
+ * rather than lose one, and takes the offer as soon as that call is abandoned within the wait;
+ * past that it rejects without calling. Taking the free offer is
  * synchronous, so two waiters woken together cannot both call. The vessel's ask (`first`) goes
  * before any planned region's waiting, so plans prepared one after another cannot keep the
  * vessel's level from its refresh. An `idle` ask never waits: it rejects with `S104Busy` where it
@@ -358,22 +359,34 @@ async function claimed(
     if (free) {
       return start(offer, call, mono, refused, turn);
     }
-    const left = deadline - mono();
-    const done = await withTimeout((r as Running).settled, Math.max(0, left), offer).then(
-      () => true,
-      kept
-    );
-    if (!done) {
-      const no = refused();
-      if (no !== undefined) {
-        throw s104Refusal(no);
-      }
-      const ago = Math.round((mono() - (r as Running).began) / 1000);
-      throw new Error(
-        `the call made ${ago} s ago has not settled; asking again once it has, or ${ASK_ABANDON_MS / 60000} min after it began`
-      );
-    }
+    await outlast(offer, r as Running, deadline, mono, refused);
   }
+}
+
+/**
+ * Waits until `held` settles or is abandoned, within the ask's `deadline`: woken at abandonment
+ * too, so the ask takes the offer then. Past the deadline it rejects without calling.
+ */
+async function outlast(
+  offer: object,
+  held: Running,
+  deadline: number,
+  mono: () => number,
+  refused: () => string | undefined
+): Promise<void> {
+  const left = Math.min(deadline, held.began + ASK_ABANDON_MS) - mono();
+  const done = await withTimeout(held.settled, Math.max(0, left), offer).then(() => true, kept);
+  if (done || mono() - held.began >= ASK_ABANDON_MS) {
+    return;
+  }
+  const no = refused();
+  if (no !== undefined) {
+    throw s104Refusal(no);
+  }
+  const ago = Math.round((mono() - held.began) / 1000);
+  throw new Error(
+    `the call made ${ago} s ago has not settled; asking again once it has, or ${ASK_ABANDON_MS / 60000} min after it began`
+  );
 }
 
 /** Makes `call` on the free `offer`, which it holds until the call settles or gives way. */

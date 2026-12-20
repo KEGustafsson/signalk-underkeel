@@ -822,6 +822,41 @@ describe("the tidalCurrentsS100 offer", () => {
     }
   });
 
+  test("takes the offer for a waiting ask once the call it waits on is abandoned", async () => {
+    const calls: number[] = [];
+    const answers = offer();
+    const hung = {
+      s104Levels: (...args: Parameters<typeof answers.value.s104Levels>) => {
+        calls.push(args[0].length);
+        return calls.length === 1
+          ? new Promise(() => undefined)
+          : answers.value.s104Levels(...args);
+      }
+    };
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => Date.now()
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    jest.useFakeTimers();
+    try {
+      const first = client([BREST], NOW, NOW).catch((e: unknown) => String(e));
+      await jest.advanceTimersByTimeAsync(ASK_ABANDON_MS - 5000);
+      await first;
+      const region = client([BREST, [-4.4, 48.4]], NOW, NOW + HOUR).then(
+        (a) => a.points.length,
+        (e: unknown) => String(e)
+      );
+      await jest.advanceTimersByTimeAsync(6000);
+      expect([await region, calls]).toEqual([2, [1, 2]]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test("makes no idle call while an ask waits, or on an offer that takes no signal", async () => {
     let mono = 0;
     const o = offer({ takes: ["signal"] });
