@@ -857,6 +857,59 @@ describe("the tidalCurrentsS100 offer", () => {
     }
   });
 
+  test("takes no abandoned offer past a waiting ask's deadline, and waits on a timer that ran early", async () => {
+    let mono = 0;
+    const calls: number[] = [];
+    const answers = offer();
+    const hung = {
+      s104Levels: (...args: Parameters<typeof answers.value.s104Levels>) => {
+        calls.push(args[0].length);
+        return calls.length === 1
+          ? new Promise(() => undefined)
+          : answers.value.s104Levels(...args);
+      }
+    };
+    const client = clientOf(
+      [hung],
+      () => NOW,
+      () => mono
+    );
+    if (typeof client === "string") {
+      throw new Error(client);
+    }
+    const ask = (): Promise<number | string> =>
+      client([BREST, [-4.4, 48.4]], NOW, NOW + HOUR).then(
+        (a) => a.points.length,
+        (e: unknown) => String(e)
+      );
+    jest.useFakeTimers();
+    try {
+      const first = client([BREST], NOW, NOW).catch((e: unknown) => String(e));
+      await jest.advanceTimersByTimeAsync(15000);
+      await first;
+      // The deadline comes 5 s before abandonment; the timer runs after both.
+      mono = ASK_ABANDON_MS - 20000;
+      const late = ask();
+      mono = ASK_ABANDON_MS + 1;
+      await jest.advanceTimersByTimeAsync(15000);
+      const lateOutcome = await late;
+      // The hung call, abandoned 5 s into the wait; the timer runs 1 ms early.
+      mono = ASK_ABANDON_MS - 5000;
+      const early = ask();
+      mono = ASK_ABANDON_MS - 1;
+      await jest.advanceTimersByTimeAsync(5000);
+      mono = ASK_ABANDON_MS;
+      await jest.advanceTimersByTimeAsync(1);
+      expect([lateOutcome, await early, calls]).toEqual([
+        expect.stringMatching(/has not settled/),
+        2,
+        [1, 2]
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test("makes no idle call while an ask waits, or on an offer that takes no signal", async () => {
     let mono = 0;
     const o = offer({ takes: ["signal"] });

@@ -2,8 +2,10 @@ import type { LonLat } from "./foundation/geo";
 import type { S104Answer, S104Ask, S104Client } from "./model/s104";
 import { parseS104Answer } from "./model/s104";
 import { follow } from "./s104-changes";
+import { kept, S104_REPLACED, S104Busy, s104Refusal } from "./s104-errors";
 
 export { onS104Change } from "./s104-changes";
+export { S104_REPLACED, S104Busy, S104Replaced, s104Refusal } from "./s104-errors";
 
 /**
  * The S-104 water level another plugin offers in-process (plan §4.5, decision 2026-12-17):
@@ -94,44 +96,6 @@ let selected: object | undefined;
 let selections = 0;
 
 const STOPPED = "the S-104 request was stopped";
-
-/** An `idle` ask made no call, or gave its call up, for another ask on the offer. */
-export class S104Busy extends Error {
-  constructor(why = "the S-104 offer is busy with another call") {
-    super(why);
-  }
-}
-/** Why an ask ended once its offer was replaced: an ask made again goes to the one that replaced it. */
-export const S104_REPLACED = "the S-104 offer was replaced while it was asked";
-
-/**
- * An ask ended, or its answer dropped, because another offer took the levels over: told by the
- * offer's selection here, never by an offer's own error, whatever its text.
- */
-export class S104Replaced extends Error {
-  constructor() {
-    super(S104_REPLACED);
-  }
-}
-
-/**
- * Takes only the reasons this module gives (`refused`, `dropped`, `waits`), so a text equal to
- * `S104_REPLACED` here is the selection's own word, never an offer's.
- */
-export function s104Refusal(why: string): Error {
-  return why === S104_REPLACED ? new S104Replaced() : new Error(why);
-}
-
-/**
- * How a wait on the offer ended short of its end: `false`, or the replacement that ended it, kept
- * though the selection may have turned back since, so the ask is made again of the offer selected.
- */
-const kept = (e: unknown): false => {
-  if (e instanceof S104Replaced) {
-    throw e;
-  }
-  return false;
-};
 
 /** The part of the offer read here. */
 interface S104Offer {
@@ -365,7 +329,8 @@ async function claimed(
 
 /**
  * Waits until `held` settles or is abandoned, within the ask's `deadline`: woken at abandonment
- * too, so the ask takes the offer then. Past the deadline it rejects without calling.
+ * too, so the ask takes the offer then. Past the deadline it rejects without calling, even if the
+ * call was abandoned by the time the timer ran. A timer that ran early waits the rest.
  */
 async function outlast(
   offer: object,
@@ -374,10 +339,24 @@ async function outlast(
   mono: () => number,
   refused: () => string | undefined
 ): Promise<void> {
-  const left = Math.min(deadline, held.began + ASK_ABANDON_MS) - mono();
-  const done = await withTimeout(held.settled, Math.max(0, left), offer).then(() => true, kept);
-  if (done || mono() - held.began >= ASK_ABANDON_MS) {
-    return;
+  const until = (): number => Math.ceil(Math.min(deadline, held.began + ASK_ABANDON_MS) - mono());
+  let left = until();
+  for (;;) {
+    if (await withTimeout(held.settled, Math.max(0, left), offer).then(() => true, kept)) {
+      return;
+    }
+    if (mono() >= deadline) {
+      break;
+    }
+    if (mono() - held.began >= ASK_ABANDON_MS) {
+      return;
+    }
+    // Re-armed only while the clock moves on, so one that stands still cannot keep it waiting.
+    const rest = until();
+    if (rest >= left) {
+      break;
+    }
+    left = rest;
   }
   const no = refused();
   if (no !== undefined) {
