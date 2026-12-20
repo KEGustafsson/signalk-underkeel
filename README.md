@@ -283,7 +283,15 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   states one, else 0.15 m for a forecast, growing 0.02 m an hour ahead, and 0.3 m for an
   astronomical prediction, which leaves out surge; _Least S-104 level uncertainty_ raises it.
   A level applies within 10 km of where it was asked, and a forecast issued over 36 h ago is
-  stale.
+  stale. A level is read at a grid node of the source: a point whose node is over 5 km away has
+  none, with the reason (2 km for a planned region's point), and a level the source converted to
+  the charts' datum through a separation grid adds 0.1 m to σ in quadrature. Where the offer announces the
+  options, the level is asked on the charts' datum, and a request given up is cancelled. When
+  signalk-tidal-currents reports that its levels changed (a download, a delete, a priority change
+  or a restart), the vessel's level is asked again without waiting for the next interval: at least 10 s after the last answer,
+  and 60 s apart while such requests fail. An answer the charts cannot use when it arrives (no
+  datum, a forecast too old, no level at that time, or another datum than the charts' while the level
+  held is on theirs) does not replace the level held.
 
 A source that stops updating falls back to chart datum, or to its last level when that was
 lower, with a wider σ. So does `fmi`, `s104` or `signalk-tide` while the system clock differs from GNSS
