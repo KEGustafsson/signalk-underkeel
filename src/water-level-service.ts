@@ -248,7 +248,10 @@ export class WaterLevelService {
       idle: !due,
       datum: sharedDatum(this.datums)
     }).then((outcome) => {
-      ended(outcome, this.mono(), p.health(now).lastUpdate);
+      const { ok, lastUpdate } = p.health(now);
+      // A change's answer that leaves no level is asked again as a failed one, where the vessel is
+      // then: the point it refused may be one the vessel has left.
+      ended(!due && outcome === "answered" && !ok ? "failed" : outcome, this.mono(), lastUpdate);
       if (due) {
         this.s104Asking = undefined;
       } else {
