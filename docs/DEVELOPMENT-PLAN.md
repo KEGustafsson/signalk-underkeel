@@ -1190,8 +1190,9 @@ and `h = 0` would then assume more water than was last observed.
     its lowest level once a later answer is refused). The depth fallback stays at or below chart
     datum (`fallback`), and the series can only lower it. A bridge's check does
     not take the fallback's height (`engine/rule-check.ts`, `levelRise`): a clearance on the
-    depths' datum is then unverified, and one that states no datum takes the 2 m rise
-    (`UNKNOWN_RISE`). Weakens no invariant: a forecast is served only on a run it states
+    depths' datum, or one that states no datum, takes the 2 m rise (`UNKNOWN_RISE`) and passes
+    marked `CLEARANCE_RISE_ASSUMED` only when it clears the mast by that much, else is
+    unverified. Weakens no invariant: a forecast is served only on a run it states
     (invariant 3), and the floor only adds caution.
   - **Change events** (2026-12-19). The offer's change events (signalk-tidal-currents#37) are
     followed on the offer the levels are asked of. An event that is not about currents alone (a
