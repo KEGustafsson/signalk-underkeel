@@ -707,6 +707,35 @@ describe("a source's own model run (signalk-tidal-currents#42)", () => {
     );
   });
 
+  test("keeps a first answer of an unknown run as a floor that only lowers the fallback", () => {
+    const low = (k: number) => (k === 0 ? -0.6 : 0.4);
+    const fallbackOf = (p: S104Provider) => resolveWaterLevel(p, onLat, BREST, NOW, NOW);
+    const p = new S104Provider();
+    p.take(series(low, {}), { fetchedAt: NOW });
+    const unknownRun = {
+      ...series(low, {}),
+      source: { ...series().source, runUnknown: true as const }
+    };
+    const q = new S104Provider();
+    q.take(unknownRun, { fetchedAt: NOW });
+    expect(fallbackOf(q)).toMatchObject({
+      h: -0.6,
+      source: "fallback",
+      degraded: "water level from s104: S-104 forecast of ibi states no model run"
+    });
+    const high = {
+      ...unknownRun,
+      values: unknownRun.values.map(([t]): [number, number] => [t, 1.5])
+    };
+    const r = new S104Provider();
+    r.take(high, { fetchedAt: NOW });
+    expect(fallbackOf(r)).toMatchObject({ h: 0, source: "fallback" });
+    // A later answer it serves takes its place.
+    q.take(series(), { fetchedAt: NOW });
+    expect(fallbackOf(q).degraded).toBeUndefined();
+    expect(fallbackOf(p).degraded).toBeUndefined();
+  });
+
   test("serves no forecast of an unknown run, and takes one as a refusal over a level held", () => {
     expect(taken(read(undefined, true)).health(NOW)).toEqual({
       ok: false,

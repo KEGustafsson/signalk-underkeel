@@ -117,7 +117,7 @@ function sourceOf(
  */
 export function sourcesOf(
   list: readonly unknown[],
-  perSource = false
+  perSource: boolean = false
 ): Map<string, S104SourceInfo | string> {
   const out = new Map<string, S104SourceInfo | string>();
   for (const v of list) {

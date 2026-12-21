@@ -1185,7 +1185,14 @@ and `h = 0` would then assume more water than was last observed.
     over a level held it is taken as a refusal, the held series the floor. A prediction is not
     aged, run or none. An issue time that is stated but is not a time gives that source's points
     no series. An offer that does not announce the field keeps the answer's `issued`, as before.
-    Weakens no invariant: a forecast is served only on a run it states (invariant 3).
+    A first answer refused so, with no level held, is still kept: the status names the reason, and
+    it bounds the fallback from above as a series that went stale does (its level when it came,
+    its lowest level once a later answer is refused). The depth fallback stays at or below chart
+    datum (`fallback`), and the series can only lower it. A bridge's check does
+    not take the fallback's height (`engine/rule-check.ts`, `levelRise`): a clearance on the
+    depths' datum is then unverified, and one that states no datum takes the 2 m rise
+    (`UNKNOWN_RISE`). Weakens no invariant: a forecast is served only on a run it states
+    (invariant 3), and the floor only adds caution.
   - **Change events** (2026-12-19). The offer's change events (signalk-tidal-currents#37) are
     followed on the offer the levels are asked of. An event that is not about currents alone (a
     water-level entry added, updated, removed or reranked, an entry with no quantity, or one that

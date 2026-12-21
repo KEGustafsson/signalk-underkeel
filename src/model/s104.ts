@@ -209,7 +209,7 @@ export function parseS104Answer(
   asked: readonly LonLat[],
   fetchedAt: number,
   nodeMax: number = S104_NODE_MAX_METRES,
-  perSource = false
+  perSource: boolean = false
 ): S104Answer | string {
   const a = record(raw);
   if (!a || !Array.isArray(a.points) || !Array.isArray(a.sources)) {
@@ -266,7 +266,11 @@ export function parseS104Answer(
   };
 }
 
-/** When the heights of `series` were issued: its source's model run, else the answer's issue. */
+/**
+ * When the heights of `series` were issued. The source's model run comes first: the answer's issue
+ * is its sources' newest file time, which a copied or restored file sets, so an old run would read
+ * fresh by it.
+ */
 const issuedOf = (series: S104Series, answer: Pick<S104Answer, "issued">): number | undefined =>
   series.source.issued ?? answer.issued;
 
