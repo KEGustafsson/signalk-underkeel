@@ -148,12 +148,15 @@ const isOffer = (v: unknown): v is S104Offer => typeof v === "object" && v !== n
 /** The S-100 vertical datums `verticalDatum` may name (23 LAT, 12 MLLW, 3 MSL); others are refused. */
 const ASKED_DATUMS: ReadonlySet<number> = new Set([23, 12, 3]);
 
-/** The `s104Levels` options `offer` announces it takes. */
-function optsOf(offer: S104Offer): ReadonlySet<string> {
+/**
+ * What `offer` announces of `s104Levels` under `key`: the options it takes (`opts`), or the fields
+ * its answers carry (`fields`).
+ */
+function announced(offer: S104Offer, key: "opts" | "fields"): ReadonlySet<string> {
   const caps = offer.capabilities;
   const levels = isOffer(caps) ? (caps as Record<string, unknown>).s104Levels : undefined;
-  const opts = isOffer(levels) ? (levels as Record<string, unknown>).opts : undefined;
-  return new Set(Array.isArray(opts) ? opts.filter((o) => typeof o === "string") : []);
+  const list = isOffer(levels) ? (levels as Record<string, unknown>)[key] : undefined;
+  return new Set(Array.isArray(list) ? list.filter((o) => typeof o === "string") : []);
 }
 
 const hasLevels = (o: S104Offer): boolean => typeof o.s104Levels === "function";
@@ -468,7 +471,9 @@ export function clientOf(
     return `${S104_PROPERTY} (apiVersion ${String(version)}) offers no s104Levels`;
   }
   const levels = offer.s104Levels as NonNullable<S104Offer["s104Levels"]>;
-  const takes = optsOf(offer);
+  const takes = announced(offer, "opts");
+  // Each source's model run (signalk-tidal-currents 0.7.1, #42): read only where announced.
+  const perSource = announced(offer, "fields").has("issued");
   const made = generation;
   const chosen = selections;
   // An offer replaced and taken back is another selection: an answer asked of it before is not
@@ -525,7 +530,7 @@ export function clientOf(
     if (late !== undefined) {
       throw s104Refusal(late);
     }
-    const answer = parseS104Answer(raw, points, now(), nodeMax);
+    const answer = parseS104Answer(raw, points, now(), nodeMax, perSource);
     if (typeof answer === "string") {
       throw new Error(answer);
     }

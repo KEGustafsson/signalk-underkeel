@@ -49,6 +49,8 @@ function offer(
     apiVersion?: number;
     takes?: string[];
     nodeEast?: number;
+    fields?: string[];
+    sourceIssued?: string;
   } = {}
 ) {
   const calls: {
@@ -61,7 +63,9 @@ function offer(
   const value = {
     apiVersion: opts.apiVersion ?? 1,
     providerId: "signalk-tidal-currents",
-    ...(opts.takes && { capabilities: { s104Levels: { opts: opts.takes, fields: [] } } }),
+    ...((opts.takes || opts.fields) && {
+      capabilities: { s104Levels: { opts: opts.takes ?? [], fields: opts.fields ?? [] } }
+    }),
     s104Levels(...args: [[number, number][], string, string, Record<string, unknown>?]) {
       const [points, start, end, o] = args;
       calls.push({ points, start, end, ...(o && { opts: o }), args: args.length });
@@ -78,7 +82,8 @@ function offer(
           {
             id: "ibi",
             dataDynamicity: 5,
-            s100VerticalDatum: opts.datum === undefined ? LAT : opts.datum
+            s100VerticalDatum: opts.datum === undefined ? LAT : opts.datum,
+            ...(opts.sourceIssued !== undefined && { issued: opts.sourceIssued })
           }
         ],
         points: points.map((p) =>
@@ -379,6 +384,24 @@ describe("the tidalCurrentsS100 offer", () => {
     );
     expect((await asked(["signal"], LAT))?.opts).not.toHaveProperty("verticalDatum");
     expect(await asked(undefined, LAT)).toMatchObject({ args: 3 });
+  });
+
+  test("reads each source's model run only where the offer announces the field", async () => {
+    const source = async (fields: string[] | undefined, sourceIssued?: string) => {
+      const o = offer({ ...(fields && { fields }), ...(sourceIssued && { sourceIssued }) });
+      const client = clientOf([o.value], () => NOW);
+      if (typeof client === "string") {
+        throw new Error(client);
+      }
+      const a = await client([BREST], NOW, NOW);
+      expect(o.calls[0]?.args).toBe(3);
+      return typeof a.points[0] === "string" ? a.points[0] : a.points[0]?.source;
+    };
+    const run = new Date(NOW - 30 * HOUR).toISOString();
+    expect(await source(["issued"], run)).toMatchObject({ issued: NOW - 30 * HOUR });
+    expect(await source(["issued"])).toMatchObject({ runUnknown: true });
+    expect(await source(undefined, run)).not.toHaveProperty("issued");
+    expect(await source([], run)).not.toHaveProperty("issued");
   });
 
   test("tells an offer that takes a signal to stop a call it has given up on", async () => {

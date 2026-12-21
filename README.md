@@ -283,7 +283,9 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   states one, else 0.15 m for a forecast, growing 0.02 m an hour ahead, and 0.3 m for an
   astronomical prediction, which leaves out surge; _Least S-104 level uncertainty_ raises it.
   A level applies within 10 km of where it was asked, and a forecast issued over 36 h ago is
-  stale. A level is read at a grid node of the source: a point whose node is over 5 km away has
+  stale. Where signalk-tidal-currents (0.7.1 or later) states each source's model run, a forecast
+  is aged from that run, and a forecast that states none (the CMEMS sources, for now) is taken as
+  old: no level, chart datum, marked. A level is read at a grid node of the source: a point whose node is over 5 km away has
   none, with the reason (2 km for a planned region's point), and a level the source converted to
   the charts' datum through a separation grid adds 0.1 m to σ in quadrature. Where the offer announces the
   options, the level is asked on the charts' datum, and a request given up is cancelled. When

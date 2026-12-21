@@ -1173,7 +1173,19 @@ and `h = 0` would then assume more water than was last observed.
     mark says its results are the fallback's, not comparable with a forecast's. A level read at
     a node that far from where it is used is not served as that water.
     The answer's `issued` is the newest file time of its sources, never earlier than the model
-    run, so a forecast's lead and age may read short; an issue time per source is asked upstream.
+    run, so a forecast's lead and age may read short.
+  - **Model run per source** (decision, 2026-12-21; signalk-tidal-currents#42, its 0.7.1). Where
+    the offer announces `issued` in `capabilities.s104Levels.fields`, each source states the model
+    run its heights come from (`sources[].issued`, the GRIB2 reference time, the oldest run where
+    an answer mixes runs), and a forecast's lead and its 36 h age count from that run, not from the
+    answer's `issued` (`model/s104-sources.ts`). A forecast that states no run there (dataDynamicity
+    other than 2: the CMEMS sources IBI, MED, NWS and BAL until signalk-router-data#68) has a run
+    that is not known, and the provider asked that it be taken as old: it is not served, with the
+    reason "S-104 forecast of … states no model run", so the level is the fallback, marked, and
+    over a level held it is taken as a refusal, the held series the floor. A prediction is not
+    aged, run or none. An issue time that is stated but is not a time gives that source's points
+    no series. An offer that does not announce the field keeps the answer's `issued`, as before.
+    Weakens no invariant: a forecast is served only on a run it states (invariant 3).
   - **Change events** (2026-12-19). The offer's change events (signalk-tidal-currents#37) are
     followed on the offer the levels are asked of. An event that is not about currents alone (a
     water-level entry added, updated, removed or reranked, an entry with no quantity, or one that

@@ -15,7 +15,12 @@ import {
 } from "./s104-read";
 import type { LevelReach, LevelSample, ProviderHealth, WaterLevelProvider } from "./water-level";
 
+import type { S104SourceInfo } from "./s104-sources";
+import { DYNAMICITY_PREDICTION, sourcesOf } from "./s104-sources";
+
 export { S104_MAX_TIMES } from "./s104-read";
+export type { S104SourceInfo } from "./s104-sources";
+export { DYNAMICITY_FORECAST, DYNAMICITY_PREDICTION } from "./s104-sources";
 
 /**
  * IHO S-104 water level (plan §4.5, decision 2026-12-17): the level and its time series at a
@@ -27,11 +32,6 @@ export { S104_MAX_TIMES } from "./s104-read";
  * This module holds and answers from data; the offer it comes from is followed elsewhere
  * (`s104-offer.ts`), so the 1 Hz loop never waits on another plugin.
  */
-
-/** S-100 dataDynamicity of a forecast (a hydrodynamic model run). */
-export const DYNAMICITY_FORECAST = 5;
-/** S-100 dataDynamicity of an astronomical prediction: the tide alone, no surge. */
-export const DYNAMICITY_PREDICTION = 2;
 
 /**
  * σ when the source states none, metres: a forecast grows with the hours since it was issued; an
@@ -68,19 +68,6 @@ export const S104_NODE_MAX_METRES = S104_REACH_METRES / 2;
 
 /** A forecast issued longer ago than this is stale, however recently it was asked for. */
 export const MAX_FORECAST_AGE_MS = 36 * 3600 * 1000;
-
-/** What a source says of itself. */
-export interface S104SourceInfo {
-  id: string;
-  /** S-100 dataDynamicity: 5 forecast, 2 astronomical prediction; others are taken as forecasts. */
-  dataDynamicity: number;
-  /** S-100 vertical datum code the heights are above; undefined when it states none. */
-  datum: number | undefined;
-  /** The source's own 1σ of a height, metres, when it states one. */
-  uncertainty?: number;
-  /** The separation grid the level is served through onto `datum`, when it is converted. */
-  via?: { toDatum: string; grid: string };
-}
 
 /** One point's series: [epoch ms, metres above `source.datum`, null for no value]. */
 export interface S104Series {
@@ -176,68 +163,6 @@ function placeContradicts(stated: unknown, at: LonLat): string | undefined {
     : undefined;
 }
 
-/**
- * The separation grid a source's level is served through, undefined when it states none, null
- * when it states one that cannot be read: a conversion may still have been made, so its σ is not
- * left out.
- */
-function viaOf(v: unknown): S104SourceInfo["via"] | null {
-  if (!stated(v)) {
-    return undefined;
-  }
-  const via = record(v);
-  return via && typeof via.toDatum === "string" && typeof via.grid === "string"
-    ? { toDatum: via.toDatum, grid: via.grid }
-    : null;
-}
-
-/**
- * What a source says of itself, or why it cannot be read: a stated uncertainty or
- * dataDynamicity that is not a number of its kind is no reason to take the default, which may
- * claim a smaller σ than the source meant.
- */
-function sourceOf(s: Record<string, unknown>, id: string): S104SourceInfo | string {
-  const datum = finiteNumber(s.s100VerticalDatum);
-  const uncertainty = finiteNumber(s.uncertainty);
-  const dynamicity = finiteNumber(s.dataDynamicity);
-  if (stated(s.uncertainty) && !(uncertainty !== undefined && uncertainty >= 0)) {
-    return `the S-104 answer states an uncertainty of source ${id} that is not a length`;
-  }
-  if (stated(s.dataDynamicity) && !(dynamicity !== undefined && Number.isInteger(dynamicity))) {
-    return `the S-104 answer states a dataDynamicity of source ${id} that is not a code`;
-  }
-  const via = viaOf(s.via);
-  if (via === null) {
-    return `the S-104 answer states a datum conversion of source ${id} that cannot be read`;
-  }
-  return {
-    id,
-    dataDynamicity: dynamicity ?? DYNAMICITY_FORECAST,
-    datum: datum !== undefined && Number.isInteger(datum) ? datum : undefined,
-    ...(uncertainty !== undefined && { uncertainty }),
-    ...(via && { via })
-  };
-}
-
-/**
- * The sources an answer describes, by id: each one's description, or why its points have no
- * level. A source described twice has no one datum to trust.
- */
-function sourcesOf(list: readonly unknown[]): Map<string, S104SourceInfo | string> {
-  const out = new Map<string, S104SourceInfo | string>();
-  for (const v of list) {
-    const s = record(v);
-    if (s && typeof s.id === "string") {
-      const id = s.id;
-      out.set(
-        id,
-        out.has(id) ? `the S-104 answer describes source ${id} more than once` : sourceOf(s, id)
-      );
-    }
-  }
-  return out;
-}
-
 /** A point's values in time order; only a point that has some counts its times (`TimeReader`). */
 function valuesOf(
   times: unknown,
@@ -283,7 +208,8 @@ export function parseS104Answer(
   raw: unknown,
   asked: readonly LonLat[],
   fetchedAt: number,
-  nodeMax: number = S104_NODE_MAX_METRES
+  nodeMax: number = S104_NODE_MAX_METRES,
+  perSource = false
 ): S104Answer | string {
   const a = record(raw);
   if (!a || !Array.isArray(a.points) || !Array.isArray(a.sources)) {
@@ -301,7 +227,7 @@ export function parseS104Answer(
     return "the S-104 answer's issue time is not a time";
   }
   const time = timeReader();
-  const sources = sourcesOf(a.sources);
+  const sources = sourcesOf(a.sources, perSource);
   const points = a.points.map((p, i): S104Series | string => {
     const o = record(p);
     const id = o?.source;
@@ -340,9 +266,14 @@ export function parseS104Answer(
   };
 }
 
+/** When the heights of `series` were issued: its source's model run, else the answer's issue. */
+const issuedOf = (series: S104Series, answer: Pick<S104Answer, "issued">): number | undefined =>
+  series.source.issued ?? answer.issued;
+
 /**
  * Why a series of `source`, issued at `issued`, is not served at `now`: it states no vertical
- * datum, or it is a forecast issued over `MAX_FORECAST_AGE_MS` before, or after the clock.
+ * datum, or it is a forecast whose model run is unknown, or issued over `MAX_FORECAST_AGE_MS`
+ * before, or after the clock.
  */
 function unserved(
   source: S104SourceInfo,
@@ -352,8 +283,14 @@ function unserved(
   if (source.datum === undefined) {
     return `S-104 source ${source.id} states no vertical datum`;
   }
+  if (source.dataDynamicity === DYNAMICITY_PREDICTION) {
+    return undefined;
+  }
+  if (source.runUnknown) {
+    return `S-104 forecast of ${source.id} states no model run`;
+  }
   const age = issued === undefined ? 0 : ageOf(issued, now);
-  if (source.dataDynamicity !== DYNAMICITY_PREDICTION && age > MAX_FORECAST_AGE_MS) {
+  if (age > MAX_FORECAST_AGE_MS) {
     const when = age === Infinity ? "after the system clock" : `${Math.round(age / 3600000)} h ago`;
     return `S-104 forecast of ${source.id} was issued ${when}`;
   }
@@ -446,9 +383,10 @@ export class S104Provider implements WaterLevelProvider {
       return;
     }
     point = point as S104Series;
+    const issued = issuedOf(point, answer);
     this.held = {
       fetchedAt: answer.fetchedAt,
-      ...(answer.issued !== undefined && { issued: answer.issued }),
+      ...(issued !== undefined && { issued }),
       series: point
     };
     this.error = undefined;
@@ -472,7 +410,7 @@ export class S104Provider implements WaterLevelProvider {
       return undefined;
     }
     const at = answer.fetchedAt;
-    const why = unserved(series.source, answer.issued, at);
+    const why = unserved(series.source, issuedOf(series, answer), at);
     if (why !== undefined) {
       return why;
     }
