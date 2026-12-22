@@ -634,3 +634,125 @@ describe("an S-104 level and the charts' datums (decision 2026-12-17)", () => {
     );
   });
 });
+
+describe("a source's own model run (signalk-tidal-currents#42)", () => {
+  const run = (issued: unknown, dataDynamicity = DYNAMICITY_FORECAST) => ({
+    issued: new Date(NOW - HOUR).toISOString(),
+    sources: [
+      { id: "ibi", dataDynamicity, s100VerticalDatum: LAT, ...(issued !== undefined && { issued }) }
+    ],
+    points: [
+      {
+        at: BREST,
+        source: "ibi",
+        times: [-1, 0, 48].map((k) => new Date(NOW + k * HOUR).toISOString()),
+        heights: [1.9, 2, 6.8]
+      }
+    ]
+  });
+  const read = (issued: unknown, perSource: boolean, dataDynamicity = DYNAMICITY_FORECAST) =>
+    parseS104Answer(run(issued, dataDynamicity), [BREST], NOW, undefined, perSource);
+  const first = (a: ReturnType<typeof read>): S104Series | string =>
+    typeof a === "string" ? a : (a.points[0] as S104Series | string);
+  const taken = (a: ReturnType<typeof read>): S104Provider => {
+    const p = new S104Provider();
+    if (typeof a === "string") {
+      throw new Error(a);
+    }
+    p.take(first(a), a);
+    return p;
+  };
+  const RUN = new Date(NOW - 40 * HOUR).toISOString();
+
+  test("is read only where the offer announces it", () => {
+    expect(first(read(RUN, true))).toMatchObject({ source: { issued: NOW - 40 * HOUR } });
+    expect((first(read(RUN, false)) as S104Series).source).not.toHaveProperty("issued");
+    expect((first(read(undefined, false)) as S104Series).source).not.toHaveProperty("runUnknown");
+  });
+
+  test("marks a forecast that states none as of an unknown run, never a prediction", () => {
+    expect(first(read(undefined, true))).toMatchObject({ source: { runUnknown: true } });
+    expect(first(read(null, true))).toMatchObject({ source: { runUnknown: true } });
+    const prediction = first(read(undefined, true, DYNAMICITY_PREDICTION)) as S104Series;
+    expect(prediction.source).not.toHaveProperty("runUnknown");
+  });
+
+  test("gives no series for a source whose issue time is not a time", () => {
+    expect(first(read("last night", true))).toBe(
+      "the S-104 answer states an issue time of source ibi that is not a time"
+    );
+    expect(first(read(0, true))).toMatch(/issue time of source ibi that is not a time/);
+  });
+
+  test("makes a forecast stale by its own run, not the answer's newest file", () => {
+    // The answer's own issue is an hour old; the source's run 40 h.
+    expect(taken(read(undefined, false)).health(NOW).ok).toBe(true);
+    expect(taken(read(RUN, true)).health(NOW)).toMatchObject({
+      ok: false,
+      message: "S-104 forecast of ibi was issued 40 h ago"
+    });
+    const fresh = new Date(NOW - 2 * HOUR).toISOString();
+    expect(taken(read(fresh, true)).health(NOW).ok).toBe(true);
+  });
+
+  test("counts a forecast's lead from its own run", () => {
+    const fresh = new Date(NOW - 10 * HOUR).toISOString();
+    expect(taken(read(fresh, true)).levelAt(BREST, NOW)?.sigma).toBeCloseTo(
+      S104_SIGMA.forecast + 10 * S104_SIGMA.perLeadHour,
+      10
+    );
+    expect(taken(read(fresh, false)).levelAt(BREST, NOW)?.sigma).toBeCloseTo(
+      S104_SIGMA.forecast + S104_SIGMA.perLeadHour,
+      10
+    );
+  });
+
+  test("keeps a first answer of an unknown run as a floor that only lowers the fallback", () => {
+    const low = (k: number) => (k === 0 ? -0.6 : 0.4);
+    const fallbackOf = (p: S104Provider) => resolveWaterLevel(p, onLat, BREST, NOW, NOW);
+    const p = new S104Provider();
+    p.take(series(low, {}), { fetchedAt: NOW });
+    const unknownRun = {
+      ...series(low, {}),
+      source: { ...series().source, runUnknown: true as const }
+    };
+    const q = new S104Provider();
+    q.take(unknownRun, { fetchedAt: NOW });
+    expect(fallbackOf(q)).toMatchObject({
+      h: -0.6,
+      source: "fallback",
+      degraded: "water level from s104: S-104 forecast of ibi states no model run"
+    });
+    const high = {
+      ...unknownRun,
+      values: unknownRun.values.map(([t]): [number, number] => [t, 1.5])
+    };
+    const r = new S104Provider();
+    r.take(high, { fetchedAt: NOW });
+    expect(fallbackOf(r)).toMatchObject({ h: 0, source: "fallback" });
+    // A later answer it serves takes its place.
+    q.take(series(), { fetchedAt: NOW });
+    expect(fallbackOf(q).degraded).toBeUndefined();
+    expect(fallbackOf(p).degraded).toBeUndefined();
+  });
+
+  test("serves no forecast of an unknown run, and takes one as a refusal over a level held", () => {
+    expect(taken(read(undefined, true)).health(NOW)).toEqual({
+      ok: false,
+      lastUpdate: NOW,
+      message: "S-104 forecast of ibi states no model run"
+    });
+    expect(taken(read(undefined, true, DYNAMICITY_PREDICTION)).health(NOW).ok).toBe(true);
+    const p = taken(read(new Date(NOW - 2 * HOUR).toISOString(), true));
+    const unknown = read(undefined, true);
+    if (typeof unknown === "string") {
+      throw new Error(unknown);
+    }
+    p.take(first(unknown), unknown);
+    expect(p.health(NOW)).toMatchObject({
+      ok: false,
+      message: "S-104 forecast of ibi states no model run"
+    });
+    expect(p.state().held?.issued).toBe(NOW - 2 * HOUR);
+  });
+});

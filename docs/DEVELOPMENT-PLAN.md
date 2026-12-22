@@ -1206,7 +1206,29 @@ and `h = 0` would then assume more water than was last observed.
     mark says its results are the fallback's, not comparable with a forecast's. A level read at
     a node that far from where it is used is not served as that water.
     The answer's `issued` is the newest file time of its sources, never earlier than the model
-    run, so a forecast's lead and age may read short; an issue time per source is asked upstream.
+    run, so a forecast's lead and age may read short.
+  - **Model run per source** (decision, 2026-12-21; signalk-tidal-currents#42, its 0.7.1). Where
+    the offer announces `issued` in `capabilities.s104Levels.fields`, each source states the model
+    run its heights come from (`sources[].issued`, the GRIB2 reference time, the oldest run where
+    an answer mixes runs), and a forecast's lead and its 36 h age count from that run, not from the
+    answer's `issued` (`model/s104-sources.ts`). A forecast that states no run there (dataDynamicity
+    other than 2: the CMEMS sources IBI, MED, NWS and BAL until signalk-router-data#68) has a run
+    that is not known, and the provider asked that it be taken as old: it is not served, with the
+    reason "S-104 forecast of … states no model run", so the level is the fallback, marked, and
+    over a level held it is taken as a refusal, the held series the floor. A prediction is not
+    aged, run or none. An issue time that is stated but is not a time gives that source's points
+    no series. An offer that does not announce the field keeps the answer's `issued`, as before.
+    A first answer refused so, with no level held, is still kept: the status names the reason, and
+    it bounds the fallback from above as a series that went stale does (its level when it came,
+    its lowest level once a later answer is refused). The depth fallback stays at or below chart
+    datum (`fallback`), and the series can only lower it. A bridge's check does not take the
+    fallback's height (`engine/rule-check.ts`, `levelRise`). A clearance below the mast and
+    margin fails, level or none. A clearance above HAT takes no rise and one above a listed high
+    water 0.5 m, with no level read. One whose rise would come from the level (on the depths'
+    datum, or stating no datum) takes the 2 m rise (`UNKNOWN_RISE`) instead: it passes marked
+    `CLEARANCE_RISE_ASSUMED` only when it clears the mast by that much, else it is unverified.
+    Weakens no invariant: a forecast is served only on a run it states
+    (invariant 3), and the floor only adds caution.
   - **Change events** (2026-12-19). The offer's change events (signalk-tidal-currents#37) are
     followed on the offer the levels are asked of. An event that is not about currents alone (a
     water-level entry added, updated, removed or reranked, an entry with no quantity, or one that

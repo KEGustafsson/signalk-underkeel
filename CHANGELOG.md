@@ -2,6 +2,19 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- The `s104` water-level source reads each source's model run where signalk-tidal-currents
+  announces it (`sources[].issued`, its 0.7.1; signalk-tidal-currents#42). A forecast's lead time
+  and its 36 h age count from that run instead of the newest file time of the answer, which a
+  copied or restored file made look fresh. A forecast that states no run there is taken as old: it
+  serves no level, with the reason "S-104 forecast of … states no model run", and the level falls
+  back, marked, to chart datum or lower: to that forecast's level when it is the first answer, or
+  to the lowest level of the series held before, which it does not replace. An astronomical
+  prediction is not aged. With an older signalk-tidal-currents nothing changes.
+
 ## [0.17.0] - 2026-12-20
 
 ### Added
