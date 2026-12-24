@@ -437,7 +437,7 @@ export function cellExtents(
 ): Map<string, Bbox | undefined> {
   const out = new Map<string, Bbox | undefined>();
   if (dir === undefined) {
-    files.forEach((f) => out.set(f, boundsOf(f)));
+    files.forEach((f) => out.set(f, extentOf(f, undefined).bbox));
     return out;
   }
   const file = path.join(dir, EXTENTS);

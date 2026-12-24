@@ -266,6 +266,7 @@ describe("cell extents kept for the box", () => {
       return [170, -10, 171, -9];
     });
     try {
+      expect(boxCells(dirs, bbox)).toContain(fi4);
       expect(boxCells(dirs, bbox, cacheDir)).toContain(fi4);
       spy.mockClear();
       boxCells(dirs, bbox, cacheDir);
