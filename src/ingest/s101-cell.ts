@@ -5,7 +5,7 @@ import type { AttrNode, InfoAssoc, S101Dataset, SpatialRef } from "@dirkwa/s-100
 import type { ReadCell } from "./cell-reader";
 import { cellLayers, readCellLayers } from "./cell-reader";
 import { usageBandFromScale } from "./cells";
-import { encFiles } from "./enc-wasm";
+import { encFiles, encStamp } from "./enc-wasm";
 import { ODC_SOURCE } from "./odc";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
 import { POSITION_LAYER } from "./s57-geojson";
@@ -447,13 +447,16 @@ export function s101VersionRank(file: string): number {
 
 /** The S-101 cell at `file`, parsed as an S-57 cell's layers are. */
 export function readS101Cell(file: string, cellRef: number): ReadCell {
+  // Stamped before the read, so a stamp never records an update the read did not see.
+  const files = encStamp(file);
   const ds = readS101Dataset(file);
   const name = path.basename(file, path.extname(file));
   const band = bandOf(ds);
   if (band === undefined) {
     throw new Error(`S-101 cell ${name}: no optimum display scale in its data coverage`);
   }
-  return readCellLayers(s101Layers(ds), name, cellRef, band, file);
+  const cell = readCellLayers(s101Layers(ds), name, cellRef, band, file);
+  return { ...cell, info: { ...cell.info, name, files } };
 }
 
 /** West, south, east, north of every point and curve of the S-101 cell at `file`; undefined when none or unreadable. */

@@ -104,6 +104,8 @@ it("reads an S-101 cell's features and parses it once for the regions", async ()
   const file = cell("101FR00ABCDEF.000", dataset("101FR00ABCDEF"));
   const read = await readCell(file, 3);
   expect(read.info.name).toBe("101FR00ABCDEF");
+  // Recorded as the index finds the cell on the next start, so the index is taken up again.
+  expect(read.info).toMatchObject(currentInfo(file));
   expect(read.features.some((f) => f.objectClass === "DEPARE" && f.cellRef === 3)).toBe(true);
   const parsed = new ParsedCells(1 << 20);
   const once = parsed.cell({ dir: file, ref: 3 });
