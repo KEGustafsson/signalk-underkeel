@@ -236,7 +236,15 @@ describe("a saved index of offered cells, with no cells directory", () => {
 
   it("is used while the offer holds the cells it was built from", () => {
     const file = cell("offer/101FR00ABCDEF.000", "2.0");
-    expect("build" in plan(file, encWasm.encStamp(file))).toBe(false);
+    const p = plan(file, encWasm.encStamp(file));
+    expect("load" in p && p.load).toMatchObject({
+      built: false,
+      indexDir: path.join(dir, "index")
+    });
+    expect("load" in p && p.load.reason).toBeUndefined();
+    expect("load" in p && p.load.index?.catalogue.cells.map((c) => c.name)).toEqual([
+      "101FR00ABCDEF"
+    ]);
   });
 
   it("is built again once an offered cell changed", () => {
