@@ -51,14 +51,20 @@ const CAPTURE_TRIES = 3;
  * a cell still being replaced is read again.
  */
 export function captureS101(file: string): S101Capture {
+  let why = "kept changing while it was read";
   for (let i = 0; i < CAPTURE_TRIES; i++) {
-    const files = encStamp(file);
-    const parts = new Map(encFiles(file).map((f, j) => [String(j), fs.readFileSync(f)]));
-    if (encStamp(file) === files) {
-      return { files, bytes: Object.values(sharedLayers(parts)) };
+    try {
+      const files = encStamp(file);
+      const parts = new Map(encFiles(file).map((f, j) => [String(j), fs.readFileSync(f)]));
+      if (encStamp(file) === files) {
+        return { files, bytes: Object.values(sharedLayers(parts)) };
+      }
+    } catch (err) {
+      // An update replaced between listing and reading: read the cell again.
+      why = `could not be read (${(err as Error).message})`;
     }
   }
-  throw new InputsChanged(`${file} kept changing while it was read`);
+  throw new InputsChanged(`${file} ${why}`);
 }
 
 /** The edition and update of a captured S-101 cell as one comparable number. */

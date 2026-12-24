@@ -15,7 +15,6 @@ import { reusePlan, savedBoxIndex, savedIndex, writeReach } from "./build-reuse"
 import { clipRange, EncReads, survey } from "./build-survey";
 import type { SettledInputs } from "./build-inputs";
 import { checkSettled, settleS101 } from "./build-inputs";
-import type { S101Capture } from "../ingest/s101-files";
 import { InputsChanged } from "../ingest/s101-files";
 import type { ChartIndex } from "./chart-index";
 import { stageChartIndex } from "./chart-index";
@@ -131,17 +130,18 @@ export async function buildByRegion(
   run: RegionRunner,
   reader: EncReader = readInProcess,
   sharing: RegionSharing = { keepBytes: keptParsedBytes(whole.heapMb) },
-  captures?: ReadonlyMap<string, S101Capture>
+  settled?: Pick<SettledInputs<BuildJob>, "captures" | "reached">
 ): Promise<BuiltIndex> {
   const { cacheDir } = whole;
   const cache =
     cacheDir === undefined ? undefined : LayerCache.open(cacheDir, whole.dirs.filter(isEncFile));
   try {
     const job = whole.box
-      ? { ...whole, dirs: boxCells(whole.dirs, whole.box.bbox, cacheDir) }
+      ? { ...whole, dirs: settled?.reached ?? boxCells(whole.dirs, whole.box.bbox, cacheDir) }
       : whole;
     const parsed = sharing.parsed ?? new ParsedCells(0);
-    const reads = new EncReads(cache ? cachedReader(reader, cache) : reader, parsed, captures);
+    const cellReader = cache ? cachedReader(reader, cache) : reader;
+    const reads = new EncReads(cellReader, parsed, settled?.captures);
     return await buildRegions(job, run, reads, sharing);
   } finally {
     await cache?.flush();
@@ -356,7 +356,9 @@ export async function runBuild(
 ): Promise<{ staging: string; index: IndexParts }> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await buildOnce(settleS101(job), reader);
+      const { box, cacheDir } = job;
+      const inBox = box && ((dirs: string[]) => boxCells(dirs, box.bbox, cacheDir));
+      return await buildOnce(settleS101(job, inBox), reader);
     } catch (err) {
       if (!(err instanceof InputsChanged) || attempt >= BUILD_ATTEMPTS) {
         throw err;
@@ -373,14 +375,14 @@ async function buildOnce(
   settled: SettledInputs<BuildJob>,
   reader: EncReader
 ): Promise<{ staging: string; index: IndexParts }> {
-  const { job, captures } = settled;
+  const { job } = settled;
   const threads = job.threads ?? defaultThreads();
   if (threads <= 1) {
     // The survey's parses are kept for the regions, which run on this thread.
     const parsed = new ParsedCells(keptParsedBytes(job.heapMb));
     const run: RegionRunner = (j) => Promise.resolve(runRegions(j, parsed));
     const sharing = { parsed, keepBytes: parsed.budget };
-    const built = await buildByRegion(job, run, reader, sharing, captures);
+    const built = await buildByRegion(job, run, reader, sharing, settled);
     checkSettled(settled);
     return stage(job, built);
   }
@@ -389,7 +391,7 @@ async function buildOnce(
   try {
     // A column's roots share most of their cells: one thread parses them once.
     const sharing = { perColumn: true, threads, keepBytes: keptParsedBytes(job.heapMb, threads) };
-    built = await buildByRegion(job, pool.run, reader, sharing, captures);
+    built = await buildByRegion(job, pool.run, reader, sharing, settled);
   } finally {
     // Threads still exiting when the index was posted held the main thread's handover back
     // 76–97 ms (32 cells at leaf zoom 20, x86); ended before the staging, 38–54 ms.

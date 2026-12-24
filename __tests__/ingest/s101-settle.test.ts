@@ -132,3 +132,43 @@ it("hands a refresh build the copies it left out, to rank again as it reads them
   const build = refreshBuild(job as never, inputs);
   expect(build).toMatchObject({ dirs: [offered], rivals: [store], offered: [offered] });
 });
+
+it("reads a cell again whose update went while it was read", () => {
+  const file = cell("101FR00ABCDEF.000", "1.0");
+  const real = fs.readFileSync;
+  jest
+    .spyOn(fs, "readFileSync")
+    .mockImplementationOnce(() => {
+      throw Object.assign(new Error("ENOENT: gone"), { code: "ENOENT" });
+    })
+    .mockImplementation(real as never);
+  expect(captureS101(file).files).toBe(encWasm.encStamp(file));
+});
+
+it("keeps the chosen copy when a rival is gone, and checks the rival stays gone", () => {
+  const store = cell("store/101FR00ABCDEF.000", "1.0");
+  const offered = cell("offer/101FR00ABCDEF.000", "2.0");
+  fs.rmSync(offered);
+  const settled = settleS101({ dirs: [store], rivals: [offered] });
+  expect(settled.job.dirs).toEqual([store]);
+  expect(() => checkSettled(settled)).not.toThrow();
+  cell("offer/101FR00ABCDEF.000", "2.0");
+  expect(() => checkSettled(settled)).toThrow(InputsChanged);
+});
+
+it("reads none of the cells a box leaves out, and still checks them at handoff", () => {
+  const near = cell("near/101FR00ABCDEF.000", "1.0");
+  const far = cell("far/101FR00ABCDEF.000", "1.0", 20);
+  const settled = settleS101({ dirs: [near, far] }, (dirs) => dirs.filter((d) => d !== far));
+  expect([...settled.captures.keys()]).toEqual([near]);
+  expect(settled.reached).toEqual([near]);
+  fs.utimesSync(far, new Date(0), new Date(0));
+  expect(() => checkSettled(settled)).toThrow(InputsChanged);
+});
+
+it("ranks the older copies in the cells directory again, and one path once", () => {
+  const older = cell("store/a/101FR00ABCDEF.000", "1.0");
+  const newer = cell("store/b/101FR00ABCDEF.000", "2.0");
+  const inputs = cellInputs(path.join(dir, "store"), [newer]);
+  expect(inputs).toEqual({ store: [newer], cells: [newer], rivals: [older] });
+});

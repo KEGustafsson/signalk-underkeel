@@ -15,8 +15,10 @@ export interface SettledInputs<J extends Settleable> {
   job: J;
   /** The chosen cells' reads, by path. */
   captures: Map<string, S101Capture>;
-  /** Every copy's stamp when it was read, the chosen ones' and their rivals'. */
+  /** Every copy's stamp when it was read or, out of the box, looked at; `ABSENT` when gone. */
   stamps: Map<string, string>;
+  /** The `job.dirs` that reach the box, for a box build. */
+  reached?: string[];
 }
 
 export interface Settleable {
@@ -25,35 +27,78 @@ export interface Settleable {
   box?: BuildBox;
 }
 
-export function settleS101<J extends Settleable>(job: J): SettledInputs<J> {
-  const captures = new Map<string, S101Capture>();
+const ABSENT = "absent";
+
+const stampNow = (dir: string): string => {
+  try {
+    return encStamp(dir);
+  } catch {
+    return ABSENT;
+  }
+};
+
+/**
+ * `job` settled on its S-101 cells. With `inBox`, the cells it leaves out are only stamped, as
+ * are their other copies: one that changes is caught at handoff, and the box costs no reads.
+ */
+export function settleS101<J extends Settleable>(
+  job: J,
+  inBox?: (dirs: string[]) => string[]
+): SettledInputs<J> {
+  const rivals = (job.rivals ?? []).filter(isS101File);
   const stamps = new Map<string, string>();
+  for (const dir of [...job.dirs.filter(isS101File), ...rivals]) {
+    stamps.set(dir, stampNow(dir));
+  }
+  const reaching = new Set(inBox ? inBox(job.dirs) : job.dirs);
+  const captures = new Map<string, S101Capture>();
   const read = (dir: string): S101Capture => {
     const c = captureS101(dir);
     stamps.set(dir, c.files);
     return c;
   };
-  const rivals = (job.rivals ?? []).filter(isS101File);
-  const dirs = job.dirs.map((dir) => {
-    if (!isS101File(dir)) {
-      return dir;
-    }
-    const name = sourceName(dir);
-    let best = { dir, capture: read(dir) };
-    let rank = s101CaptureRank(best.capture);
-    for (const rival of rivals.filter((r) => sourceName(r) === name)) {
-      const capture = read(rival);
-      const r = s101CaptureRank(capture);
-      if (r > rank) {
-        best = { dir: rival, capture };
-        rank = r;
-      }
-    }
-    captures.set(best.dir, best.capture);
-    return best.dir;
-  });
+  const dirs = job.dirs.map((dir) =>
+    isS101File(dir) && reaching.has(dir) ? newestCopy(dir, rivals, read, captures) : dir
+  );
+  const reached = inBox && dirs.filter((d, i) => reaching.has(job.dirs[i] as string));
   const box = job.box && { ...job.box, sources: settledSources(job.box.sources, captures) };
-  return { job: { ...job, dirs, ...(box ? { box } : {}) }, captures, stamps };
+  return {
+    job: { ...job, dirs, ...(box ? { box } : {}) },
+    captures,
+    stamps,
+    ...(reached ? { reached } : {})
+  };
+}
+
+/**
+ * The newest of `dir` and its `rivals` by the bytes read, its read kept in `captures`. A rival
+ * that cannot be read is left out, as the plan leaves out a copy it cannot rank; its stamp
+ * still tells at handoff whether it came back.
+ */
+function newestCopy(
+  dir: string,
+  rivals: readonly string[],
+  read: (dir: string) => S101Capture,
+  captures: Map<string, S101Capture>
+): string {
+  const name = sourceName(dir);
+  let best = { dir, capture: read(dir) };
+  let rank = s101CaptureRank(best.capture);
+  for (const rival of rivals.filter((r) => r !== dir && sourceName(r) === name)) {
+    let capture: S101Capture;
+    try {
+      capture = read(rival);
+    } catch {
+      continue;
+    }
+    const r = s101CaptureRank(capture);
+    if (r > rank) {
+      best = { dir: rival, capture };
+      rank = r;
+    }
+  }
+  captures.set(best.dir, best.capture);
+  return best.dir;
 }
 
 /**
@@ -77,13 +122,7 @@ function settledSources(sources: readonly string[], captures: Map<string, S101Ca
 /** Throws `InputsChanged` when a copy read in `settled` has changed or gone since. */
 export function checkSettled(settled: Pick<SettledInputs<Settleable>, "stamps">): void {
   for (const [dir, files] of settled.stamps) {
-    let now: string | undefined;
-    try {
-      now = encStamp(dir);
-    } catch {
-      now = undefined;
-    }
-    if (now !== files) {
+    if (stampNow(dir) !== files) {
       throw new InputsChanged(`the S-101 cell ${sourceName(dir)} changed during the build`);
     }
   }
