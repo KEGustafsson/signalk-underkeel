@@ -69,6 +69,13 @@ export class DatasetBuilder {
     return { rrnm: RCNM.curve, rrid: id, ornt: 1 };
   }
 
+  /** A composite curve of the curves `refs`, end to end. */
+  composite(refs: SpatialRef[], inas: InfoAssoc[] = []): SpatialRef {
+    const id = this.id();
+    this.ds.composites.set(id, { refs, inas });
+    return { rrnm: RCNM.composite, rrid: id, ornt: 1 };
+  }
+
   /** A surface of one closed ring and its holes. */
   surface(outer: [number, number][], holes: [number, number][][] = []): SpatialRef {
     const id = this.id();

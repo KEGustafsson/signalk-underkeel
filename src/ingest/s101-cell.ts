@@ -351,6 +351,9 @@ function positionLayer(ds: S101Dataset): GeoJsonFeature[] {
   for (const [rrid, c] of ds.curves) {
     push(geometryOf(ds, [{ rrnm: RCNM.curve, rrid, ornt: 1 }]), spatialQuality(ds, c.inas));
   }
+  for (const [rrid, c] of ds.composites) {
+    push(geometryOf(ds, [{ rrnm: RCNM.composite, rrid, ornt: 1 }]), spatialQuality(ds, c.inas));
+  }
   return out;
 }
 

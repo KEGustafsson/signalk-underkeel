@@ -1,3 +1,4 @@
+import type { SpatialRef } from "@dirkwa/s-100/s101";
 import { readCellLayers } from "../../src/ingest/cell-reader";
 import { usageBandFromScale } from "../../src/ingest/cells";
 import { ODC_SOURCE } from "../../src/ingest/odc";
@@ -207,9 +208,17 @@ describe("s101Layers", () => {
       )
     ]);
     b.feature("Hulk", {}, [b.point(10.02, 50.02, [accuracy])]);
+    const surveyed = b.info("SpatialQuality", { qualityOfHorizontalMeasurement: "1" });
+    const piece = (x: number): SpatialRef =>
+      b.curve([
+        [x, 50.03],
+        [x + 0.01, 50.03]
+      ]);
+    b.feature("Coastline", {}, [b.composite([piece(10), piece(10.01)], [surveyed])]);
     expect(props(b, POSITION_LAYER)).toEqual([
       { PRIM: "vector", POSACC: 50 },
-      { PRIM: "vector", QUAPOS: 4 }
+      { PRIM: "vector", QUAPOS: 4 },
+      { PRIM: "vector", QUAPOS: 1 }
     ]);
   });
 
