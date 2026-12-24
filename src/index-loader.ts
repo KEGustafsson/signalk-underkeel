@@ -8,8 +8,8 @@ import { CACHE_DIR } from "./ingest/cell-cache";
 import type { CellInfo } from "./ingest/cells";
 import { parseCatalogue } from "./ingest/cells";
 import type { CellScan } from "./ingest/cell-source";
-import { currentInfo, newestCopies, readCell, scanCellSources } from "./ingest/cell-source";
-import { cellsMissing, storeCellsMissing } from "./cell-inputs";
+import { currentInfo, readCell, scanCellSources } from "./ingest/cell-source";
+import { cellsMissing, scannedInputs, storeCellsMissing } from "./cell-inputs";
 export { cellInputs, cellSources, cellsMissing, storeCellsMissing } from "./cell-inputs";
 import { isAdvisorySource, isOwnCell, keptStamps } from "./ingest/advisory";
 import { readBox } from "./spatial/build-box";
@@ -174,7 +174,11 @@ export const failedLoad = (indexDir: string, err: unknown): IndexLoad => ({
   reason: `chart index failed: ${(err as Error).message}`
 });
 
-/** The index as `planIndex` finds it, with any build or read run here, on the calling thread. */
+/**
+ * The index as `planIndex` finds it, with any build or read run here, on the calling thread: a
+ * whole build of `build.dirs` alone, for the tests. It settles no S-101 cells and marks none as
+ * offered; the plugin builds through `runBuild`, which does.
+ */
 export function loadOrBuildIndex(
   cfg: PluginConfig,
   dataDir: string,
@@ -280,7 +284,7 @@ function plan(
   const { scan } = found;
   // Each cell is stamped once, for the saved catalogue and the saved box alike.
   let stamps: string[] | undefined;
-  const { cells, rivals } = newestCopies([...scan.sources, ...s101]);
+  const { cells, rivals } = scannedInputs(scan, s101);
   const encKeys = (): string[] => (stamps ??= cells.map(sourceKey));
   const change = cellsChange(cfg.cellsDir, saved, encKeys);
   const away = found.note === undefined ? [] : [found.note];

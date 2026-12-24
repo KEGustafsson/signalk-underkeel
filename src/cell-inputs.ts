@@ -1,4 +1,5 @@
 import type { CellInfo } from "./ingest/cells";
+import type { CellScan } from "./ingest/cell-source";
 import { newestCopies, scanCellSources } from "./ingest/cell-source";
 import { isAdvisorySource } from "./ingest/advisory";
 
@@ -10,8 +11,20 @@ export function cellInputs(
   cellsDir: string | undefined,
   s101Cells: readonly string[] = []
 ): { store: string[]; cells: string[]; rivals: string[] } {
-  const store = scanCellSources(cellsDir).sources;
-  return { store, ...newestCopies([...store, ...s101Cells]) };
+  const scan = scanCellSources(cellsDir);
+  return { store: scan.sources, ...scannedInputs(scan, s101Cells) };
+}
+
+/**
+ * One copy of each cell of `scan` and the S-101 cells offered (`cells`), and every other copy
+ * of them (`rivals`), those the scan left out included.
+ */
+export function scannedInputs(
+  scan: CellScan,
+  s101Cells: readonly string[]
+): { cells: string[]; rivals: string[] } {
+  const { cells, rivals } = newestCopies([...scan.sources, ...s101Cells]);
+  return { cells, rivals: [...(scan.rivals ?? []), ...rivals] };
 }
 
 /** The base cells under `cellsDir` and those Charts Provider offers, one copy of each. */

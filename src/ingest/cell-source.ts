@@ -150,6 +150,8 @@ export interface CellScan {
   skipped: string[];
   /** S-101 cells this Node cannot read: `@dirkwa/s-100` needs Node 22.12 or newer. */
   unreadable?: string[];
+  /** Older copies of S-101 cells in `sources`, which a build ranks again as it reads them. */
+  rivals?: string[];
 }
 
 /** How deep below the cells directory S-57 cells are looked for: ENC_ROOT/<cell>/<cell>.000. */
@@ -206,16 +208,7 @@ export function scanCellSources(cellsDir: string | undefined): CellScan {
     const name = sourceName(source);
     const kept = seen.get(name);
     if (kept) {
-      // Versions are read only for a name met twice: one header each, not a scan of every cell.
-      // A copy that cannot be read ranks -1 and never displaces one that can.
-      kept.rank ??= cellVersionRank(scan.sources[kept.at] as string);
-      const rank = cellVersionRank(source);
-      const older = rank > kept.rank ? (scan.sources[kept.at] as string) : source;
-      if (older !== source) {
-        scan.sources[kept.at] = source;
-        kept.rank = rank;
-      }
-      scan.skipped.push(path.relative(cellsDir, older));
+      keepNewer(scan, kept, source, cellsDir);
       return;
     }
     seen.set(name, { at: scan.sources.length });
@@ -287,6 +280,28 @@ function holdsCell(dir: string | undefined, holding: ReadonlySet<string>): boole
  * meet (the first on a tie), in the order of the copies kept: a cell in the cells directory
  * and the same cell in Charts Provider's offer are one cell.
  */
+/** `source` in place of the copy `kept` names when it is newer; the older one skipped. */
+function keepNewer(
+  scan: CellScan,
+  kept: { at: number; rank?: number },
+  source: string,
+  cellsDir: string
+): void {
+  // Versions are read only for a name met twice: one header each, not a scan of every cell.
+  // A copy that cannot be read ranks -1 and never displaces one that can.
+  kept.rank ??= cellVersionRank(scan.sources[kept.at] as string);
+  const rank = cellVersionRank(source);
+  const older = rank > kept.rank ? (scan.sources[kept.at] as string) : source;
+  if (older !== source) {
+    scan.sources[kept.at] = source;
+    kept.rank = rank;
+  }
+  scan.skipped.push(path.relative(cellsDir, older));
+  if (isS101File(older)) {
+    (scan.rivals ??= []).push(older);
+  }
+}
+
 export function newestByName(sources: readonly string[]): string[] {
   return newestCopies(sources).cells;
 }
@@ -299,7 +314,7 @@ export function newestCopies(sources: readonly string[]): { cells: string[]; riv
   const kept = new Map<string, { at: number; rank?: number }>();
   const cells: string[] = [];
   const rivals: string[] = [];
-  for (const source of sources) {
+  for (const source of new Set(sources)) {
     const name = sourceName(source);
     const was = kept.get(name);
     if (!was) {
