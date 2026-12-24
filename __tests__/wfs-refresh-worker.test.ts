@@ -165,6 +165,17 @@ describe("WFS box refresh with S-57 cells", () => {
     );
   });
 
+  test("offered S-101 cells never stand in for the cells directory an index in use was read from", async () => {
+    const empty = path.join(dir, "cells");
+    fs.mkdirSync(empty);
+    const official = path.join(dir, "enc", "101FR00ABCDEF.000");
+    const { refreshCells } = await import("../src/wfs-worker");
+    const run = { ...job("http://wfs.test/wfs"), cellsDir: empty, storeRequired: true };
+    expect(() => refreshCells({ ...run, s101Cells: [official] })).toThrow(
+      `no S-57 cell found in ${empty}`
+    );
+  });
+
   test("an empty cells directory fails before anything is downloaded", async () => {
     const empty = path.join(dir, "cells");
     fs.mkdirSync(empty);

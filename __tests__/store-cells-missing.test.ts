@@ -1,4 +1,7 @@
-import { storeCellsMissing } from "../src/index-loader";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { savedCatalogue, storeCellsMissing } from "../src/index-loader";
 import { ODC_SOURCE } from "../src/ingest/odc";
 
 /**
@@ -24,4 +27,15 @@ it("does not count advisory cells among those the store must hold", () => {
 
 it("finds nothing away while the store still holds a cell", () => {
   expect(storeCellsMissing(STORE, ["/data/enc/FI5SYNTH/FI5SYNTH.000"], [S57])).toBe(false);
+});
+
+it("takes an index without its catalogue for one that cannot be read", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uk-catalogue-"));
+  try {
+    expect(savedCatalogue(dir)).toBeUndefined();
+    fs.writeFileSync(path.join(dir, "pyramid.bin"), "");
+    expect(savedCatalogue(dir)).toBe("unreadable");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

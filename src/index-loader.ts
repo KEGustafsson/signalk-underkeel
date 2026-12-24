@@ -93,7 +93,8 @@ function exists(dir: string): boolean {
 /** The catalogue saved in `indexDir`: undefined when there is none, `"unreadable"` when it cannot be read. */
 export function savedCatalogue(indexDir: string): CellInfo[] | undefined | "unreadable" {
   if (!fs.existsSync(path.join(indexDir, "cells.json"))) {
-    return undefined;
+    // An index without its catalogue is one that cannot be read, not none.
+    return fs.existsSync(path.join(indexDir, "pyramid.bin")) ? "unreadable" : undefined;
   }
   try {
     return savedCells(indexDir);

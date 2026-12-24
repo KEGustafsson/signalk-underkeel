@@ -578,7 +578,8 @@ swept area, so `SWPARE` comes only from S-57. Charts Provider offers its S-101 c
 source, Open Data Charts cells among them only with Open Data Charts depths on, and a change
 of them restarts the plugin as a change of the ENC store does. A cell both in the store and
 offered is read once, the newer edition or update. An offered cell's catalogue entry says so
-(`offered`), so the missing-store guard asks the store only for the cells read from it. A build
+(`offered`), so the missing-store guard asks the store only for the cells read from it, and
+while the index in use holds cells read from the store, offered cells never stand in for it. A build
 reads each S-101 cell's files once, before the phase that needs them, so every phase parses the
 same generation. `@dirkwa/s-100` is an ES module, which `require()` loads from Node 22.12 on;
 on an older Node S-101 cells are left out, with the reason, and S-57 cells are read as before.

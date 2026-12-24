@@ -39,6 +39,8 @@ export interface WfsJob {
    * WFS depths alone, or none, a WFS download builds whatever ENC the provider has.
    */
   cellsRequired?: boolean;
+  /** The index in use holds charted cells read from `cellsDir`, which offered cells never replace. */
+  storeRequired?: boolean;
   /** Builds in this box (plan §4.2), not whole. */
   box?: Bbox;
   build: BuildJob;
@@ -61,6 +63,15 @@ export interface BoxJobDeps {
 }
 
 /**
+ * Whether the index in use holds charted cells, and charted cells read from the cells
+ * directory: an index of charted hazards is kept while its cells are away.
+ */
+function chartedUse(index: ChartIndex | undefined): { cells: boolean; storeRequired: boolean } {
+  const charted = index?.catalogue.cells.filter((c) => !isAdvisorySource(c.source)) ?? [];
+  return { cells: charted.length > 0, storeRequired: charted.some((c) => c.offered !== true) };
+}
+
+/**
  * The refresh of the box `bbox`, started at `now`, with its WFS cell kept in `cellDir`; with
  * `parts` (a corridor within `bbox`), the cell covers them alone. With `odc`, the Open Data
  * Charts tiles staged for the box are its cell too.
@@ -76,7 +87,7 @@ export function refreshJob(
   const { config, inBox, cellsDir, s101Cells } = deps;
   const wfs = "url" in config ? config : undefined;
   // With advisory depths alone in use an empty cells directory loses nothing.
-  const cells = deps.index()?.catalogue.cells.some((c) => !isAdvisorySource(c.source));
+  const { cells, storeRequired } = chartedUse(deps.index());
   // Both cells are written again, so past a box neither keeps its saved roots.
   const dirs = [...(wfs ? [cellDir] : []), ...(odc ? [odc.dir] : [])];
   return {
@@ -95,7 +106,8 @@ export function refreshJob(
     ...(odc && { odc }),
     // WFS and Open Data Charts depths are built whatever ENC the charts provider has, but an
     // index of charted hazards is kept while its cells are away, not replaced by depths alone.
-    cellsRequired: (!wfs && !odc) || cells === true,
+    cellsRequired: (!wfs && !odc) || cells,
+    ...(storeRequired && { storeRequired }),
     box: inBox ? bbox : undefined,
     build: {
       dirs,
@@ -138,6 +150,7 @@ export function refreshCells(job: WfsJob): string[] {
   // that cannot be read tells nothing, and the index in use is kept.
   const saved = savedCatalogue(job.build.indexDir);
   if (
+    job.storeRequired === true ||
     (job.cellsRequired && (!charted || saved === "unreadable")) ||
     (saved !== "unreadable" && storeCellsMissing(job.cellsDir, store, saved))
   ) {
