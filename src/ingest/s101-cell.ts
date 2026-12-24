@@ -66,11 +66,17 @@ interface ClassMap {
   lists?: Readonly<Record<string, AttrPath>>;
   /** Attributes the S-57 class always carries here. */
   fixed?: Readonly<Record<string, number>>;
+  /**
+   * The feature's clearance attributes in the order the rules choose a clearance; the first one
+   * stated gives VERDAT, from the datum it is measured from.
+   */
+  clearances?: readonly string[];
 }
 
 const DEPTH_RANGE = { DRVAL1: "depthRangeMinimumValue", DRVAL2: "depthRangeMaximumValue" };
 const HAZARD = { VALSOU: "valueOfSounding", WATLEV: "waterLevelEffect" };
 const CLEARANCE = { VERCLR: "verticalClearanceFixed.verticalClearanceValue" };
+const FIXED = ["verticalClearanceFixed"];
 const RESTRICTIONS = { RESTRN: "restriction" };
 
 /**
@@ -120,7 +126,7 @@ export const S101_CLASSES: ReadonlyMap<string, ClassMap> = new Map<string, Class
   ],
   ["AnchorageArea", { objectClass: "ACHARE", lists: RESTRICTIONS }],
   ["RestrictedArea", { objectClass: "RESARE", lists: RESTRICTIONS }],
-  ["SpanFixed", { objectClass: "BRIDGE", attrs: CLEARANCE }],
+  ["SpanFixed", { objectClass: "BRIDGE", attrs: CLEARANCE, clearances: FIXED }],
   [
     "SpanOpening",
     {
@@ -128,18 +134,20 @@ export const S101_CLASSES: ReadonlyMap<string, ClassMap> = new Map<string, Class
       attrs: {
         VERCCL: "verticalClearanceClosed.verticalClearanceValue",
         VERCOP: "verticalClearanceOpen.verticalClearanceValue"
-      }
+      },
+      clearances: ["verticalClearanceClosed"]
     }
   ],
   [
     "CableOverhead",
     {
       objectClass: "CBLOHD",
-      attrs: { ...CLEARANCE, VERCSA: "verticalClearanceSafe.verticalClearanceValue" }
+      attrs: { ...CLEARANCE, VERCSA: "verticalClearanceSafe.verticalClearanceValue" },
+      clearances: ["verticalClearanceSafe", ...FIXED]
     }
   ],
-  ["PipelineOverhead", { objectClass: "PIPOHD", attrs: CLEARANCE }],
-  ["Conveyor", { objectClass: "CONVYR", attrs: CLEARANCE }]
+  ["PipelineOverhead", { objectClass: "PIPOHD", attrs: CLEARANCE, clearances: FIXED }],
+  ["Conveyor", { objectClass: "CONVYR", attrs: CLEARANCE, clearances: FIXED }]
 ]);
 
 /** S-101 `dataAssessment` 3: the bathymetry is not assessed. */
@@ -164,6 +172,17 @@ function numberOf(v: string | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** The vertical datum of the first of `clearances` the feature states a value for. */
+function clearanceDatum(
+  attrs: readonly AttrNode[],
+  clearances: readonly string[]
+): number | undefined {
+  const stated = clearances.find((c) => valuesAt(attrs, `${c}.verticalClearanceValue`).length > 0);
+  return stated === undefined
+    ? undefined
+    : numberOf(valuesAt(attrs, `${stated}.datumDifferenceInformation.verticalDatum`)[0]);
+}
+
 /** A feature's S-57 attributes, each only when the feature states it. */
 function propertiesOf(f: { attrs: AttrNode[] }, map: ClassMap): Record<string, unknown> {
   const props: Record<string, unknown> = { ...map.fixed };
@@ -180,6 +199,10 @@ function propertiesOf(f: { attrs: AttrNode[] }, map: ClassMap): Record<string, u
     if (list.length > 0) {
       props[acronym] = list;
     }
+  }
+  const verdat = clearanceDatum(f.attrs, map.clearances ?? []);
+  if (verdat !== undefined) {
+    props.VERDAT = verdat;
   }
   if (map.objectClass === "M_QUAL" && props.CATZOC === undefined && unassessed(f.attrs)) {
     props.CATZOC = CATZOC_UNASSESSED;
@@ -330,14 +353,17 @@ function positionLayer(ds: S101Dataset): GeoJsonFeature[] {
       out.push({ type: "Feature", geometry, properties: { PRIM: "vector", ...props } });
     }
   };
-  for (const [rrid, p] of ds.points) {
-    push(geometryOf(ds, [{ rrnm: RCNM.point, rrid, ornt: 1 }]), spatialQuality(ds, p.inas));
-  }
-  for (const [rrid, c] of ds.curves) {
-    push(geometryOf(ds, [{ rrnm: RCNM.curve, rrid, ornt: 1 }]), spatialQuality(ds, c.inas));
-  }
-  for (const [rrid, c] of ds.composites) {
-    push(geometryOf(ds, [{ rrnm: RCNM.composite, rrid, ornt: 1 }]), spatialQuality(ds, c.inas));
+  const records: [number, ReadonlyMap<number, { inas: InfoAssoc[] }>][] = [
+    [RCNM.point, ds.points],
+    [RCNM.multipoint, ds.multipoints],
+    [RCNM.curve, ds.curves],
+    [RCNM.composite, ds.composites],
+    [RCNM.surface, ds.surfaces]
+  ];
+  for (const [rrnm, byId] of records) {
+    for (const [rrid, r] of byId) {
+      push(geometryOf(ds, [{ rrnm, rrid, ornt: 1 }]), spatialQuality(ds, r.inas));
+    }
   }
   return out;
 }

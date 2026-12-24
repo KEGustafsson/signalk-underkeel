@@ -154,7 +154,10 @@ describe("s101Layers", () => {
       "CableOverhead",
       {
         verticalClearanceFixed: { verticalClearanceValue: "30" },
-        verticalClearanceSafe: { verticalClearanceValue: "25" }
+        verticalClearanceSafe: {
+          verticalClearanceValue: "25",
+          datumDifferenceInformation: { verticalDatum: "16" }
+        }
       },
       [b.curve(line)]
     );
@@ -164,7 +167,7 @@ describe("s101Layers", () => {
     expect(props(b, "ACHARE")).toEqual([{ RESTRN: [1, 2] }]);
     expect(props(b, "RESARE")).toEqual([{ RESTRN: [7, 14], OBJNAM: "Zone A" }]);
     expect(props(b, "BRIDGE")).toEqual([{ VERCLR: 18.5 }, { VERCCL: 4, VERCOP: 40 }]);
-    expect(props(b, "CBLOHD")).toEqual([{ VERCLR: 30, VERCSA: 25 }]);
+    expect(props(b, "CBLOHD")).toEqual([{ VERCLR: 30, VERCSA: 25, VERDAT: 16 }]);
   });
 
   it("gives the dataset's identification, datum and compilation scale as DSID", () => {
@@ -215,10 +218,12 @@ describe("s101Layers", () => {
         [x + 0.01, 50.03]
       ]);
     b.feature("Coastline", {}, [b.composite([piece(10), piece(10.01)], [surveyed])]);
+    b.feature("Obstruction", {}, [b.surface(square(10.05, 50.05, 0.001), [], [approximate])]);
     expect(props(b, POSITION_LAYER)).toEqual([
       { PRIM: "vector", POSACC: 50 },
       { PRIM: "vector", QUAPOS: 4 },
-      { PRIM: "vector", QUAPOS: 1 }
+      { PRIM: "vector", QUAPOS: 1 },
+      { PRIM: "vector", QUAPOS: 4 }
     ]);
   });
 

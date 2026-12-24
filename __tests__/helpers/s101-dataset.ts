@@ -22,7 +22,7 @@ export class DatasetBuilder {
   readonly ds: S101Dataset;
   private next = 1;
 
-  constructor(name = "101AA00TEST0001", edition = "1.0") {
+  constructor(name: string = "101AA00TEST0001", edition: string = "1.0") {
     this.ds = {
       name: `${name}.000`,
       edition,
@@ -77,7 +77,11 @@ export class DatasetBuilder {
   }
 
   /** A surface of one closed ring and its holes. */
-  surface(outer: [number, number][], holes: [number, number][][] = []): SpatialRef {
+  surface(
+    outer: [number, number][],
+    holes: [number, number][][] = [],
+    inas: InfoAssoc[] = []
+  ): SpatialRef {
     const id = this.id();
     const ring = (r: [number, number][], usag: number): SpatialRef => ({
       ...this.curve([...r, r[0] as [number, number]]),
@@ -85,7 +89,7 @@ export class DatasetBuilder {
     });
     this.ds.surfaces.set(id, {
       refs: [ring(outer, 1), ...holes.map((h) => ring(h, 2))],
-      inas: []
+      inas
     });
     return { rrnm: RCNM.surface, rrid: id, ornt: 1 };
   }
@@ -98,7 +102,11 @@ export class DatasetBuilder {
   }
 
   /** Data coverage, sounding and vertical datum over `box`. */
-  meta(box: [number, number, number, number], scale = "22000", datum = "23"): DatasetBuilder {
+  meta(
+    box: [number, number, number, number],
+    scale: string = "22000",
+    datum: string = "23"
+  ): DatasetBuilder {
     const [w, s, e, n] = box;
     const ring: [number, number][] = [
       [w, s],
