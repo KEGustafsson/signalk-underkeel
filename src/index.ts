@@ -277,7 +277,7 @@ function followS101Cells(
 ): PluginConfig {
   own.defer(watchChartsProviderS100(c.app));
   if (s101Cells(true).length > 0 && !s101Readable()) {
-    c.app.error(`S-101 cells need Node 22.12 or newer (this is ${process.version}); left out`);
+    c.app.error(`S-101 cells need Node 22.18 or newer (this is ${process.version}); left out`);
     return configured;
   }
   const config = withS101Cells(configured);

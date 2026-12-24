@@ -121,7 +121,7 @@ function unreadableNote(where: string, scan: CellScan): string[] {
     ? []
     : [
         `left out the S-101 cells ${scan.unreadable.join(", ")} in ${where}: ` +
-          `they need Node 22.12 or newer (this is ${process.version})`
+          `they need Node 22.18 or newer (this is ${process.version})`
       ];
 }
 

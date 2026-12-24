@@ -8,9 +8,9 @@ export type S101Module = typeof import("@dirkwa/s-100/s101");
 export type GeometryModule = typeof import("@dirkwa/s-100/geometry");
 
 /**
- * `@dirkwa/s-100` is an ES module, which Node's `require()` loads from 22.12 on. It is loaded at
- * the first S-101 cell met, so on an older Node the plugin still starts and leaves S-101 cells
- * out (`s101Readable`).
+ * `@dirkwa/s-100` is an ES module, which Node's `require()` loads from 22.12 on; it declares
+ * Node 22.18 or newer, which is what S-101 cells need here. It is loaded at the first S-101 cell
+ * met, so on an older Node the plugin still starts and leaves S-101 cells out (`s101Readable`).
  */
 let s100: { s101: S101Module; geometry: GeometryModule } | undefined;
 export const s100Lib = (): { s101: S101Module; geometry: GeometryModule } =>
@@ -25,14 +25,28 @@ let readable: boolean | undefined;
 export function s101Readable(): boolean {
   if (readable === undefined) {
     try {
-      s100Lib();
-      readable = true;
+      readable = nodeAtLeast(process.versions.node, S100_NODE) && Boolean(s100Lib());
     } catch {
       readable = false;
     }
   }
   return readable;
 }
+
+/** The oldest Node `@dirkwa/s-100` declares (its `engines.node`). */
+const S100_NODE = [22, 18];
+
+export const nodeAtLeast = (version: string, least: readonly number[]): boolean => {
+  const v = version.split(".").map(Number);
+  for (let i = 0; i < least.length; i++) {
+    const a = v[i] ?? 0;
+    const b = least[i] ?? 0;
+    if (a !== b) {
+      return a > b;
+    }
+  }
+  return true;
+};
 
 /** An S-101 cell's files as read once: their stamp, then the base cell's bytes and its updates'. */
 export interface S101Capture {

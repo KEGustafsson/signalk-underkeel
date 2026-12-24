@@ -585,7 +585,7 @@ copies of it are read while their files hold still, the newest copy by the bytes
 the box is recorded with that read, so every phase parses the same generation. A box build reads
 only the cells that reach its box; the others are stamped. The build is handed over only while
 none of those copies changed since; otherwise it is built again, up to three times. A planning
-box is read back later only while its committed box records the cells as they are now. `@dirkwa/s-100` is an ES module, which `require()` loads from Node 22.12 on;
+box is read back later only while its committed box records the cells as they are now. `@dirkwa/s-100` 1.6 declares Node 22.18 or newer, and it is an ES module that `require()` loads;
 on an older Node S-101 cells are left out, with the reason, and S-57 cells are read as before.
 
 **S-102 depth grids (decision, 2026-12-20, issue #130; not implemented).** Charts Provider lists

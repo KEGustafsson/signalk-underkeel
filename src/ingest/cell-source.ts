@@ -148,7 +148,7 @@ export interface CellScan {
   sources: string[];
   /** Entries named like a cell that hold none the scan read, or an older copy of a cell. */
   skipped: string[];
-  /** S-101 cells this Node cannot read: `@dirkwa/s-100` needs Node 22.12 or newer. */
+  /** S-101 cells this Node cannot read: `@dirkwa/s-100` needs Node 22.18 or newer. */
   unreadable?: string[];
   /** Older copies of S-101 cells in `sources`, which a build ranks again as it reads them. */
   rivals?: string[];

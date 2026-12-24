@@ -47,7 +47,7 @@ it("says why the S-101 cells in the cells directory are left out", () => {
     const indexDir = path.join(dir, "index");
     const p = planIndex(cellsConfig({ cellsDir: cells, indexDir, boxRadiusKm: 0 }), dir);
     expect("load" in p && p.load.reason).toContain(
-      `left out the S-101 cells ${rel} in ${cells}: they need Node 22.12 or newer`
+      `left out the S-101 cells ${rel} in ${cells}: they need Node 22.18 or newer`
     );
   });
 });
@@ -81,6 +81,6 @@ it("says why the S-101 cells are left out while the saved index is used", () => 
     const { cellsConfig } =
       jest.requireActual<typeof import("../helpers/cells-config")>("../helpers/cells-config");
     const p = planIndex(cellsConfig({ cellsDir: cells, indexDir, boxRadiusKm: 0 }), dir);
-    expect(JSON.stringify(p)).toContain("they need Node 22.12 or newer");
+    expect(JSON.stringify(p)).toContain("they need Node 22.18 or newer");
   });
 });
