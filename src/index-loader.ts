@@ -103,12 +103,21 @@ export function savedCatalogue(indexDir: string): CellInfo[] | undefined | "unre
 }
 
 function skippedNote(cellsDir: string | undefined, scan: CellScan): string[] {
-  return scan.skipped.length === 0
-    ? []
-    : [
-        `skipped ${scan.skipped.join(", ")} in ${cellsDir ?? "the charts provider's ENC"}: ` +
-          "no S-57 cell (.000) in it, a dangling link, or a cell name met twice"
-      ];
+  const where = cellsDir ?? "the charts provider's ENC";
+  return [
+    ...(scan.skipped.length === 0
+      ? []
+      : [
+          `skipped ${scan.skipped.join(", ")} in ${where}: ` +
+            "no S-57 cell (.000) in it, a dangling link, or a cell name met twice"
+        ]),
+    ...(scan.unreadable === undefined
+      ? []
+      : [
+          `left out the S-101 cells ${scan.unreadable.join(", ")} in ${where}: ` +
+            `they need Node 22.12 or newer (this is ${process.version})`
+        ])
+  ];
 }
 
 /** Several notes become one reason; a failure reason comes first. */

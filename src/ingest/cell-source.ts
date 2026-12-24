@@ -126,11 +126,24 @@ export function cellVersionRank(file: string): number {
   }
 }
 
+/**
+ * What the scan makes of a file: a cell, an S-101 cell this Node cannot read, or neither. Open
+ * Data Charts S-101 cells come only from the offer, which keeps to their setting.
+ */
+function scanned(name: string): "cell" | "unreadable" | undefined {
+  if (isS101File(name) && !s101Readable()) {
+    return "unreadable";
+  }
+  return isCellFile(name) && !isOdcS101Cell(name) ? "cell" : undefined;
+}
+
 export interface CellScan {
   /** S-57 and S-101 base cells in path order. */
   sources: string[];
   /** Entries named like a cell that hold none the scan read, or an older copy of a cell. */
   skipped: string[];
+  /** S-101 cells this Node cannot read: `@dirkwa/s-100` needs Node 22.12 or newer. */
+  unreadable?: string[];
 }
 
 /** How deep below the cells directory S-57 cells are looked for: ENC_ROOT/<cell>/<cell>.000. */
@@ -216,9 +229,12 @@ export function scanCellSources(cellsDir: string | undefined): CellScan {
       if (depth < limit) {
         walk(full, depth + 1, limit);
       }
-    } else if (isCellFile(e.name) && !isOdcS101Cell(e.name) && fs.existsSync(full)) {
-      // Open Data Charts S-101 cells come only from the offer, which keeps to their setting.
+    } else if (scanned(e.name) === "cell" && fs.existsSync(full)) {
       add(full);
+    } else if (scanned(e.name) === "unreadable") {
+      // Its folder holds a cell, which the note on unreadable cells names.
+      holding.add(fs.realpathSync(dir));
+      (scan.unreadable ??= []).push(path.relative(cellsDir, full));
     } else if (e.isSymbolicLink() && !fs.existsSync(full)) {
       // A dangling link is most likely a cell the user expects read.
       scan.skipped.push(path.relative(cellsDir, full));
@@ -247,14 +263,17 @@ export function scanCellSources(cellsDir: string | undefined): CellScan {
     open.delete(real);
   }
   walk(cellsDir, 1, MAX_DEPTH);
-  // Decided once every path is read: a folder reached too deep by one path may be read by another.
-  const holds = (dir: string): boolean =>
-    [...holding].some((d) => d === dir || d.startsWith(dir + path.sep));
-  scan.skipped = scan.skipped.filter((entry) => {
-    const real = named.get(entry);
-    return real === undefined || !holds(real);
-  });
+  scan.skipped = scan.skipped.filter((entry) => !holdsCell(named.get(entry), holding));
   return scan;
+}
+
+/**
+ * Whether the folder named like a cell, at real path `dir`, holds a folder a cell was read
+ * from. Decided once every path is read: a folder reached too deep by one path may be read by
+ * another.
+ */
+function holdsCell(dir: string | undefined, holding: ReadonlySet<string>): boolean {
+  return dir !== undefined && [...holding].some((d) => d === dir || d.startsWith(dir + path.sep));
 }
 
 /**
