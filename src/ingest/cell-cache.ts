@@ -404,6 +404,33 @@ function readExtents(file: string): Extents["cells"] {
 const boundsOf = (file: string): Bbox | undefined =>
   isS101File(file) ? s101Bounds(file) : encBounds(file);
 
+function stampOrUndefined(file: string): string | undefined {
+  try {
+    return encStamp(file);
+  } catch {
+    return undefined;
+  }
+}
+
+/** `f`'s extent and the entry it keeps, from `was` while its files are unchanged. */
+function extentOf(
+  f: string,
+  was: Extents["cells"][string] | undefined
+): { bbox: Bbox | undefined; entry?: Extents["cells"][string] } {
+  const stamp = stampOrUndefined(f);
+  if (stamp === undefined) {
+    return { bbox: boundsOf(f) };
+  }
+  if (was?.stamp === stamp) {
+    return { bbox: was.bbox ?? undefined, entry: was };
+  }
+  const bbox = boundsOf(f);
+  // Replaced while its extent was read: the extent may be another file's, so it reaches every box.
+  return stampOrUndefined(f) === stamp
+    ? { bbox, entry: { stamp, bbox: bbox ?? null } }
+    : { bbox: undefined };
+}
+
 export function cellExtents(
   files: readonly string[],
   dir: string | undefined
@@ -417,17 +444,11 @@ export function cellExtents(
   const kept = readExtents(file);
   const cells: Extents["cells"] = {};
   for (const f of files) {
-    let stamp: string;
-    try {
-      stamp = encStamp(f);
-    } catch {
-      out.set(f, boundsOf(f));
-      continue;
-    }
-    const was = kept[f];
-    const bbox = was?.stamp === stamp ? (was.bbox ?? undefined) : boundsOf(f);
+    const { bbox, entry } = extentOf(f, kept[f]);
     out.set(f, bbox);
-    cells[f] = { stamp, bbox: bbox ?? null };
+    if (entry) {
+      cells[f] = entry;
+    }
   }
   const json = JSON.stringify(cells);
   if (json !== JSON.stringify(kept)) {
