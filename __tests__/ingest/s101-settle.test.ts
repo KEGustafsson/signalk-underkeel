@@ -4,7 +4,10 @@ import path from "path";
 import type { S101Dataset } from "@dirkwa/s-100/s101";
 import * as encWasm from "../../src/ingest/enc-wasm";
 import { captureS101, InputsChanged, nodeAtLeast } from "../../src/ingest/s101-files";
+import type { IndexPlan } from "../../src/index-loader";
 import { planIndex } from "../../src/index-loader";
+import { saveChartIndex } from "../../src/spatial/chart-index";
+import { fixtureIndex } from "../helpers/fixture-index";
 import { cellsConfig } from "../helpers/cells-config";
 import * as buildInputs from "../../src/spatial/build-inputs";
 import { checkSettled, settleS101 } from "../../src/spatial/build-inputs";
@@ -212,27 +215,35 @@ it("records the box with the stamps of the cells it left out as they were settle
   expect(settled.job.box?.sources).toEqual(["101FR00ABCDEF files " + encWasm.encStamp(far)]);
 });
 
-it("compares a saved index of offered cells with the offer, with no cells directory", () => {
-  const offered = cell("offer/101FR00ABCDEF.000", "2.0");
-  const indexDir = path.join(dir, "index");
-  fs.mkdirSync(indexDir);
-  const saved = {
-    name: "101FR00ABCDEF",
-    edition: 1,
-    update: 0,
-    band: 5,
-    source: "Shom",
-    files: "an older read",
-    offered: true
+describe("a saved index of offered cells, with no cells directory", () => {
+  const plan = (file: string, files: string): IndexPlan => {
+    const indexDir = path.join(dir, "index");
+    const cells = [
+      {
+        name: "101FR00ABCDEF",
+        edition: 2,
+        update: 0,
+        band: 5,
+        source: "Shom",
+        files,
+        offered: true
+      }
+    ];
+    saveChartIndex(indexDir, { ...fixtureIndex(), catalogue: { version: 1, cells } });
+    const cfg = cellsConfig({ cellsDir: path.join(dir, "gone"), indexDir, boxRadiusKm: 0 });
+    return planIndex({ ...cfg, s101Cells: [file] }, dir);
   };
-  fs.writeFileSync(
-    path.join(indexDir, "cells.json"),
-    JSON.stringify({ version: 1, cells: [saved] })
-  );
-  fs.writeFileSync(path.join(indexDir, "pyramid.bin"), "");
-  const cfg = cellsConfig({ cellsDir: path.join(dir, "gone"), indexDir, boxRadiusKm: 0 });
-  const p = planIndex({ ...cfg, s101Cells: [offered] }, dir);
-  expect("build" in p && p.build.dirs).toEqual([offered]);
+
+  it("is used while the offer holds the cells it was built from", () => {
+    const file = cell("offer/101FR00ABCDEF.000", "2.0");
+    expect("build" in plan(file, encWasm.encStamp(file))).toBe(false);
+  });
+
+  it("is built again once an offered cell changed", () => {
+    const file = cell("offer/101FR00ABCDEF.000", "2.0");
+    const p = plan(file, "an older read");
+    expect("build" in p && p.build.dirs).toEqual([file]);
+  });
 });
 
 it("knows which Node can read S-101 cells", () => {
