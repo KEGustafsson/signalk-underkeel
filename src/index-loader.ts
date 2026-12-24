@@ -8,7 +8,9 @@ import { CACHE_DIR } from "./ingest/cell-cache";
 import type { CellInfo } from "./ingest/cells";
 import { parseCatalogue } from "./ingest/cells";
 import type { CellScan } from "./ingest/cell-source";
-import { currentInfo, readCell, scanCellSources, sourceName } from "./ingest/cell-source";
+import { currentInfo, newestByName, readCell, scanCellSources } from "./ingest/cell-source";
+import { cellsMissing, storeCellsMissing } from "./cell-inputs";
+export { cellInputs, cellSources, cellsMissing, storeCellsMissing } from "./cell-inputs";
 import { isAdvisorySource, isOwnCell, keptStamps } from "./ingest/advisory";
 import { readBox } from "./spatial/build-box";
 import type { BuildBox } from "./spatial/build-box";
@@ -88,56 +90,15 @@ function exists(dir: string): boolean {
   return fs.existsSync(path.join(dir, "pyramid.bin"));
 }
 
-/** The S-57 base cells (`.000` files) under `cellsDir`, in path order. */
-export function cellSources(
-  cellsDir: string | undefined,
-  s101Cells: readonly string[] = []
-): string[] {
-  return [...scanCellSources(cellsDir).sources, ...s101Cells];
-}
-
-/**
- * Whether finding `found` in `cellsDir` means its drive is most likely unmounted rather than
- * emptied: no S-57 cell is left, but `cells`, the catalogue of an index in use or saved, holds
- * some. A mount point stays as an empty directory, and taking it at face value would replace
- * an index of charted hazards with WFS depths alone, or with none.
- */
-export function cellsMissing(
-  cellsDir: string | undefined,
-  found: readonly string[],
-  cells: readonly Pick<CellInfo, "source">[] | undefined
-): boolean {
-  return (
-    Boolean(cellsDir) &&
-    found.length === 0 &&
-    (cells?.some((c) => !isAdvisorySource(c.source)) ?? false)
-  );
-}
-
-/**
- * `cellsMissing` for the ENC store alone: whether its cells `found` leave out the saved cells
- * that came from it, those not among the S-101 cells `offered` from elsewhere.
- */
-export function storeCellsMissing(
-  cellsDir: string | undefined,
-  found: readonly string[],
-  offered: readonly string[],
-  saved: readonly Pick<CellInfo, "name" | "source">[] | undefined
-): boolean {
-  const elsewhere = new Set(offered.map(sourceName));
-  return cellsMissing(
-    cellsDir,
-    found,
-    saved?.filter((c) => !elsewhere.has(c.name))
-  );
-}
-
-/** The catalogue saved in `indexDir`, or undefined when there is none or it cannot be read. */
-export function savedCatalogue(indexDir: string): CellInfo[] | undefined {
+/** The catalogue saved in `indexDir`: undefined when there is none, `"unreadable"` when it cannot be read. */
+export function savedCatalogue(indexDir: string): CellInfo[] | undefined | "unreadable" {
+  if (!fs.existsSync(path.join(indexDir, "cells.json"))) {
+    return undefined;
+  }
   try {
     return savedCells(indexDir);
   } catch {
-    return undefined;
+    return "unreadable";
   }
 }
 
@@ -262,14 +223,13 @@ function readSaved(indexDir: string): { cells?: CellInfo[]; error?: Error } {
  */
 function scanCells(
   cellsDir: string | undefined,
-  s101Cells: readonly string[],
   saved: readonly CellInfo[] | undefined
 ): { scan: CellScan } | { away: string } {
   if (saved && cellsDir && !fs.existsSync(cellsDir)) {
     return { away: `${cellsDir} not found` };
   }
   const scan = scanCellSources(cellsDir);
-  return storeCellsMissing(cellsDir, scan.sources, s101Cells, saved)
+  return storeCellsMissing(cellsDir, scan.sources, saved)
     ? { away: `no S-57 cell found in ${cellsDir ?? "the charts provider's ENC"}` }
     : { scan };
 }
@@ -294,7 +254,7 @@ function plan(
       : { load: { indexDir, built: false, reason } };
   };
   const s101 = cfg.s101Cells ?? [];
-  const found = cellsNow(scanCells(cfg.cellsDir, s101, saved), cfg, indexDir);
+  const found = cellsNow(scanCells(cfg.cellsDir, saved), cfg, indexDir);
   if ("away" in found) {
     return fromSaved(
       [`${found.away}; using the saved index`],
@@ -305,11 +265,12 @@ function plan(
   const { scan } = found;
   // Each cell is stamped once, for the saved catalogue and the saved box alike.
   let stamps: string[] | undefined;
-  const encKeys = (): string[] => (stamps ??= [...scan.sources, ...s101].map(sourceKey));
+  const cells = newestByName([...scan.sources, ...s101]);
+  const encKeys = (): string[] => (stamps ??= cells.map(sourceKey));
   const change = cellsChange(cfg.cellsDir, saved, encKeys);
   const away = found.note === undefined ? [] : [found.note];
   const notes = [...away, ...(change ? [change] : []), ...skippedNote(cfg.cellsDir, scan)];
-  const dirs = [...scan.sources, ...s101, ...extraDirs];
+  const dirs = [...cells, ...extraDirs];
   const sources = Boolean(cfg.cellsDir) || dirs.length > 0;
   const keys = (): string[] => [...encKeys(), ...extraDirs.map(sourceKey)].sort();
   const rebuild = (why: string[]): IndexPlan => buildPlan(cfg, indexDir, dirs, why);
@@ -462,7 +423,14 @@ function buildPlan(
     return { load: failedLoad(indexDir, new Error(refused)) };
   }
   const source = indexSource(cfg);
-  const build: BuildJob = { dirs, leafZoom: cfg.leafZoom, indexDir, ...(source ? { source } : {}) };
+  const offered = dirs.filter((d) => cfg.s101Cells?.includes(d));
+  const build: BuildJob = {
+    dirs,
+    ...(offered.length > 0 && { offered }),
+    leafZoom: cfg.leafZoom,
+    indexDir,
+    ...(source ? { source } : {})
+  };
   return { build: box ? { ...build, box } : build, indexDir, notes };
 }
 

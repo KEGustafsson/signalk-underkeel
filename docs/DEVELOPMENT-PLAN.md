@@ -576,7 +576,11 @@ no compilation scale; any other S-101 cell is an ENC cell and ranks by its band.
 swept area, so `SWPARE` comes only from S-57. Charts Provider offers its S-101 cells as the
 `chartsProviderS100` PropertyValue (2.37.0 or later); they are read while it is the chart
 source, Open Data Charts cells among them only with Open Data Charts depths on, and a change
-of them restarts the plugin as a change of the ENC store does.
+of them restarts the plugin as a change of the ENC store does. A cell both in the store and
+offered is read once, the newer edition or update. An offered cell's catalogue entry says so
+(`offered`), so the missing-store guard asks the store only for the cells read from it. A build
+reads each S-101 cell's files once, before the phase that needs them, so every phase parses the
+same generation.
 
 **S-102 depth grids (decision, 2026-12-20, issue #130; not implemented).** Charts Provider lists
 an S-100 exchange set's S-102 datasets as a chart of type `S-102` (`<identifier>-s102`, its files

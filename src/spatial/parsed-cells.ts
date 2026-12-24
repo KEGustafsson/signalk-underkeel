@@ -5,6 +5,7 @@ import { readCellDirectory } from "../ingest/cell-reader";
 import type { EncLayers } from "../ingest/enc-wasm";
 import { encCell } from "../ingest/enc-wasm";
 import { isS101File, readS101Cell } from "../ingest/s101-cell";
+import type { S101Capture } from "../ingest/s101-files";
 
 /**
  * Cells parsed from their layers, kept from one use to the next up to a budget of bytes. The
@@ -24,6 +25,8 @@ export interface CellSource {
   dir: string;
   ref: number;
   layers?: EncLayers;
+  /** An S-101 cell's files as the build read them, so every phase parses the same ones. */
+  s101?: S101Capture;
   /** The cell's content (`sourceIdentity`), for the digests of a box build's tiles. */
   id?: string;
 }
@@ -33,6 +36,8 @@ function parsedBytes(c: CellSource): number {
   let bytes = 0;
   if (c.layers) {
     Object.values(c.layers).forEach((b) => (bytes += b.byteLength));
+  } else if (c.s101) {
+    c.s101.bytes.forEach((b) => (bytes += b.byteLength * S101_LAYERS_PER_BYTE));
   } else if (isS101File(c.dir)) {
     try {
       bytes = fs.statSync(c.dir).size * S101_LAYERS_PER_BYTE;
@@ -70,7 +75,7 @@ export class ParsedCells {
     const cell = c.layers
       ? encCell(c.dir, c.layers, c.ref)
       : isS101File(c.dir)
-        ? readS101Cell(c.dir, c.ref)
+        ? readS101Cell(c.dir, c.ref, c.s101)
         : readCellDirectory(c.dir, c.ref);
     if (this.budget > 0) {
       const bytes = parsedBytes(c);

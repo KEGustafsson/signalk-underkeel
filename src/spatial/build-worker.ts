@@ -56,6 +56,8 @@ export { runRegions } from "./region-jobs";
 export interface BuildJob {
   /** Cell sources in catalogue order: S-57 `.000` files, and the Traficom WFS cell's directory. */
   dirs: string[];
+  /** The `dirs` read from Charts Provider's offer, whose catalogue entries say so. */
+  offered?: string[];
   leafZoom: number;
   indexDir: string;
   /** Threads building roots; `defaultThreads()` when absent. */

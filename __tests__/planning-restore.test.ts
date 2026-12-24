@@ -336,15 +336,17 @@ describe("a planning build and its record", () => {
     const c = counting();
     await boxes(c.refresh).prepare(REGION, NEVER);
     const listed = jest.spyOn(loader, "cellSources");
+    const inputs = jest.spyOn(loader, "cellInputs");
     try {
       const b = boxes(c.refresh);
       expect((await b.prepare(FAR, NEVER)).ok).toBe(true);
       // The pass (the saved index that does not serve, and the one the build replaces), the
       // build's stamp before it reads, the build's own listing, and the stamp after its commit.
-      expect(listed).toHaveBeenCalledTimes(4);
+      expect(listed.mock.calls.length + inputs.mock.calls.length).toBe(4);
       b.stop();
     } finally {
       listed.mockRestore();
+      inputs.mockRestore();
     }
   });
 

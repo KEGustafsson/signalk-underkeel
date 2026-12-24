@@ -11,7 +11,10 @@ import {
   sourceIdentity,
   sourceName
 } from "../../src/ingest/cell-source";
-import { s101Bounds } from "../../src/ingest/s101-cell";
+import { cellSources } from "../../src/index-loader";
+import { isOdcS101Cell, s101Bounds } from "../../src/ingest/s101-cell";
+import { captureS101 } from "../../src/ingest/s101-files";
+import { runBuild } from "../../src/spatial/build-worker";
 import { boxCells } from "../../src/spatial/build-box";
 import { ParsedCells } from "../../src/spatial/parsed-cells";
 import { DatasetBuilder, square } from "../helpers/s101-dataset";
@@ -72,6 +75,41 @@ it("finds S-101 cells beside S-57 cells and tells them apart", () => {
   expect(scanCellSources(dir).sources).toEqual([s101, s57]);
   expect(isEncFile(s101)).toBe(false);
   expect(isEncFile(s57)).toBe(true);
+});
+
+it("knows Open Data Charts cells only among S-101 cells", () => {
+  const s57 = path.join(dir, "US5ODCX1", "US5ODCX1.000");
+  fs.mkdirSync(path.dirname(s57));
+  fs.writeFileSync(s57, "");
+  expect(isOdcS101Cell(s57)).toBe(false);
+  expect(scanCellSources(dir).sources).toEqual([s57]);
+});
+
+it("reads one copy of a cell both in the cells directory and offered, the newer", () => {
+  const store = cell("store/101FR00ABCDEF.000", dataset("101FR00ABCDEF", 10, "1.0"));
+  const offered = cell("offer/101FR00ABCDEF.000", dataset("101FR00ABCDEF", 10, "2.0"));
+  expect(cellSources(path.join(dir, "store"), [offered])).toEqual([offered]);
+  expect(cellSources(path.join(dir, "offer"), [store])).toEqual([offered]);
+});
+
+it("parses a cell from the files a build read, though they change after", async () => {
+  const file = cell("101FR00ABCDEF.000", dataset("101FR00ABCDEF", 10, "1.0"));
+  const read = captureS101(file);
+  cell("101FR00ABCDEF.000", dataset("101FR00ABCDEF", 10, "2.0"));
+  const parsed = new ParsedCells(0);
+  expect(parsed.cell({ dir: file, ref: 0, s101: read }).info.edition).toBe(1);
+  expect((await readCell(file, 0)).info.edition).toBe(2);
+});
+
+it("marks the catalogue entries of offered cells", async () => {
+  const store = cell("101FR00STORE1.000", dataset("101FR00STORE1", 10));
+  const offered = cell("101FR00OFFER1.000", dataset("101FR00OFFER1", 10.2));
+  const job = { dirs: [store, offered], offered: [offered], leafZoom: 14, threads: 1 };
+  const r = await runBuild({ ...job, indexDir: path.join(dir, "index") });
+  expect(r.index.catalogue.cells.map((c) => [c.name, c.offered])).toEqual([
+    ["101FR00STORE1", undefined],
+    ["101FR00OFFER1", true]
+  ]);
 });
 
 it("leaves Open Data Charts S-101 cells to Charts Provider's offer", () => {

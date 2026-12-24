@@ -6,7 +6,8 @@ import { readCellDirectory, readCellInfo } from "./cell-reader";
 import type { CellInfo } from "./cells";
 import { usageBandFromName } from "./cells";
 import { baseVersion, dsidVersion, encFiles, encStamp, isIso8211, readEncCell } from "./enc-wasm";
-import { isOdcS101Cell, isS101File, readS101Cell, s101VersionRank } from "./s101-cell";
+import { isOdcS101Cell, isS101File, readS101Cell } from "./s101-cell";
+import { s101VersionRank } from "./s101-files";
 
 /**
  * Where a cell is read from: an S-57 base cell (`.000`, its updates beside
@@ -253,4 +254,30 @@ export function scanCellSources(cellsDir: string | undefined): CellScan {
     return real === undefined || !holds(real);
   });
   return scan;
+}
+
+/**
+ * `sources` with one copy of each cell name, the newer edition or update where two copies
+ * meet (the first on a tie), in the order of the copies kept: a cell in the cells directory
+ * and the same cell in Charts Provider's offer are one cell.
+ */
+export function newestByName(sources: readonly string[]): string[] {
+  const kept = new Map<string, { at: number; rank?: number }>();
+  const out: string[] = [];
+  for (const source of sources) {
+    const name = sourceName(source);
+    const was = kept.get(name);
+    if (!was) {
+      kept.set(name, { at: out.length });
+      out.push(source);
+      continue;
+    }
+    was.rank ??= cellVersionRank(out[was.at] as string);
+    const rank = cellVersionRank(source);
+    if (rank > was.rank) {
+      out[was.at] = source;
+      was.rank = rank;
+    }
+  }
+  return out;
 }

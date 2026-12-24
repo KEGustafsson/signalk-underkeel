@@ -2,7 +2,7 @@ import fs from "fs";
 import { isMainThread } from "worker_threads";
 import type { WfsConfig } from "./config";
 import { isOdcS101Cell } from "./ingest/s101-cell";
-import { cellSources, savedCatalogue, sourceKeys, storeCellsMissing } from "./index-loader";
+import { cellInputs, savedCatalogue, sourceKeys, storeCellsMissing } from "./index-loader";
 import type { EncReader } from "./ingest/enc-read-process";
 import type { OdcCellJob, OdcCounts } from "./ingest/odc";
 import { writeOdcCell } from "./ingest/odc";
@@ -128,18 +128,18 @@ export interface WfsReply extends BuildReply {
  * NOAA cells took 31–47 ms (x86), so the refresh does it, not the event loop.
  */
 export function refreshCells(job: WfsJob): string[] {
-  const offered = job.s101Cells ?? [];
-  const cells = cellSources(job.cellsDir, offered);
-  const store = cells.slice(0, cells.length - offered.length);
+  const { store, cells } = cellInputs(job.cellsDir, job.s101Cells);
   if (job.cellsDir === undefined || store.length > 0) {
     return cells;
   }
   // Open Data Charts S-101 cells are advisory: they never stand in for the charts away.
-  const charted = offered.some((f) => !isOdcS101Cell(f));
-  // With no index in use, or one of WFS depths alone, the saved catalogue still tells.
+  const charted = cells.some((f) => !isOdcS101Cell(f));
+  // With no index in use, or one of WFS depths alone, the saved catalogue still tells; one
+  // that cannot be read tells nothing, and the index in use is kept.
+  const saved = savedCatalogue(job.build.indexDir);
   if (
-    (job.cellsRequired && !charted) ||
-    storeCellsMissing(job.cellsDir, store, offered, savedCatalogue(job.build.indexDir))
+    (job.cellsRequired && (!charted || saved === "unreadable")) ||
+    (saved !== "unreadable" && storeCellsMissing(job.cellsDir, store, saved))
   ) {
     throw new Error(`no S-57 cell found in ${job.cellsDir}`);
   }
@@ -151,7 +151,12 @@ export function refreshCells(job: WfsJob): string[] {
  * stamp as it is now, so a cell downloaded for the first time is recorded by its edition.
  */
 export function refreshBuild(job: WfsJob, cells: string[]): BuildJob {
-  const { changed, ...build } = { ...job.build, dirs: [...cells, ...job.build.dirs] };
+  const offered = cells.filter((c) => job.s101Cells?.includes(c));
+  const { changed, ...build } = {
+    ...job.build,
+    dirs: [...cells, ...job.build.dirs],
+    ...(offered.length > 0 && { offered })
+  };
   if (job.box) {
     return { ...build, box: { bbox: job.box, sources: sourceKeys(build.dirs) } };
   }

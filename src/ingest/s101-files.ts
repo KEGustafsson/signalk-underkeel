@@ -1,0 +1,57 @@
+import fs from "fs";
+import type { S101Dataset } from "@dirkwa/s-100/s101";
+import { encFiles, encStamp, sharedLayers } from "./enc-wasm";
+
+/** S-101 cells' files, read with `@dirkwa/s-100`. */
+
+export type S101Module = typeof import("@dirkwa/s-100/s101");
+export type GeometryModule = typeof import("@dirkwa/s-100/geometry");
+
+/**
+ * `@dirkwa/s-100` is an ES module, which Node's `require()` loads from 22.12 on. It is loaded at
+ * the first S-101 cell read, so on an older Node the plugin still starts and refuses S-101
+ * cells alone, with the reason.
+ */
+let s100: { s101: S101Module; geometry: GeometryModule } | undefined;
+export const s100Lib = (): { s101: S101Module; geometry: GeometryModule } =>
+  (s100 ??= {
+    s101: require("@dirkwa/s-100/s101") as S101Module,
+    geometry: require("@dirkwa/s-100/geometry") as GeometryModule
+  });
+
+/** An S-101 cell's files as read once: their stamp, then the base cell's bytes and its updates'. */
+export interface S101Capture {
+  files: string;
+  bytes: Uint8Array[];
+}
+
+/**
+ * The files of the S-101 cell at `file`, read once for every phase of a build, in memory the
+ * build's threads share. Stamped before the read, so a stamp never records an update the read
+ * did not see.
+ */
+export function captureS101(file: string): S101Capture {
+  const files = encStamp(file);
+  const parts = new Map(encFiles(file).map((f, i) => [String(i), fs.readFileSync(f)]));
+  return { files, bytes: Object.values(sharedLayers(parts)) };
+}
+
+export function s101Dataset(bytes: readonly Uint8Array[]): S101Dataset {
+  const [base, ...updates] = bytes;
+  return s100Lib().s101.readS101(base as Uint8Array, updates);
+}
+
+export function readS101Dataset(file: string): S101Dataset {
+  return s101Dataset(encFiles(file).map((f) => new Uint8Array(fs.readFileSync(f))));
+}
+
+/** The edition and update of the S-101 cell at `file` as one comparable number. */
+export function s101VersionRank(file: string): number {
+  try {
+    const ds = readS101Dataset(file);
+    const [edition, update] = ds.edition.split(".").map(Number);
+    return ds.cancelled ? -1 : (edition ?? 0) * 100_000 + (update ?? ds.updates);
+  } catch {
+    return -1;
+  }
+}

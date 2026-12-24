@@ -1,12 +1,12 @@
 import { append, minOf } from "../foundation/arrays";
-import fs from "fs";
 import path from "path";
 import type { AttrNode, InfoAssoc, S101Dataset, SpatialRef } from "@dirkwa/s-100/s101";
 import type { ReadCell } from "./cell-reader";
 import { cellLayers, readCellLayers } from "./cell-reader";
 import { usageBandFromScale } from "./cells";
-import { encFiles, encStamp } from "./enc-wasm";
 import { ODC_SOURCE } from "./odc";
+import type { GeometryModule, S101Capture } from "./s101-files";
+import { captureS101, readS101Dataset, s100Lib, s101Dataset } from "./s101-files";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
 import { POSITION_LAYER } from "./s57-geojson";
 import type { Bbox } from "./wfs-fetch";
@@ -19,21 +19,6 @@ import type { Bbox } from "./wfs-fetch";
  *
  * S-101 (Edition 2.1.0 feature catalogue) has no swept area: SWPARE has nothing to be read from.
  */
-
-type S101Module = typeof import("@dirkwa/s-100/s101");
-type GeometryModule = typeof import("@dirkwa/s-100/geometry");
-
-/**
- * `@dirkwa/s-100` is an ES module, which Node's `require()` loads from 22.12 on. It is loaded at
- * the first S-101 cell read, so on an older Node the plugin still starts and refuses S-101
- * cells alone, with the reason.
- */
-let s100: { s101: S101Module; geometry: GeometryModule } | undefined;
-const s100Lib = (): { s101: S101Module; geometry: GeometryModule } =>
-  (s100 ??= {
-    s101: require("@dirkwa/s-100/s101") as S101Module,
-    geometry: require("@dirkwa/s-100/geometry") as GeometryModule
-  });
 
 const lineCoords: GeometryModule["lineCoords"] = (ds, ref) =>
   s100Lib().geometry.lineCoords(ds, ref);
@@ -431,28 +416,13 @@ export function s101Layers(ds: S101Dataset): ReturnType<typeof cellLayers> {
   );
 }
 
-/** The base cell at `file` with its updates beside it applied. */
-export function readS101Dataset(file: string): S101Dataset {
-  const [base, ...updates] = encFiles(file).map((f) => new Uint8Array(fs.readFileSync(f)));
-  return s100Lib().s101.readS101(base as Uint8Array, updates);
-}
-
-/** The edition and update of the S-101 cell at `file` as one comparable number. */
-export function s101VersionRank(file: string): number {
-  try {
-    const ds = readS101Dataset(file);
-    const [edition, update] = ds.edition.split(".").map(Number);
-    return ds.cancelled ? -1 : (edition ?? 0) * 100_000 + (update ?? ds.updates);
-  } catch {
-    return -1;
-  }
-}
-
-/** The S-101 cell at `file`, parsed as an S-57 cell's layers are. */
-export function readS101Cell(file: string, cellRef: number): ReadCell {
-  // Stamped before the read, so a stamp never records an update the read did not see.
-  const files = encStamp(file);
-  const ds = readS101Dataset(file);
+/** The S-101 cell at `file`, parsed as an S-57 cell's layers are, from `capture` when given. */
+export function readS101Cell(
+  file: string,
+  cellRef: number,
+  { files, bytes }: S101Capture = captureS101(file)
+): ReadCell {
+  const ds = s101Dataset(bytes);
   const name = path.basename(file, path.extname(file));
   const band = bandOf(ds);
   if (band === undefined) {
@@ -494,4 +464,4 @@ export function s101Bounds(file: string): Bbox | undefined {
 
 /** Whether the S-101 cell at `file` is an Open Data Charts cell, by its producer code. */
 export const isOdcS101Cell = (file: string): boolean =>
-  producerOf(path.basename(file)) === ODC_S101_PRODUCER;
+  isS101File(file) && producerOf(path.basename(file)) === ODC_S101_PRODUCER;
