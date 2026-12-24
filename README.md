@@ -79,8 +79,9 @@ that is not released yet, run `npm install` and then `npm pack` in a clone of th
 file's path then installs in the server's configuration directory.
 
 Restart the server, then enable **Under-Keel Awareness** under _Server → Plugin Config_ in the
-Signal K admin UI. Its one runtime dependency is gdal3.js (about 40 MB), which reads the S-57
-cells.
+Signal K admin UI. Its runtime dependencies are gdal3.js (about 40 MB), which reads the S-57
+cells, and `@dirkwa/s-100` (about 28 MB installed, most of it WebAssembly the plugin does not
+load), which reads the S-101 cells.
 
 **Victron Venus OS (Cerbo GX).** `package.json` asks for Node.js 22 or newer (`engines`), and CI
 tests Node 22 and 24 only. Venus OS runs Signal K on the Node.js it ships, and this repository
@@ -104,6 +105,13 @@ exchange set or an Inland ENC download goes in by converting it there. The plugi
 cells directory of its own. The pulldown marks a provider that is not running and says what
 it shares now. When the charts provider writes new editions or updates of those cells, the
 plugin restarts itself and rebuilds the index from them.
+
+S-101 cells are read too: an S-101 cell in the ENC store, and the S-101 cells the charts
+provider serves (2.37.0 or later), from its exchange sets and its Open Data Charts (S-100)
+sets. Each is read in place with `@dirkwa/s-100`, its updates applied, and ranks by its band
+as an S-57 cell does. Open Data Charts S-101 cells are read only with **Open Data Charts
+depths** on, and are advisory as those depths are (below). When the charts provider's S-101 cells change,
+the plugin restarts itself and rebuilds the index from them.
 
 Each new index box asks the charts provider for the ENC cells of its area. With its
 **Download the ENC cells around the vessel** on, it downloads the free ENC cells there into its
