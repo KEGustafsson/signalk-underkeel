@@ -462,6 +462,34 @@ describe("a planning build and its record", () => {
   });
 });
 
+describe("a planning index's record", () => {
+  test("is not saved when a cell is put back after the build read its replacement", async () => {
+    const cells = path.join(dir, "cells");
+    fs.cpSync(CELLS, cells, { recursive: true });
+    const file = path.join(cells, "FI5SYNTH.000");
+    const was = new Date(NOW);
+    fs.utimesSync(file, was, was);
+    const c = counting();
+    const putBack: WfsRefresher = async (job, signal, progress) => {
+      const later = new Date(NOW + 60_000);
+      fs.utimesSync(file, later, later);
+      const r = await c.refresh(job, signal, progress);
+      fs.utimesSync(file, was, was);
+      return r;
+    };
+    const job = () => ({
+      config: { radiusKm: 10 },
+      cellsDir: cells,
+      index: () => undefined,
+      leafZoom: 16
+    });
+    const b = boxes(putBack, { job });
+    expect((await b.prepare(REGION, NEVER)).ok).toBe(true);
+    expect(readHold(path.join(dir, "planning-index"))).toBeUndefined();
+    b.stop();
+  });
+});
+
 describe("prepare with held", () => {
   test("gives what is held or saved, and starts no build: 404 with neither", async () => {
     const c = counting();

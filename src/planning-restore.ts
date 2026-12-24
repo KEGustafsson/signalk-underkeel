@@ -220,7 +220,7 @@ export function recordHold(
   // The stamp recorded and the change check from one read, after the commit: a cell changed
   // after it is in neither, and the record then does not match the cells when next read.
   const { stamp, cells } = stampsNow({ ...d, scanned: undefined }, held.bbox);
-  if (stamp === undefined || read === undefined || cells !== read) {
+  if (stamp === undefined || read === undefined || cells !== read || !builtFrom(d, cells)) {
     return;
   }
   const parts = held.parts?.map((p): Bbox => [p[0], p[1], p[2], p[3]]);
@@ -231,6 +231,16 @@ export function recordHold(
     builtAt: now,
     stamp
   });
+}
+
+/**
+ * Whether the index committed in `d.indexDir` was built from the chart cells `cells` names: its
+ * box records the cells as the build read them, which a cell put back between the build and the
+ * record would make differ.
+ */
+function builtFrom(d: HoldInputs, cells: string): boolean {
+  const built = new Set(readBox(d.indexDir)?.sources);
+  return (JSON.parse(cells) as string[]).every((key) => built.has(key));
 }
 
 const sameBbox = (a: Bbox, b: Bbox): boolean => a.every((v, i) => v === b[i]);
