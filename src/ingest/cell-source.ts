@@ -131,10 +131,13 @@ export function cellVersionRank(file: string): number {
  * Data Charts S-101 cells come only from the offer, which keeps to their setting.
  */
 function scanned(name: string): "cell" | "unreadable" | undefined {
+  if (isOdcS101Cell(name)) {
+    return undefined;
+  }
   if (isS101File(name) && !s101Readable()) {
     return "unreadable";
   }
-  return isCellFile(name) && !isOdcS101Cell(name) ? "cell" : undefined;
+  return isCellFile(name) ? "cell" : undefined;
 }
 
 export interface CellScan {

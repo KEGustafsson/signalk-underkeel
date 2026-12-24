@@ -112,13 +112,17 @@ function skippedNote(cellsDir: string | undefined, scan: CellScan): string[] {
           `skipped ${scan.skipped.join(", ")} in ${where}: ` +
             "no S-57 cell (.000) in it, a dangling link, or a cell name met twice"
         ]),
-    ...(scan.unreadable === undefined
-      ? []
-      : [
-          `left out the S-101 cells ${scan.unreadable.join(", ")} in ${where}: ` +
-            `they need Node 22.12 or newer (this is ${process.version})`
-        ])
+    ...unreadableNote(where, scan)
   ];
+}
+
+function unreadableNote(where: string, scan: CellScan): string[] {
+  return scan.unreadable === undefined
+    ? []
+    : [
+        `left out the S-101 cells ${scan.unreadable.join(", ")} in ${where}: ` +
+          `they need Node 22.12 or newer (this is ${process.version})`
+      ];
 }
 
 /** Several notes become one reason; a failure reason comes first. */
@@ -239,8 +243,9 @@ function scanCells(
     return { away: `${cellsDir} not found` };
   }
   const scan = scanCellSources(cellsDir);
+  const where = cellsDir ?? "the charts provider's ENC";
   return storeCellsMissing(cellsDir, scan.sources, saved)
-    ? { away: `no S-57 cell found in ${cellsDir ?? "the charts provider's ENC"}` }
+    ? { away: [`no S-57 cell found in ${where}`, ...unreadableNote(where, scan)].join("; ") }
     : { scan };
 }
 
