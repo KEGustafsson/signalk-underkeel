@@ -6,7 +6,7 @@ import { isMainThread, parentPort, Worker, workerData } from "worker_threads";
 import { exitWithParent, sendToParent } from "../foundation/child-process";
 import { usableMemory } from "../foundation/memory";
 import { cachedReader, LayerCache } from "../ingest/cell-cache";
-import { isEncFile, sourceIdentity } from "../ingest/cell-source";
+import { isEncFile, s101Identity, sourceIdentity } from "../ingest/cell-source";
 import type { EncReader } from "../ingest/enc-read-process";
 import { readInChild, readInProcess } from "../ingest/enc-read-process";
 import type { CellReach } from "./build-items";
@@ -110,6 +110,12 @@ export interface BuiltIndex extends ChartIndex {
   tiles?: { ids: string[]; digests: TileDigest[] };
 }
 
+/** The identity of the S-101 cell at `dir` by the files `reads` read; undefined for any other. */
+function readIdentity(reads: EncReads, dir: string): string | undefined {
+  const files = reads.stampOf(dir);
+  return files === undefined ? undefined : s101Identity(dir, files);
+}
+
 /**
  * The chart index of `job.dirs`, the pyramid built region by region through `run`, the S-57
  * cells read through `reader` unless the cache in `job.cacheDir` holds them.
@@ -150,12 +156,14 @@ async function buildRegions(
       ? savedBoxIndex(job.indexDir, job.dirs, job.leafZoom)
       : undefined;
   const s = await survey(job, saved, reads, ids);
+  // An S-101 cell is identified by the files the survey read, which the regions parse.
+  const read = ids && job.dirs.map((dir, i) => readIdentity(reads, dir) ?? (ids[i] as string));
   const range = clipRange(
     cellsRootRange(s.reaches, minZoom),
     within && tileRange(minZoom, buildArea(within))
   );
   const roots = range ? rootRegions(range) : [];
-  const box = within && ids ? { box: within, ids } : undefined;
+  const box = within && read ? { box: within, ids: read } : undefined;
   const { copies, digests, regions } = reusePlan(saved, { ...s, box }, roots);
   const reaching = roots.map((region, k) =>
     copies.has(k) ? [] : cellsReaching(region, minZoom, s.reaches)
@@ -170,7 +178,7 @@ async function buildRegions(
       const refs = [...new Set(ks.flatMap((k) => reaching[k] ?? []))];
       const at = new Map(refs.map((ref, i) => [ref, i]));
       const results = await run({
-        cells: refs.map((ref) => reads.source(job.dirs[ref] as string, ref, ids?.[ref])),
+        cells: refs.map((ref) => reads.source(job.dirs[ref] as string, ref, read?.[ref])),
         regions: ks.map((k) => {
           const saved = regions.get(k);
           return {
@@ -212,7 +220,7 @@ async function buildRegions(
     reaches: s.reaches,
     cols,
     roots: { built: roots.length - copies.size, copied: copies.size, nodesCopied },
-    ...(ids ? { tiles: { ids, digests } } : {})
+    ...(read ? { tiles: { ids: read, digests } } : {})
   };
 }
 

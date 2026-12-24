@@ -18,6 +18,8 @@ import { runBuild } from "../../src/spatial/build-worker";
 import type { SavedIndex } from "../../src/spatial/build-reuse";
 import { EncReads, survey } from "../../src/spatial/build-survey";
 import { encStamp } from "../../src/ingest/enc-wasm";
+import * as cellSource from "../../src/ingest/cell-source";
+import { TILES_FILE } from "../../src/spatial/tile-reuse";
 import { boxCells } from "../../src/spatial/build-box";
 import { ParsedCells } from "../../src/spatial/parsed-cells";
 import { DatasetBuilder, square } from "../helpers/s101-dataset";
@@ -122,6 +124,23 @@ it("reads anew a kept S-101 cell whose files changed before the build read them"
   };
   expect(await surveyed(encStamp(file))).toEqual([]);
   expect(await surveyed("an older stamp")).toEqual([0]);
+});
+
+it("records a box's S-101 cells by the files the build read", async () => {
+  const file = cell("101FR00ABCDEF.000", dataset("101FR00ABCDEF", 10));
+  // As if the cell changed between its identity and its read.
+  const stale = jest.spyOn(cellSource, "sourceIdentity").mockReturnValue("s101 an older read");
+  try {
+    const box = { bbox: [10, 50, 10.1, 50.1] as [number, number, number, number], sources: [] };
+    const job = { dirs: [file], leafZoom: 14, threads: 1, box };
+    const r = await runBuild({ ...job, indexDir: path.join(dir, "index") });
+    const tiles = JSON.parse(fs.readFileSync(path.join(r.staging, TILES_FILE), "utf8")) as {
+      cells: string[];
+    };
+    expect(tiles.cells).toEqual([cellSource.s101Identity(file, encStamp(file))]);
+  } finally {
+    stale.mockRestore();
+  }
 });
 
 it("marks the catalogue entries of offered cells", async () => {

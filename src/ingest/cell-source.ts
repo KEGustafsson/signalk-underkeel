@@ -48,12 +48,15 @@ export function currentInfo(source: string): Partial<CellInfo> {
  * layers' bytes, since a directory's DSID stays when the Traficom WFS cell is downloaded
  * again. Two builds that record the same identity read the same features from the cell.
  */
+export const s101Identity = (source: string, files: string): string =>
+  `s101 ${sourceName(source)} ${files}`;
+
 export function sourceIdentity(source: string): string {
   if (isEncFile(source)) {
     return `s57 ${sourceName(source)} ${encStamp(source)}`;
   }
   if (isS101File(source)) {
-    return `s101 ${sourceName(source)} ${encStamp(source)}`;
+    return s101Identity(source, encStamp(source));
   }
   const hash = createHash("sha256");
   for (const file of fs
