@@ -8,7 +8,7 @@ import { CACHE_DIR } from "./ingest/cell-cache";
 import type { CellInfo } from "./ingest/cells";
 import { parseCatalogue } from "./ingest/cells";
 import type { CellScan } from "./ingest/cell-source";
-import { currentInfo, readCell, scanCellSources } from "./ingest/cell-source";
+import { currentInfo, readCell, scanCellSources, sourceName } from "./ingest/cell-source";
 import { isAdvisorySource, isOwnCell, keptStamps } from "./ingest/advisory";
 import { readBox } from "./spatial/build-box";
 import type { BuildBox } from "./spatial/build-box";
@@ -111,6 +111,24 @@ export function cellsMissing(
     Boolean(cellsDir) &&
     found.length === 0 &&
     (cells?.some((c) => !isAdvisorySource(c.source)) ?? false)
+  );
+}
+
+/**
+ * `cellsMissing` for the ENC store alone: whether its cells `found` leave out the saved cells
+ * that came from it, those not among the S-101 cells `offered` from elsewhere.
+ */
+export function storeCellsMissing(
+  cellsDir: string | undefined,
+  found: readonly string[],
+  offered: readonly string[],
+  saved: readonly Pick<CellInfo, "name" | "source">[] | undefined
+): boolean {
+  const elsewhere = new Set(offered.map(sourceName));
+  return cellsMissing(
+    cellsDir,
+    found,
+    saved?.filter((c) => !elsewhere.has(c.name))
   );
 }
 
@@ -251,7 +269,7 @@ function scanCells(
     return { away: `${cellsDir} not found` };
   }
   const scan = scanCellSources(cellsDir);
-  return cellsMissing(cellsDir, [...scan.sources, ...s101Cells], saved)
+  return storeCellsMissing(cellsDir, scan.sources, s101Cells, saved)
     ? { away: `no S-57 cell found in ${cellsDir ?? "the charts provider's ENC"}` }
     : { scan };
 }

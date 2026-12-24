@@ -1,7 +1,8 @@
 import fs from "fs";
 import { isMainThread } from "worker_threads";
 import type { WfsConfig } from "./config";
-import { cellSources, cellsMissing, savedCatalogue, sourceKeys } from "./index-loader";
+import { isOdcS101Cell } from "./ingest/s101-cell";
+import { cellSources, savedCatalogue, sourceKeys, storeCellsMissing } from "./index-loader";
 import type { EncReader } from "./ingest/enc-read-process";
 import type { OdcCellJob, OdcCounts } from "./ingest/odc";
 import { writeOdcCell } from "./ingest/odc";
@@ -127,12 +128,19 @@ export interface WfsReply extends BuildReply {
  * NOAA cells took 31–47 ms (x86), so the refresh does it, not the event loop.
  */
 export function refreshCells(job: WfsJob): string[] {
-  const cells = cellSources(job.cellsDir, job.s101Cells);
-  if (job.cellsDir === undefined || cells.length > 0) {
+  const offered = job.s101Cells ?? [];
+  const cells = cellSources(job.cellsDir, offered);
+  const store = cells.slice(0, cells.length - offered.length);
+  if (job.cellsDir === undefined || store.length > 0) {
     return cells;
   }
+  // Open Data Charts S-101 cells are advisory: they never stand in for the charts away.
+  const charted = offered.some((f) => !isOdcS101Cell(f));
   // With no index in use, or one of WFS depths alone, the saved catalogue still tells.
-  if (job.cellsRequired || cellsMissing(job.cellsDir, cells, savedCatalogue(job.build.indexDir))) {
+  if (
+    (job.cellsRequired && !charted) ||
+    storeCellsMissing(job.cellsDir, store, offered, savedCatalogue(job.build.indexDir))
+  ) {
     throw new Error(`no S-57 cell found in ${job.cellsDir}`);
   }
   return cells;
