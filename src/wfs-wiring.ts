@@ -308,6 +308,7 @@ export function startWfs(
     source: indexSource(w.config),
     area,
     cellsDir: w.config.cellsDir,
+    ...(w.config.s101Cells && { s101Cells: w.config.s101Cells }),
     inBox: w.config.boxRadiusKm > 0,
     index: () => w.state.load?.index,
     // The build process fetches with its own global fetch; an injected builder, as in the tests,
@@ -380,6 +381,7 @@ export function startPlanningBoxes(
     job: () => ({
       config,
       cellsDir: w.config.cellsDir,
+      ...(w.config.s101Cells && { s101Cells: w.config.s101Cells }),
       index: () => w.state.load?.index,
       leafZoom: w.config.leafZoom,
       cacheDir: cellCacheDir(data),

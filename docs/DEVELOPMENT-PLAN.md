@@ -556,6 +556,38 @@ cells drop out as a smaller scale does, and the tile carries no `NOT_FOR_NAVIGAT
 only advisory cells cover, they share the lowest rank: all of them count and the shallowest
 depth wins. Cell names, `CellInfo.band` and the 1–6 check stay as they are.
 
+**S-101 cells (decision, 2026-12-24, issue #134).** S-101 cells are read beside S-57 cells
+(`ingest/s101-cell.ts`): a `.000` base cell named `101` plus a producer code and longer than an
+S-57 name, its updates beside it, read with `@dirkwa/s-100` and handed to the cell reader as the
+S-57 layers it parses. Each feature type the index or the rule checks use is read under its
+S-57 object class, the alias the IHO S-101 Feature Catalogue (Edition 2.1.0) gives it, with
+its attributes under their S-57 acronyms (`DRVAL1`, `DRVAL2`, `VALSOU`, `WATLEV`, `CATZOC`,
+`POSACC`, `SOUACC`, `VERDAT`, `RESTRN`, `ORIENT`, `TRAFIC`, `VERCLR`, `VERCCL`, `VERCOP`,
+`VERCSA`, `OBJNAM`); a bridge's clearances are on its spans (`SpanFixed`, `SpanOpening`).
+`DataCoverage` is `M_COVR`, `QualityOfBathymetricData` `M_QUAL` (unassessed data with no zone
+of confidence reads as CATZOC 6), and `SoundingDatum` and `VerticalDatumOfData` are `M_SDAT`
+and `M_VDAT`: the datum most of them state is the cell's, and an area on another is a datum
+area, as in S-57. A spatial record whose `SpatialQuality` states a horizontal measurement
+quality or an uncertainty is in the `QUAPOS` layer with `QUAPOS` and `POSACC`. S-101 states
+depths and heights in metres. A cell's band comes from the smallest optimum display scale of its
+data coverage by the IHO ranges above; that scale is its compilation scale. An Open Data
+Charts cell (producer code `ODCX`) is advisory, as the Open Data Charts S-57 cell is, and has
+no compilation scale; any other S-101 cell is an ENC cell and ranks by its band. S-101 has no
+swept area, so `SWPARE` comes only from S-57. Charts Provider offers its S-101 cells as the
+`chartsProviderS100` PropertyValue (2.37.0 or later); they are read while it is the chart
+source, Open Data Charts cells among them only with Open Data Charts depths on, and a change
+of them restarts the plugin as a change of the ENC store does. A cell both in the store and
+offered is read once, the newer edition or update. An offered cell's catalogue entry says so
+(`offered`), so the missing-store guard asks the store only for the cells read from it, and
+while the index in use holds cells read from the store, offered cells never stand in for it. A build
+settles on its S-101 cells once, at its start (`spatial/build-inputs.ts`): each cell and the other
+copies of it are read while their files hold still, the newest copy by the bytes read is kept, and
+the box is recorded with that read, so every phase parses the same generation. A box build reads
+only the cells that reach its box; the others are stamped. The build is handed over only while
+none of those copies changed since; otherwise it is built again, up to three times. A planning
+box is read back later only while its committed box records the cells as they are now. `@dirkwa/s-100` 1.6 declares Node 22.18 or newer, and it is an ES module that `require()` loads;
+on an older Node S-101 cells are left out, with the reason, and S-57 cells are read as before.
+
 **S-102 depth grids (decision, 2026-12-20, issue #130; not implemented).** Charts Provider lists
 an S-100 exchange set's S-102 datasets as a chart of type `S-102` (`<identifier>-s102`, its files
 listed at `<url>/datasets`), and `@dirkwa/s-100` reads one (`readS102`: grids of depth and

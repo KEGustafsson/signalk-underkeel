@@ -1,0 +1,314 @@
+import type { SpatialRef } from "@dirkwa/s-100/s101";
+import { readCellLayers } from "../../src/ingest/cell-reader";
+import { usageBandFromScale } from "../../src/ingest/cells";
+import { ODC_SOURCE } from "../../src/ingest/odc";
+import { POSITION_LAYER } from "../../src/ingest/s57-geojson";
+import { geometryOf, isOdcS101Cell, isS101File, s101Layers } from "../../src/ingest/s101-cell";
+import { DatasetBuilder, square } from "../helpers/s101-dataset";
+
+/**
+ * S-101 cells read as the S-57 layers the cell reader parses: the feature types, attributes
+ * and meta features the index and the rule checks use, under their S-57 names.
+ */
+
+const BOX: [number, number, number, number] = [10, 50, 10.1, 50.1];
+
+type Props = Record<string, unknown>;
+
+function layer(b: DatasetBuilder, name: string): { geometry: unknown; properties: Props }[] {
+  const fc = s101Layers(b.ds)(name);
+  return (fc?.features ?? []) as { geometry: unknown; properties: Props }[];
+}
+
+const props = (b: DatasetBuilder, name: string): Props[] => layer(b, name).map((f) => f.properties);
+
+describe("isS101File", () => {
+  it("takes an S-101 base cell by its dataset name", () => {
+    expect(isS101File("/c/101ODCXZ9-492-288.000")).toBe(true);
+    expect(isS101File("101FR00ABCDEF.000")).toBe(true);
+  });
+
+  it("leaves S-57 cells, short names and updates", () => {
+    expect(isS101File("US5WA11M.000")).toBe(false);
+    expect(isS101File("101AB12C.000")).toBe(false);
+    expect(isS101File("101ODCXZ9-492-288.001")).toBe(false);
+  });
+
+  it("knows an Open Data Charts cell by its producer code", () => {
+    expect(isOdcS101Cell("101ODCXZ12-3936-2304.000")).toBe(true);
+    expect(isOdcS101Cell("101FR00ABCDEF.000")).toBe(false);
+  });
+});
+
+describe("s101Layers", () => {
+  it("reads depths and hazards with their S-57 attributes", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    b.feature("DepthArea", { depthRangeMinimumValue: "2", depthRangeMaximumValue: "5" }, [
+      b.surface(square(10, 50, 0.01))
+    ]);
+    b.feature("DredgedArea", { depthRangeMinimumValue: "7.5" }, [
+      b.surface(square(10.02, 50, 0.01))
+    ]);
+    b.feature("Wreck", { valueOfSounding: "4.1", waterLevelEffect: "3" }, [b.point(10.05, 50.05)]);
+    b.feature("UnderwaterAwashRock", { valueOfSounding: "0.4", waterLevelEffect: "5" }, [
+      b.point(10.06, 50.05)
+    ]);
+    b.feature("Obstruction", { valueOfSounding: "1.2" }, [b.point(10.07, 50.05)]);
+    b.feature("Sounding", {}, [
+      b.soundings([
+        [10.01, 50.01, 3.2],
+        [10.02, 50.02, 4.5]
+      ])
+    ]);
+    expect(props(b, "DEPARE")).toEqual([{ DRVAL1: 2, DRVAL2: 5 }]);
+    expect(props(b, "DRGARE")).toEqual([{ DRVAL1: 7.5 }]);
+    expect(props(b, "WRECKS")).toEqual([{ VALSOU: 4.1, WATLEV: 3 }]);
+    expect(props(b, "UWTROC")).toEqual([{ VALSOU: 0.4, WATLEV: 5 }]);
+    expect(props(b, "OBSTRN")).toEqual([{ VALSOU: 1.2 }]);
+    expect(layer(b, "SOUNDG")[0]?.geometry).toEqual({
+      type: "MultiPoint",
+      coordinates: [
+        [10.01, 50.01, 3.2],
+        [10.02, 50.02, 4.5]
+      ]
+    });
+  });
+
+  it("reads the shoreline constructions, floating objects and unsurveyed areas", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    b.feature("ShorelineConstruction", { waterLevelEffect: "2" }, [
+      b.curve([
+        [10, 50],
+        [10.01, 50]
+      ])
+    ]);
+    b.feature("Pontoon", {}, [b.surface(square(10.01, 50.01, 0.001))]);
+    b.feature("FloatingDock", {}, [b.surface(square(10.02, 50.01, 0.001))]);
+    b.feature("Hulk", {}, [b.point(10.03, 50.01)]);
+    b.feature("UnsurveyedArea", {}, [b.surface(square(10.05, 50.05, 0.01))]);
+    expect(props(b, "SLCONS")).toEqual([{ WATLEV: 2 }]);
+    expect(layer(b, "PONTON")).toHaveLength(1);
+    expect(layer(b, "FLODOC")).toHaveLength(1);
+    expect(layer(b, "HULKES")).toHaveLength(1);
+    expect(layer(b, "UNSARE")).toHaveLength(1);
+  });
+
+  it("reads the zone of confidence of the bathymetric quality areas", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    b.feature(
+      "QualityOfBathymetricData",
+      {
+        zoneOfConfidence: {
+          categoryOfZoneOfConfidenceInData: "3",
+          horizontalPositionUncertainty: { uncertaintyFixed: "20" },
+          verticalUncertainty: { uncertaintyFixed: "1" }
+        }
+      },
+      [b.surface(square(10, 50, 0.1))]
+    );
+    expect(props(b, "M_QUAL")).toEqual([{ CATZOC: 3, POSACC: 20, SOUACC: 1 }]);
+  });
+
+  it("reads unassessed bathymetry without a zone of confidence as zone U", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    b.feature("QualityOfBathymetricData", { dataAssessment: "3" }, [
+      b.surface(square(10, 50, 0.1))
+    ]);
+    b.feature("QualityOfBathymetricData", { dataAssessment: "1" }, [
+      b.surface(square(10, 50, 0.1))
+    ]);
+    expect(props(b, "M_QUAL")).toEqual([{ CATZOC: 6 }, {}]);
+  });
+
+  it("reads routeing and the rules' objects with their S-57 attributes and names", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    const line: [number, number][] = [
+      [10, 50],
+      [10.05, 50.05]
+    ];
+    b.feature(
+      "RecommendedTrack",
+      { trafficFlow: "4", depthRangeMinimumValue: "6", orientationValue: "45" },
+      [b.curve(line)]
+    );
+    b.feature("NavigationLine", { orientation: { orientationValue: "225" } }, [b.curve(line)]);
+    b.feature("TrafficSeparationSchemeLanePart", { orientationValue: "90" }, [
+      b.surface(square(10, 50, 0.01))
+    ]);
+    b.feature("AnchorageArea", { restriction: ["1", "2"] }, [b.surface(square(10.02, 50, 0.01))]);
+    b.feature("RestrictedArea", { restriction: ["7", "14"], featureName: { name: "Zone A" } }, [
+      b.surface(square(10.04, 50, 0.01))
+    ]);
+    b.feature("SpanFixed", { verticalClearanceFixed: { verticalClearanceValue: "18.5" } }, [
+      b.curve(line)
+    ]);
+    b.feature(
+      "SpanOpening",
+      {
+        verticalClearanceClosed: { verticalClearanceValue: "4" },
+        verticalClearanceOpen: { verticalClearanceValue: "40" }
+      },
+      [b.curve(line)]
+    );
+    b.feature(
+      "CableOverhead",
+      {
+        verticalClearanceFixed: { verticalClearanceValue: "30" },
+        verticalClearanceSafe: {
+          verticalClearanceValue: "25",
+          datumDifferenceInformation: { verticalDatum: "16" }
+        }
+      },
+      [b.curve(line)]
+    );
+    expect(props(b, "RECTRC")).toEqual([{ TRAFIC: 4, DRVAL1: 6, ORIENT: 45 }]);
+    expect(props(b, "NAVLNE")).toEqual([{ ORIENT: 225 }]);
+    expect(props(b, "TSSLPT")).toEqual([{ ORIENT: 90 }]);
+    expect(props(b, "ACHARE")).toEqual([{ RESTRN: [1, 2] }]);
+    expect(props(b, "RESARE")).toEqual([{ RESTRN: [7, 14], OBJNAM: "Zone A" }]);
+    expect(props(b, "BRIDGE")).toEqual([{ VERCLR: 18.5 }, { VERCCL: 4, VERCOP: 40 }]);
+    expect(props(b, "CBLOHD")).toEqual([{ VERCLR: 30, VERCSA: 25, VERDAT: 16 }]);
+  });
+
+  it("gives the dataset's identification, datum and compilation scale as DSID", () => {
+    const b = new DatasetBuilder("101FR00ABCDEF", "3.2").meta(BOX, "22000", "12");
+    expect(props(b, "DSID")).toEqual([
+      {
+        DSID_DSNM: "101FR00ABCDEF.000",
+        DSID_EDTN: 3,
+        DSID_UPDN: 2,
+        DSPM_SDAT: 12,
+        DSPM_VDAT: 12,
+        DSPM_DUNI: 1,
+        DSPM_HUNI: 1,
+        DSPM_CSCL: 22000
+      }
+    ]);
+    expect(props(b, "M_SDAT")).toEqual([{ VERDAT: 12 }]);
+    expect(props(b, "M_COVR")).toEqual([{ CATCOV: 1 }]);
+  });
+
+  it("names an Open Data Charts cell's source and gives it no compilation scale", () => {
+    const b = new DatasetBuilder("101ODCXZ12-1-2").meta(BOX);
+    const [dsid] = props(b, "DSID");
+    expect(dsid?.UK_SOURCE).toBe(ODC_SOURCE);
+    expect(dsid).not.toHaveProperty("DSPM_CSCL");
+  });
+
+  it("gives the positional quality of the spatial records that state one", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    const approximate = b.info("SpatialQuality", { qualityOfHorizontalMeasurement: "4" });
+    const accuracy = b.info("SpatialQuality", {
+      spatialAccuracy: { horizontalPositionUncertainty: { uncertaintyFixed: "50" } }
+    });
+    b.feature("Coastline", {}, [
+      b.curve(
+        [
+          [10, 50],
+          [10.01, 50]
+        ],
+        [approximate]
+      )
+    ]);
+    b.feature("Hulk", {}, [b.point(10.02, 50.02, [accuracy])]);
+    const surveyed = b.info("SpatialQuality", { qualityOfHorizontalMeasurement: "1" });
+    const piece = (x: number): SpatialRef =>
+      b.curve([
+        [x, 50.03],
+        [x + 0.01, 50.03]
+      ]);
+    b.feature("Coastline", {}, [b.composite([piece(10), piece(10.01)], [surveyed])]);
+    b.feature("Obstruction", {}, [b.surface(square(10.05, 50.05, 0.001), [], [approximate])]);
+    expect(props(b, POSITION_LAYER)).toEqual([
+      { PRIM: "vector", POSACC: 50 },
+      { PRIM: "vector", QUAPOS: 4 },
+      { PRIM: "vector", QUAPOS: 1 },
+      { PRIM: "vector", QUAPOS: 4 }
+    ]);
+  });
+
+  it("leaves feature types it does not read and features without geometry", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    b.feature("LightAllAround", {}, [b.point(10, 50)]);
+    b.feature("DepthArea", { depthRangeMinimumValue: "1" }, []);
+    expect(s101Layers(b.ds)("LIGHTS")).toBeUndefined();
+    expect(layer(b, "DEPARE")).toEqual([]);
+  });
+});
+
+describe("geometryOf", () => {
+  it("gives a surface's holes with its exterior ring, and several surfaces as one", () => {
+    const b = new DatasetBuilder();
+    const holed = b.surface(square(0, 0, 10), [square(2, 2, 1)]);
+    const other = b.surface(square(20, 0, 1));
+    const one = geometryOf(b.ds, [holed]) as { type: string; coordinates: unknown[] };
+    expect(one.type).toBe("Polygon");
+    expect(one.coordinates).toHaveLength(2);
+    expect(geometryOf(b.ds, [holed, other])?.type).toBe("MultiPolygon");
+  });
+
+  it("gives curves as lines and a lone point as a point", () => {
+    const b = new DatasetBuilder();
+    const a = b.curve([
+      [0, 0],
+      [1, 1]
+    ]);
+    const c = b.curve([
+      [2, 2],
+      [3, 3]
+    ]);
+    expect(geometryOf(b.ds, [a])?.type).toBe("LineString");
+    expect(geometryOf(b.ds, [a, c])?.type).toBe("MultiLineString");
+    expect(geometryOf(b.ds, [b.point(1, 2)])).toEqual({ type: "Point", coordinates: [1, 2] });
+    expect(geometryOf(b.ds, [])).toBeNull();
+  });
+});
+
+describe("an S-101 cell parsed as a chart cell", () => {
+  function parsed(b: DatasetBuilder) {
+    const name = b.ds.name.replace(/\.000$/, "");
+    return readCellLayers(s101Layers(b.ds), name, 0, usageBandFromScale(22000), name);
+  }
+
+  it("takes its band from its display scale, its datum and its positional quality", () => {
+    const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX, "22000", "12");
+    const { info } = parsed(b);
+    expect(info.name).toBe("101FR00ABCDEF");
+    expect(info.band).toBe(usageBandFromScale(22000));
+    expect(info.verticalDatum).toBe(12);
+    expect(info.soundingDatum).toBe(12);
+    expect(info.positionQuality).toBe(true);
+    expect(info.source).toBeUndefined();
+  });
+
+  it("lists an area on another vertical datum as a datum area", () => {
+    const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX, "22000", "12");
+    b.feature("VerticalDatumOfData", { verticalDatum: "23" }, [b.surface(square(10, 50, 0.01))]);
+    b.feature("VerticalDatumOfData", { verticalDatum: "12" }, [b.surface(square(10.05, 50, 0.01))]);
+    expect(parsed(b).info.datumAreas).toEqual([23]);
+  });
+
+  it("reads an Open Data Charts cell's depths as advisory and an official cell's as not", () => {
+    const depth = (b: DatasetBuilder): DatasetBuilder => {
+      b.feature("DepthArea", { depthRangeMinimumValue: "2", depthRangeMaximumValue: "5" }, [
+        b.surface(square(10, 50, 0.01))
+      ]);
+      return b;
+    };
+    const odc = parsed(depth(new DatasetBuilder("101ODCXZ12-1-2").meta(BOX)));
+    const enc = parsed(depth(new DatasetBuilder("101FR00ABCDEF").meta(BOX)));
+    const area = (c: ReturnType<typeof parsed>) =>
+      c.features.find((f) => f.objectClass === "DEPARE");
+    expect(odc.info.source).toBe(ODC_SOURCE);
+    expect(area(odc)).toMatchObject({ advisory: true });
+    expect(area(enc)).not.toMatchObject({ advisory: true });
+  });
+
+  it("keeps an unsurveyed area unsurveyed", () => {
+    const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX);
+    b.feature("UnsurveyedArea", {}, [b.surface(square(10, 50, 0.01))]);
+    const unsurveyed = parsed(b).features.filter((f) => f.objectClass === "UNSARE");
+    expect(unsurveyed).toHaveLength(1);
+    expect(unsurveyed[0]).toMatchObject({ role: "unsurveyed" });
+  });
+});

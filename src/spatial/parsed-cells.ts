@@ -4,6 +4,8 @@ import type { ReadCell } from "../ingest/cell-reader";
 import { readCellDirectory } from "../ingest/cell-reader";
 import type { EncLayers } from "../ingest/enc-wasm";
 import { encCell } from "../ingest/enc-wasm";
+import { isS101File, readS101Cell } from "../ingest/s101-cell";
+import type { S101Capture } from "../ingest/s101-files";
 
 /**
  * Cells parsed from their layers, kept from one use to the next up to a budget of bytes. The
@@ -15,11 +17,16 @@ import { encCell } from "../ingest/enc-wasm";
 /** Heap held per byte of layers: 535 MB for the 281 MB of the 20 Waddenzee cells' layers. */
 const HEAP_PER_BYTE = 2;
 
-/** A cell to parse: an S-57 cell from its layers, a GeoJSON directory from its files. */
+/** GeoJSON layer bytes per byte of an S-101 cell's file. */
+const S101_LAYERS_PER_BYTE = 6;
+
+/** A cell to parse: an S-57 cell from its layers, an S-101 cell or a GeoJSON directory from its files. */
 export interface CellSource {
   dir: string;
   ref: number;
   layers?: EncLayers;
+  /** An S-101 cell's files as the build read them, so every phase parses the same ones. */
+  s101?: S101Capture;
   /** The cell's content (`sourceIdentity`), for the digests of a box build's tiles. */
   id?: string;
 }
@@ -29,6 +36,14 @@ function parsedBytes(c: CellSource): number {
   let bytes = 0;
   if (c.layers) {
     Object.values(c.layers).forEach((b) => (bytes += b.byteLength));
+  } else if (c.s101) {
+    c.s101.bytes.forEach((b) => (bytes += b.byteLength * S101_LAYERS_PER_BYTE));
+  } else if (isS101File(c.dir)) {
+    try {
+      bytes = fs.statSync(c.dir).size * S101_LAYERS_PER_BYTE;
+    } catch {
+      // Read by the parse, which reports the failure.
+    }
   } else {
     try {
       fs.readdirSync(c.dir).forEach((f) => (bytes += fs.statSync(path.join(c.dir, f)).size));
@@ -57,7 +72,11 @@ export class ParsedCells {
     if (kept) {
       return kept.cell;
     }
-    const cell = c.layers ? encCell(c.dir, c.layers, c.ref) : readCellDirectory(c.dir, c.ref);
+    const cell = c.layers
+      ? encCell(c.dir, c.layers, c.ref)
+      : isS101File(c.dir)
+        ? readS101Cell(c.dir, c.ref, c.s101)
+        : readCellDirectory(c.dir, c.ref);
     if (this.budget > 0) {
       const bytes = parsedBytes(c);
       this.held.set(key, { cell, bytes });

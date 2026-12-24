@@ -43,6 +43,13 @@ import {
   watchSharedCells,
   withSharedCells
 } from "./shared-enc";
+import {
+  s101Cells,
+  watchChartsProviderS100,
+  watchS101Cells,
+  withS101Cells
+} from "./charts-provider-s100";
+import { s101Readable } from "./ingest/s101-files";
 import { watchChartsProviderWfs } from "./charts-provider-wfs";
 import { watchChartTiles } from "./charts-provider-tiles";
 import { watchS104 } from "./s104-offer";
@@ -258,17 +265,49 @@ interface Wiring {
   build: IndexBuilder;
 }
 
+/**
+ * `configured` with the S-101 cells Charts Provider serves, followed until they change, which
+ * restarts the plugin to index them.
+ */
+function followS101Cells(
+  c: Wiring,
+  own: Disposables,
+  configured: PluginConfig,
+  restart: (() => void) | undefined
+): PluginConfig {
+  own.defer(watchChartsProviderS100(c.app));
+  if (s101Cells(true).length > 0 && !s101Readable()) {
+    c.app.error(`S-101 cells need Node 22.18 or newer (this is ${process.version}); left out`);
+    return configured;
+  }
+  const config = withS101Cells(configured);
+  if (config.chartsProviderEnc !== undefined) {
+    const odc = config.openDataCharts !== undefined;
+    own.defer(
+      watchS101Cells(config.s101Cells ?? [], odc, c.clock, () => {
+        if (restart) {
+          restart();
+        } else {
+          c.app.error("Charts Provider's S-101 cells changed; restart the plugin to index them");
+        }
+      })
+    );
+  }
+  return config;
+}
+
 /** Starts the plugin on `config`, each resource listed in `own` as it is made. */
 function begin(
   c: Wiring,
   own: Disposables,
-  config: PluginConfig,
+  configured: PluginConfig,
   options: object,
   restart: ((config: object) => void) | undefined
 ): void {
   const { app, clock, state, fetch, build } = c;
   own.defer(watchChartTiles(app));
   own.defer(watchChartsProviderWfs(app));
+  const config = followS101Cells(c, own, configured, restart && (() => restart(options)));
   own.defer(watchS104(app));
   const wfs = own.own(startBox({ app, clock, state, config, fetch, build, own }), (w) => w.stop());
   const planning = own.own(

@@ -38,6 +38,11 @@ export interface PluginConfig {
    * reads (`shared-enc.ts`).
    */
   chartsProviderEnc?: string;
+  /**
+   * S-101 base cells to build from beside `cellsDir`: those signalk-charts-provider-simple
+   * serves (`withS101Cells`). Not a setting.
+   */
+  s101Cells?: string[];
   /** Rebuild the index from the cells at start even when one exists. */
   rebuildIndex: boolean;
   /** Leaf zoom of the pyramid; z20 ≈ 19 m tiles at 60°N. */

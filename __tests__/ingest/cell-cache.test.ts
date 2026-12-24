@@ -252,4 +252,29 @@ describe("cell extents kept for the box", () => {
       spy.mockRestore();
     }
   });
+
+  test("a cell replaced while its extent was read reaches the box, and is read again", () => {
+    const dirs = cellSources(cells);
+    const bbox = boxAround(ROCK, 2);
+    const fi4 = dirs[0] as string;
+    const real = bounds.encBounds;
+    const spy = jest.spyOn(bounds, "encBounds").mockImplementation((f) => {
+      if (f !== fi4) {
+        return real(f);
+      }
+      // Moved on from its own time, so every read changes the stamp however close together.
+      const mtime = fs.statSync(fi4).mtimeMs + 20_000;
+      fs.utimesSync(fi4, new Date(), new Date(mtime));
+      return [170, -10, 171, -9];
+    });
+    try {
+      expect(boxCells(dirs, bbox)).toContain(fi4);
+      expect(boxCells(dirs, bbox, cacheDir)).toContain(fi4);
+      spy.mockClear();
+      boxCells(dirs, bbox, cacheDir);
+      expect(spy.mock.calls).toContainEqual([fi4]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

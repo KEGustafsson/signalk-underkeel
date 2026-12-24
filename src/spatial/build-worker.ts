@@ -6,13 +6,16 @@ import { isMainThread, parentPort, Worker, workerData } from "worker_threads";
 import { exitWithParent, sendToParent } from "../foundation/child-process";
 import { usableMemory } from "../foundation/memory";
 import { cachedReader, LayerCache } from "../ingest/cell-cache";
-import { isEncFile, sourceIdentity } from "../ingest/cell-source";
+import { isEncFile, s101Identity, sourceIdentity } from "../ingest/cell-source";
 import type { EncReader } from "../ingest/enc-read-process";
 import { readInChild, readInProcess } from "../ingest/enc-read-process";
 import type { CellReach } from "./build-items";
 import { buildArea, DEFAULT_BUILD } from "./build-items";
 import { reusePlan, savedBoxIndex, savedIndex, writeReach } from "./build-reuse";
 import { clipRange, EncReads, survey } from "./build-survey";
+import type { SettledInputs } from "./build-inputs";
+import { checkSettled, settleS101 } from "./build-inputs";
+import { InputsChanged } from "../ingest/s101-files";
 import type { ChartIndex } from "./chart-index";
 import { stageChartIndex } from "./chart-index";
 import { HazardIndex } from "./hazards";
@@ -56,6 +59,10 @@ export { runRegions } from "./region-jobs";
 export interface BuildJob {
   /** Cell sources in catalogue order: S-57 `.000` files, and the Traficom WFS cell's directory. */
   dirs: string[];
+  /** The `dirs` and `rivals` read from Charts Provider's offer, whose catalogue entries say so. */
+  offered?: string[];
+  /** Other copies of S-101 cells in `dirs`, ranked again as the build reads them. */
+  rivals?: string[];
   leafZoom: number;
   indexDir: string;
   /** Threads building roots; `defaultThreads()` when absent. */
@@ -108,6 +115,12 @@ export interface BuiltIndex extends ChartIndex {
   tiles?: { ids: string[]; digests: TileDigest[] };
 }
 
+/** The identity of the S-101 cell at `dir` by the files `reads` read; undefined for any other. */
+function readIdentity(reads: EncReads, dir: string): string | undefined {
+  const files = reads.stampOf(dir);
+  return files === undefined ? undefined : s101Identity(dir, files);
+}
+
 /**
  * The chart index of `job.dirs`, the pyramid built region by region through `run`, the S-57
  * cells read through `reader` unless the cache in `job.cacheDir` holds them.
@@ -116,17 +129,19 @@ export async function buildByRegion(
   whole: BuildJob,
   run: RegionRunner,
   reader: EncReader = readInProcess,
-  sharing: RegionSharing = { keepBytes: keptParsedBytes(whole.heapMb) }
+  sharing: RegionSharing = { keepBytes: keptParsedBytes(whole.heapMb) },
+  settled?: Pick<SettledInputs<BuildJob>, "captures" | "reached">
 ): Promise<BuiltIndex> {
   const { cacheDir } = whole;
   const cache =
     cacheDir === undefined ? undefined : LayerCache.open(cacheDir, whole.dirs.filter(isEncFile));
   try {
     const job = whole.box
-      ? { ...whole, dirs: boxCells(whole.dirs, whole.box.bbox, cacheDir) }
+      ? { ...whole, dirs: settled?.reached ?? boxCells(whole.dirs, whole.box.bbox, cacheDir) }
       : whole;
     const parsed = sharing.parsed ?? new ParsedCells(0);
-    const reads = new EncReads(cache ? cachedReader(reader, cache) : reader, parsed);
+    const cellReader = cache ? cachedReader(reader, cache) : reader;
+    const reads = new EncReads(cellReader, parsed, settled?.captures);
     return await buildRegions(job, run, reads, sharing);
   } finally {
     await cache?.flush();
@@ -148,12 +163,14 @@ async function buildRegions(
       ? savedBoxIndex(job.indexDir, job.dirs, job.leafZoom)
       : undefined;
   const s = await survey(job, saved, reads, ids);
+  // An S-101 cell is identified by the files the survey read, which the regions parse.
+  const read = ids && job.dirs.map((dir, i) => readIdentity(reads, dir) ?? (ids[i] as string));
   const range = clipRange(
     cellsRootRange(s.reaches, minZoom),
     within && tileRange(minZoom, buildArea(within))
   );
   const roots = range ? rootRegions(range) : [];
-  const box = within && ids ? { box: within, ids } : undefined;
+  const box = within && read ? { box: within, ids: read } : undefined;
   const { copies, digests, regions } = reusePlan(saved, { ...s, box }, roots);
   const reaching = roots.map((region, k) =>
     copies.has(k) ? [] : cellsReaching(region, minZoom, s.reaches)
@@ -168,7 +185,7 @@ async function buildRegions(
       const refs = [...new Set(ks.flatMap((k) => reaching[k] ?? []))];
       const at = new Map(refs.map((ref, i) => [ref, i]));
       const results = await run({
-        cells: refs.map((ref) => reads.source(job.dirs[ref] as string, ref, ids?.[ref])),
+        cells: refs.map((ref) => reads.source(job.dirs[ref] as string, ref, read?.[ref])),
         regions: ks.map((k) => {
           const saved = regions.get(k);
           return {
@@ -210,7 +227,7 @@ async function buildRegions(
     reaches: s.reaches,
     cols,
     roots: { built: roots.length - copies.size, copied: copies.size, nodesCopied },
-    ...(ids ? { tiles: { ids, digests } } : {})
+    ...(read ? { tiles: { ids: read, digests } } : {})
   };
 }
 
@@ -337,25 +354,50 @@ export async function runBuild(
   job: BuildJob,
   reader: EncReader = readInProcess
 ): Promise<{ staging: string; index: IndexParts }> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const { box, cacheDir } = job;
+      const inBox = box && ((dirs: string[]) => boxCells(dirs, box.bbox, cacheDir));
+      return await buildOnce(settleS101(job, inBox), reader);
+    } catch (err) {
+      if (!(err instanceof InputsChanged) || attempt >= BUILD_ATTEMPTS) {
+        throw err;
+      }
+      console.warn(`${err.message}; building again`);
+    }
+  }
+}
+
+/** Builds while S-101 cells change under it: a build ends only from inputs that held still. */
+const BUILD_ATTEMPTS = 3;
+
+async function buildOnce(
+  settled: SettledInputs<BuildJob>,
+  reader: EncReader
+): Promise<{ staging: string; index: IndexParts }> {
+  const { job } = settled;
   const threads = job.threads ?? defaultThreads();
   if (threads <= 1) {
     // The survey's parses are kept for the regions, which run on this thread.
     const parsed = new ParsedCells(keptParsedBytes(job.heapMb));
     const run: RegionRunner = (j) => Promise.resolve(runRegions(j, parsed));
     const sharing = { parsed, keepBytes: parsed.budget };
-    return stage(job, await buildByRegion(job, run, reader, sharing));
+    const built = await buildByRegion(job, run, reader, sharing, settled);
+    checkSettled(settled);
+    return stage(job, built);
   }
   const pool = regionPool(threads, __filename, job.heapMb);
   let built: BuiltIndex;
   try {
     // A column's roots share most of their cells: one thread parses them once.
     const sharing = { perColumn: true, threads, keepBytes: keptParsedBytes(job.heapMb, threads) };
-    built = await buildByRegion(job, pool.run, reader, sharing);
+    built = await buildByRegion(job, pool.run, reader, sharing, settled);
   } finally {
     // Threads still exiting when the index was posted held the main thread's handover back
     // 76–97 ms (32 cells at leaf zoom 20, x86); ended before the staging, 38–54 ms.
     pool.close();
   }
+  checkSettled(settled);
   return stage(job, built);
 }
 

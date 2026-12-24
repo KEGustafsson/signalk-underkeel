@@ -1,7 +1,8 @@
 import fs from "fs";
 import { isMainThread } from "worker_threads";
 import type { WfsConfig } from "./config";
-import { cellSources, cellsMissing, savedCatalogue, sourceKeys } from "./index-loader";
+import { isOdcS101Cell } from "./ingest/s101-cell";
+import { cellInputs, savedCatalogue, sourceKeys, storeCellsMissing } from "./index-loader";
 import type { EncReader } from "./ingest/enc-read-process";
 import type { OdcCellJob, OdcCounts } from "./ingest/odc";
 import { writeOdcCell } from "./ingest/odc";
@@ -28,8 +29,9 @@ export interface WfsJob {
   download?: Omit<WfsDownload, "fetch" | "signal" | "now"> & { now: string };
   /** The Open Data Charts tiles staged for the box, written as its cell before the build. */
   odc?: OdcCellJob;
-  /** The S-57 cells found under it are built ahead of `build.dirs`. */
+  /** The S-57 cells found under it, then `s101Cells`, are built ahead of `build.dirs`. */
   cellsDir?: string;
+  s101Cells?: string[];
   /**
    * Finding no S-57 cell in `cellsDir` fails the refresh and keeps the index in use: the
    * charts provider's store is away, as on a drive unmounted. Without it the refresh fails so
@@ -37,6 +39,8 @@ export interface WfsJob {
    * WFS depths alone, or none, a WFS download builds whatever ENC the provider has.
    */
   cellsRequired?: boolean;
+  /** The index in use holds charted cells read from `cellsDir`, which offered cells never replace. */
+  storeRequired?: boolean;
   /** Builds in this box (plan §4.2), not whole. */
   box?: Bbox;
   build: BuildJob;
@@ -49,11 +53,22 @@ export interface BoxJobDeps {
   config: WfsConfig | { radiusKm: number };
   inBox: boolean;
   cellsDir?: string;
+  /** S-101 cells built with the S-57 cells, after them (`PluginConfig.s101Cells`). */
+  s101Cells?: string[];
   index: () => ChartIndex | undefined;
   leafZoom: number;
   indexDir: string;
   cacheDir?: string;
   source?: string;
+}
+
+/**
+ * Whether the index in use holds charted cells, and charted cells read from the cells
+ * directory: an index of charted hazards is kept while its cells are away.
+ */
+function chartedUse(index: ChartIndex | undefined): { cells: boolean; storeRequired: boolean } {
+  const charted = index?.catalogue.cells.filter((c) => !isAdvisorySource(c.source)) ?? [];
+  return { cells: charted.length > 0, storeRequired: charted.some((c) => c.offered !== true) };
 }
 
 /**
@@ -69,10 +84,10 @@ export function refreshJob(
   parts?: readonly Bbox[],
   odc?: OdcCellJob
 ): WfsJob {
-  const { config, inBox, cellsDir } = deps;
+  const { config, inBox, cellsDir, s101Cells } = deps;
   const wfs = "url" in config ? config : undefined;
   // With advisory depths alone in use an empty cells directory loses nothing.
-  const cells = deps.index()?.catalogue.cells.some((c) => !isAdvisorySource(c.source));
+  const { cells, storeRequired } = chartedUse(deps.index());
   // Both cells are written again, so past a box neither keeps its saved roots.
   const dirs = [...(wfs ? [cellDir] : []), ...(odc ? [odc.dir] : [])];
   return {
@@ -87,10 +102,12 @@ export function refreshJob(
       linesUrl: wfsUrl(FTIA_WFS_URL, wfs.viaChartsProvider)
     },
     cellsDir,
+    ...(s101Cells && { s101Cells }),
     ...(odc && { odc }),
     // WFS and Open Data Charts depths are built whatever ENC the charts provider has, but an
     // index of charted hazards is kept while its cells are away, not replaced by depths alone.
-    cellsRequired: (!wfs && !odc) || cells === true,
+    cellsRequired: (!wfs && !odc) || cells,
+    ...(storeRequired && { storeRequired }),
     box: inBox ? bbox : undefined,
     build: {
       dirs,
@@ -119,27 +136,47 @@ export interface WfsReply extends BuildReply {
 }
 
 /**
- * The S-57 cells under `cellsDir`, found before the download. Scanning and stamping the 698
+ * The S-57 cells under `cellsDir` and the S-101 cells, found before the download. Scanning and stamping the 698
  * NOAA cells took 31–47 ms (x86), so the refresh does it, not the event loop.
  */
-export function refreshCells(job: WfsJob): string[] {
-  const cells = cellSources(job.cellsDir);
-  if (job.cellsDir === undefined || cells.length > 0) {
-    return cells;
+export function refreshCells(job: WfsJob): RefreshCells {
+  const { store, cells, rivals } = cellInputs(job.cellsDir, job.s101Cells);
+  if (job.cellsDir === undefined || store.length > 0) {
+    return { cells, rivals };
   }
-  // With no index in use, or one of WFS depths alone, the saved catalogue still tells.
-  if (job.cellsRequired || cellsMissing(job.cellsDir, cells, savedCatalogue(job.build.indexDir))) {
+  // Open Data Charts S-101 cells are advisory: they never stand in for the charts away.
+  const charted = cells.some((f) => !isOdcS101Cell(f));
+  // With no index in use, or one of WFS depths alone, the saved catalogue still tells; one
+  // that cannot be read tells nothing, and the index in use is kept.
+  const saved = savedCatalogue(job.build.indexDir);
+  if (
+    job.storeRequired === true ||
+    (job.cellsRequired && (!charted || saved === "unreadable")) ||
+    (saved !== "unreadable" && storeCellsMissing(job.cellsDir, store, saved))
+  ) {
     throw new Error(`no S-57 cell found in ${job.cellsDir}`);
   }
-  return cells;
+  return { cells, rivals };
+}
+
+/** A refresh's chart cells, and the other copies of its S-101 cells (`newestCopies`). */
+export interface RefreshCells {
+  cells: string[];
+  rivals: string[];
 }
 
 /**
  * The build once the WFS cell is downloaded: `cells` first and, for a box, every source's
  * stamp as it is now, so a cell downloaded for the first time is recorded by its edition.
  */
-export function refreshBuild(job: WfsJob, cells: string[]): BuildJob {
-  const { changed, ...build } = { ...job.build, dirs: [...cells, ...job.build.dirs] };
+export function refreshBuild(job: WfsJob, { cells, rivals }: RefreshCells): BuildJob {
+  const offered = [...cells, ...rivals].filter((c) => job.s101Cells?.includes(c));
+  const { changed, ...build } = {
+    ...job.build,
+    dirs: [...cells, ...job.build.dirs],
+    ...(offered.length > 0 && { offered }),
+    ...(rivals.length > 0 && { rivals })
+  };
   if (job.box) {
     return { ...build, box: { bbox: job.box, sources: sourceKeys(build.dirs) } };
   }

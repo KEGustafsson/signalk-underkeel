@@ -20,6 +20,10 @@ export const ADVISORY_CELL_NAMES: ReadonlyMap<string, string> = new Map([
   [ODC_SOURCE, ODC_CELL_NAME]
 ]);
 
+/** Whether `cell` is one of the cells the plugin writes itself, by its DSID name. */
+export const isOwnCell = (cell: { name?: string }): boolean =>
+  [...ADVISORY_CELL_NAMES.values()].some((n) => n === cell.name);
+
 export const isAdvisorySource = (source: string | undefined): boolean =>
   source !== undefined && NOTICES.has(source);
 

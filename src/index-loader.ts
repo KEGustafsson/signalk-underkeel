@@ -9,7 +9,9 @@ import type { CellInfo } from "./ingest/cells";
 import { parseCatalogue } from "./ingest/cells";
 import type { CellScan } from "./ingest/cell-source";
 import { currentInfo, readCell, scanCellSources } from "./ingest/cell-source";
-import { isAdvisorySource, keptStamps } from "./ingest/advisory";
+import { cellsMissing, scannedInputs, storeCellsMissing } from "./cell-inputs";
+export { cellInputs, cellSources, cellsMissing, storeCellsMissing } from "./cell-inputs";
+import { isAdvisorySource, isOwnCell, keptStamps } from "./ingest/advisory";
 import { readBox } from "./spatial/build-box";
 import type { BuildBox } from "./spatial/build-box";
 import type { BuildJob } from "./spatial/build-worker";
@@ -88,44 +90,38 @@ function exists(dir: string): boolean {
   return fs.existsSync(path.join(dir, "pyramid.bin"));
 }
 
-/** The S-57 base cells (`.000` files) under `cellsDir`, in path order. */
-export function cellSources(cellsDir: string | undefined): string[] {
-  return scanCellSources(cellsDir).sources;
-}
-
-/**
- * Whether finding `found` in `cellsDir` means its drive is most likely unmounted rather than
- * emptied: no S-57 cell is left, but `cells`, the catalogue of an index in use or saved, holds
- * some. A mount point stays as an empty directory, and taking it at face value would replace
- * an index of charted hazards with WFS depths alone, or with none.
- */
-export function cellsMissing(
-  cellsDir: string | undefined,
-  found: readonly string[],
-  cells: readonly Pick<CellInfo, "source">[] | undefined
-): boolean {
-  return (
-    Boolean(cellsDir) &&
-    found.length === 0 &&
-    (cells?.some((c) => !isAdvisorySource(c.source)) ?? false)
-  );
-}
-
-/** The catalogue saved in `indexDir`, or undefined when there is none or it cannot be read. */
-export function savedCatalogue(indexDir: string): CellInfo[] | undefined {
+/** The catalogue saved in `indexDir`: undefined when there is none, `"unreadable"` when it cannot be read. */
+export function savedCatalogue(indexDir: string): CellInfo[] | undefined | "unreadable" {
+  if (!fs.existsSync(path.join(indexDir, "cells.json"))) {
+    // An index without its catalogue is one that cannot be read, not none.
+    return fs.existsSync(path.join(indexDir, "pyramid.bin")) ? "unreadable" : undefined;
+  }
   try {
     return savedCells(indexDir);
   } catch {
-    return undefined;
+    return "unreadable";
   }
 }
 
 function skippedNote(cellsDir: string | undefined, scan: CellScan): string[] {
-  return scan.skipped.length === 0
+  const where = cellsDir ?? "the charts provider's ENC";
+  return [
+    ...(scan.skipped.length === 0
+      ? []
+      : [
+          `skipped ${scan.skipped.join(", ")} in ${where}: ` +
+            "no S-57 cell (.000) in it, a dangling link, or a cell name met twice"
+        ]),
+    ...unreadableNote(where, scan)
+  ];
+}
+
+function unreadableNote(where: string, scan: CellScan): string[] {
+  return scan.unreadable === undefined
     ? []
     : [
-        `skipped ${scan.skipped.join(", ")} in ${cellsDir ?? "the charts provider's ENC"}: ` +
-          "no S-57 cell (.000) in it, a dangling link, or a cell name met twice"
+        `left out the S-101 cells ${scan.unreadable.join(", ")} in ${where}: ` +
+          `they need Node 22.18 or newer (this is ${process.version})`
       ];
 }
 
@@ -178,7 +174,11 @@ export const failedLoad = (indexDir: string, err: unknown): IndexLoad => ({
   reason: `chart index failed: ${(err as Error).message}`
 });
 
-/** The index as `planIndex` finds it, with any build or read run here, on the calling thread. */
+/**
+ * The index as `planIndex` finds it, with any build or read run here, on the calling thread: a
+ * whole build of `build.dirs` alone, for the tests. It settles no S-101 cells and marks none as
+ * offered; the plugin builds through `runBuild`, which does.
+ */
 export function loadOrBuildIndex(
   cfg: PluginConfig,
   dataDir: string,
@@ -243,12 +243,15 @@ function scanCells(
   cellsDir: string | undefined,
   saved: readonly CellInfo[] | undefined
 ): { scan: CellScan } | { away: string } {
-  if (saved && cellsDir && !fs.existsSync(cellsDir)) {
+  const gone = Boolean(cellsDir) && !fs.existsSync(cellsDir as string);
+  if (gone && saved?.some((c) => c.offered !== true)) {
     return { away: `${cellsDir} not found` };
   }
-  const scan = scanCellSources(cellsDir);
-  return cellsMissing(cellsDir, scan.sources, saved)
-    ? { away: `no S-57 cell found in ${cellsDir ?? "the charts provider's ENC"}` }
+  // A saved index of offered cells alone needs no cells directory: it is compared with the offer.
+  const scan = gone && saved ? { sources: [], skipped: [] } : scanCellSources(cellsDir);
+  const where = cellsDir ?? "the charts provider's ENC";
+  return storeCellsMissing(cellsDir, scan.sources, saved)
+    ? { away: [`no S-57 cell found in ${where}`, ...unreadableNote(where, scan)].join("; ") }
     : { scan };
 }
 
@@ -271,6 +274,7 @@ function plan(
       ? savedPlan(indexDir, notes, unreadable, syncLoadBytes)
       : { load: { indexDir, built: false, reason } };
   };
+  const s101 = cfg.s101Cells ?? [];
   const found = cellsNow(scanCells(cfg.cellsDir, saved), cfg, indexDir);
   if ("away" in found) {
     return fromSaved(
@@ -282,14 +286,15 @@ function plan(
   const { scan } = found;
   // Each cell is stamped once, for the saved catalogue and the saved box alike.
   let stamps: string[] | undefined;
-  const encKeys = (): string[] => (stamps ??= scan.sources.map(sourceKey));
+  const { cells, rivals } = scannedInputs(scan, s101);
+  const encKeys = (): string[] => (stamps ??= cells.map(sourceKey));
   const change = cellsChange(cfg.cellsDir, saved, encKeys);
   const away = found.note === undefined ? [] : [found.note];
   const notes = [...away, ...(change ? [change] : []), ...skippedNote(cfg.cellsDir, scan)];
-  const sources = Boolean(cfg.cellsDir) || extraDirs.length > 0;
-  const dirs = [...scan.sources, ...extraDirs];
+  const inputs: BuildInputs = { dirs: [...cells, ...extraDirs], rivals };
+  const sources = Boolean(cfg.cellsDir) || inputs.dirs.length > 0;
   const keys = (): string[] => [...encKeys(), ...extraDirs.map(sourceKey)].sort();
-  const rebuild = (why: string[]): IndexPlan => buildPlan(cfg, indexDir, dirs, why);
+  const rebuild = (why: string[]): IndexPlan => buildPlan(cfg, indexDir, inputs, why);
   // A power cut during a save can leave a file empty or short; the cells are read again, in
   // the saved box when the index is built around the vessel.
   const unreadable = (err: unknown): IndexPlan => {
@@ -298,14 +303,14 @@ function plan(
       return { load: failedLoad(indexDir, err) };
     }
     return boxed(cfg, sources)
-      ? boxUnreadable(cfg, indexDir, dirs, keys, why, skippedNote(cfg.cellsDir, scan))
+      ? boxUnreadable(cfg, indexDir, inputs, keys, why, skippedNote(cfg.cellsDir, scan))
       : rebuild([`rebuilt the index: ${why}`, ...notes]);
   };
   if (error) {
     return unreadable(error);
   }
   if (boxed(cfg, sources)) {
-    return boxPlan(cfg, indexDir, dirs, keys, {
+    return boxPlan(cfg, indexDir, inputs, keys, {
       mismatch,
       fromSaved: (why) => fromSaved(why, unreadable, NO_SOURCE),
       notes: [...away, ...skippedNote(cfg.cellsDir, scan)]
@@ -349,14 +354,14 @@ const boxWaiting = (indexDir: string, notes: string[]): IndexPlan => ({
 function boxUnreadable(
   cfg: PluginConfig,
   indexDir: string,
-  dirs: string[],
+  inputs: BuildInputs,
   keys: () => string[],
   why: string,
   notes: string[]
 ): IndexPlan {
   const box = readBox(indexDir);
   return box
-    ? buildPlan(cfg, indexDir, dirs, [`rebuilt the index: ${why}`, ...notes], {
+    ? buildPlan(cfg, indexDir, inputs, [`rebuilt the index: ${why}`, ...notes], {
         bbox: box.bbox,
         sources: keys()
       })
@@ -372,7 +377,7 @@ function boxUnreadable(
 function boxPlan(
   cfg: PluginConfig,
   indexDir: string,
-  dirs: string[],
+  inputs: BuildInputs,
   keys: () => string[],
   p: {
     mismatch: string | undefined;
@@ -398,7 +403,7 @@ function boxPlan(
         ? `leaf zoom ${cfg.leafZoom} differs from the saved ${box.leafZoom ?? "?"}`
         : `cells in ${cfg.cellsDir ?? "the charts provider's ENC"} changed since it was saved`));
   const notes = [...(why ? [`rebuilt the index: ${why}`] : []), ...p.notes];
-  return buildPlan(cfg, indexDir, dirs, notes, { bbox: box.bbox, sources });
+  return buildPlan(cfg, indexDir, inputs, notes, { bbox: box.bbox, sources });
 }
 
 function savedPlan(
@@ -418,13 +423,20 @@ function savedPlan(
   }
 }
 
+/** The sources a build reads, and the copies of its S-101 cells it ranks again. */
+interface BuildInputs {
+  dirs: string[];
+  rivals: string[];
+}
+
 function buildPlan(
   cfg: PluginConfig,
   indexDir: string,
-  dirs: string[],
+  inputs: BuildInputs,
   notes: string[],
   box?: BuildBox
 ): IndexPlan {
+  const { dirs, rivals } = inputs;
   if (dirs.length === 0) {
     const none = {
       indexDir,
@@ -439,7 +451,15 @@ function buildPlan(
     return { load: failedLoad(indexDir, new Error(refused)) };
   }
   const source = indexSource(cfg);
-  const build: BuildJob = { dirs, leafZoom: cfg.leafZoom, indexDir, ...(source ? { source } : {}) };
+  const offered = [...dirs, ...rivals].filter((d) => cfg.s101Cells?.includes(d));
+  const build: BuildJob = {
+    dirs,
+    ...(offered.length > 0 && { offered }),
+    ...(rivals.length > 0 && { rivals }),
+    leafZoom: cfg.leafZoom,
+    indexDir,
+    ...(source ? { source } : {})
+  };
   return { build: box ? { ...build, box } : build, indexDir, notes };
 }
 
@@ -474,7 +494,7 @@ function cellsChange(
     return undefined;
   }
   const was = saved
-    .filter((c) => !isAdvisorySource(c.source))
+    .filter((c) => !isOwnCell(c))
     .map(cellKey)
     .sort();
   const now = [...keys()].sort();
