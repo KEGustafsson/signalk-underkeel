@@ -1,17 +1,17 @@
 import type { CellInfo } from "./ingest/cells";
-import { newestByName, scanCellSources } from "./ingest/cell-source";
+import { newestCopies, scanCellSources } from "./ingest/cell-source";
 import { isAdvisorySource } from "./ingest/advisory";
 
 /**
  * The base cells under `cellsDir` (`store`, in path order), and those with the S-101 cells
- * Charts Provider offers, one copy of each cell (`cells`).
+ * Charts Provider offers, one copy of each cell (`cells`) and the copies left out (`rivals`).
  */
 export function cellInputs(
   cellsDir: string | undefined,
   s101Cells: readonly string[] = []
-): { store: string[]; cells: string[] } {
+): { store: string[]; cells: string[]; rivals: string[] } {
   const store = scanCellSources(cellsDir).sources;
-  return { store, cells: newestByName([...store, ...s101Cells]) };
+  return { store, ...newestCopies([...store, ...s101Cells]) };
 }
 
 /** The base cells under `cellsDir` and those Charts Provider offers, one copy of each. */

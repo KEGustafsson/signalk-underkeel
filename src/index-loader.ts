@@ -8,7 +8,7 @@ import { CACHE_DIR } from "./ingest/cell-cache";
 import type { CellInfo } from "./ingest/cells";
 import { parseCatalogue } from "./ingest/cells";
 import type { CellScan } from "./ingest/cell-source";
-import { currentInfo, newestByName, readCell, scanCellSources } from "./ingest/cell-source";
+import { currentInfo, newestCopies, readCell, scanCellSources } from "./ingest/cell-source";
 import { cellsMissing, storeCellsMissing } from "./cell-inputs";
 export { cellInputs, cellSources, cellsMissing, storeCellsMissing } from "./cell-inputs";
 import { isAdvisorySource, isOwnCell, keptStamps } from "./ingest/advisory";
@@ -280,15 +280,15 @@ function plan(
   const { scan } = found;
   // Each cell is stamped once, for the saved catalogue and the saved box alike.
   let stamps: string[] | undefined;
-  const cells = newestByName([...scan.sources, ...s101]);
+  const { cells, rivals } = newestCopies([...scan.sources, ...s101]);
   const encKeys = (): string[] => (stamps ??= cells.map(sourceKey));
   const change = cellsChange(cfg.cellsDir, saved, encKeys);
   const away = found.note === undefined ? [] : [found.note];
   const notes = [...away, ...(change ? [change] : []), ...skippedNote(cfg.cellsDir, scan)];
-  const dirs = [...cells, ...extraDirs];
-  const sources = Boolean(cfg.cellsDir) || dirs.length > 0;
+  const inputs: BuildInputs = { dirs: [...cells, ...extraDirs], rivals };
+  const sources = Boolean(cfg.cellsDir) || inputs.dirs.length > 0;
   const keys = (): string[] => [...encKeys(), ...extraDirs.map(sourceKey)].sort();
-  const rebuild = (why: string[]): IndexPlan => buildPlan(cfg, indexDir, dirs, why);
+  const rebuild = (why: string[]): IndexPlan => buildPlan(cfg, indexDir, inputs, why);
   // A power cut during a save can leave a file empty or short; the cells are read again, in
   // the saved box when the index is built around the vessel.
   const unreadable = (err: unknown): IndexPlan => {
@@ -297,14 +297,14 @@ function plan(
       return { load: failedLoad(indexDir, err) };
     }
     return boxed(cfg, sources)
-      ? boxUnreadable(cfg, indexDir, dirs, keys, why, skippedNote(cfg.cellsDir, scan))
+      ? boxUnreadable(cfg, indexDir, inputs, keys, why, skippedNote(cfg.cellsDir, scan))
       : rebuild([`rebuilt the index: ${why}`, ...notes]);
   };
   if (error) {
     return unreadable(error);
   }
   if (boxed(cfg, sources)) {
-    return boxPlan(cfg, indexDir, dirs, keys, {
+    return boxPlan(cfg, indexDir, inputs, keys, {
       mismatch,
       fromSaved: (why) => fromSaved(why, unreadable, NO_SOURCE),
       notes: [...away, ...skippedNote(cfg.cellsDir, scan)]
@@ -348,14 +348,14 @@ const boxWaiting = (indexDir: string, notes: string[]): IndexPlan => ({
 function boxUnreadable(
   cfg: PluginConfig,
   indexDir: string,
-  dirs: string[],
+  inputs: BuildInputs,
   keys: () => string[],
   why: string,
   notes: string[]
 ): IndexPlan {
   const box = readBox(indexDir);
   return box
-    ? buildPlan(cfg, indexDir, dirs, [`rebuilt the index: ${why}`, ...notes], {
+    ? buildPlan(cfg, indexDir, inputs, [`rebuilt the index: ${why}`, ...notes], {
         bbox: box.bbox,
         sources: keys()
       })
@@ -371,7 +371,7 @@ function boxUnreadable(
 function boxPlan(
   cfg: PluginConfig,
   indexDir: string,
-  dirs: string[],
+  inputs: BuildInputs,
   keys: () => string[],
   p: {
     mismatch: string | undefined;
@@ -397,7 +397,7 @@ function boxPlan(
         ? `leaf zoom ${cfg.leafZoom} differs from the saved ${box.leafZoom ?? "?"}`
         : `cells in ${cfg.cellsDir ?? "the charts provider's ENC"} changed since it was saved`));
   const notes = [...(why ? [`rebuilt the index: ${why}`] : []), ...p.notes];
-  return buildPlan(cfg, indexDir, dirs, notes, { bbox: box.bbox, sources });
+  return buildPlan(cfg, indexDir, inputs, notes, { bbox: box.bbox, sources });
 }
 
 function savedPlan(
@@ -417,13 +417,20 @@ function savedPlan(
   }
 }
 
+/** The sources a build reads, and the copies of its S-101 cells it ranks again. */
+interface BuildInputs {
+  dirs: string[];
+  rivals: string[];
+}
+
 function buildPlan(
   cfg: PluginConfig,
   indexDir: string,
-  dirs: string[],
+  inputs: BuildInputs,
   notes: string[],
   box?: BuildBox
 ): IndexPlan {
+  const { dirs, rivals } = inputs;
   if (dirs.length === 0) {
     const none = {
       indexDir,
@@ -438,10 +445,11 @@ function buildPlan(
     return { load: failedLoad(indexDir, new Error(refused)) };
   }
   const source = indexSource(cfg);
-  const offered = dirs.filter((d) => cfg.s101Cells?.includes(d));
+  const offered = [...dirs, ...rivals].filter((d) => cfg.s101Cells?.includes(d));
   const build: BuildJob = {
     dirs,
     ...(offered.length > 0 && { offered }),
+    ...(rivals.length > 0 && { rivals }),
     leafZoom: cfg.leafZoom,
     indexDir,
     ...(source ? { source } : {})

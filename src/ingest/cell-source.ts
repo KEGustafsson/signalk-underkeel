@@ -288,22 +288,34 @@ function holdsCell(dir: string | undefined, holding: ReadonlySet<string>): boole
  * and the same cell in Charts Provider's offer are one cell.
  */
 export function newestByName(sources: readonly string[]): string[] {
+  return newestCopies(sources).cells;
+}
+
+/**
+ * `newestByName`'s `cells`, and the copies it left out (`rivals`), which a build ranks again
+ * as it reads them.
+ */
+export function newestCopies(sources: readonly string[]): { cells: string[]; rivals: string[] } {
   const kept = new Map<string, { at: number; rank?: number }>();
-  const out: string[] = [];
+  const cells: string[] = [];
+  const rivals: string[] = [];
   for (const source of sources) {
     const name = sourceName(source);
     const was = kept.get(name);
     if (!was) {
-      kept.set(name, { at: out.length });
-      out.push(source);
+      kept.set(name, { at: cells.length });
+      cells.push(source);
       continue;
     }
-    was.rank ??= cellVersionRank(out[was.at] as string);
+    was.rank ??= cellVersionRank(cells[was.at] as string);
     const rank = cellVersionRank(source);
     if (rank > was.rank) {
-      out[was.at] = source;
+      rivals.push(cells[was.at] as string);
+      cells[was.at] = source;
       was.rank = rank;
+    } else {
+      rivals.push(source);
     }
   }
-  return out;
+  return { cells, rivals };
 }

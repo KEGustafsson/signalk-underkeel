@@ -580,8 +580,11 @@ of them restarts the plugin as a change of the ENC store does. A cell both in th
 offered is read once, the newer edition or update. An offered cell's catalogue entry says so
 (`offered`), so the missing-store guard asks the store only for the cells read from it, and
 while the index in use holds cells read from the store, offered cells never stand in for it. A build
-reads each S-101 cell's files once, before the phase that needs them, so every phase parses the
-same generation. `@dirkwa/s-100` is an ES module, which `require()` loads from Node 22.12 on;
+settles on its S-101 cells once, at its start (`spatial/build-inputs.ts`): each cell and the other
+copies of it are read while their files hold still, the newest copy by the bytes read is kept, and
+the box is recorded with that read, so every phase parses the same generation. The build is
+handed over only while none of those copies changed since; otherwise it is built again, up to
+three times. `@dirkwa/s-100` is an ES module, which `require()` loads from Node 22.12 on;
 on an older Node S-101 cells are left out, with the reason, and S-57 cells are read as before.
 
 **S-102 depth grids (decision, 2026-12-20, issue #130; not implemented).** Charts Provider lists

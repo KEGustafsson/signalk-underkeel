@@ -29,12 +29,15 @@ import type { RootRange } from "./pyramid-build";
  */
 export class EncReads {
   private readonly layers = new Map<string, EncLayers>();
-  private readonly s101 = new Map<string, S101Capture>();
+  private readonly s101: Map<string, S101Capture>;
 
   constructor(
     private readonly reader: EncReader,
-    private readonly parsed: ParsedCells
-  ) {}
+    private readonly parsed: ParsedCells,
+    captures: ReadonlyMap<string, S101Capture> = new Map()
+  ) {
+    this.s101 = new Map(captures);
+  }
 
   async fetch(sources: readonly string[]): Promise<void> {
     for (const s of sources) {

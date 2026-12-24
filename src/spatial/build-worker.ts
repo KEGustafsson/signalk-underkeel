@@ -13,6 +13,10 @@ import type { CellReach } from "./build-items";
 import { buildArea, DEFAULT_BUILD } from "./build-items";
 import { reusePlan, savedBoxIndex, savedIndex, writeReach } from "./build-reuse";
 import { clipRange, EncReads, survey } from "./build-survey";
+import type { SettledInputs } from "./build-inputs";
+import { checkSettled, settleS101 } from "./build-inputs";
+import type { S101Capture } from "../ingest/s101-files";
+import { InputsChanged } from "../ingest/s101-files";
 import type { ChartIndex } from "./chart-index";
 import { stageChartIndex } from "./chart-index";
 import { HazardIndex } from "./hazards";
@@ -56,8 +60,10 @@ export { runRegions } from "./region-jobs";
 export interface BuildJob {
   /** Cell sources in catalogue order: S-57 `.000` files, and the Traficom WFS cell's directory. */
   dirs: string[];
-  /** The `dirs` read from Charts Provider's offer, whose catalogue entries say so. */
+  /** The `dirs` and `rivals` read from Charts Provider's offer, whose catalogue entries say so. */
   offered?: string[];
+  /** Other copies of S-101 cells in `dirs`, ranked again as the build reads them. */
+  rivals?: string[];
   leafZoom: number;
   indexDir: string;
   /** Threads building roots; `defaultThreads()` when absent. */
@@ -124,7 +130,8 @@ export async function buildByRegion(
   whole: BuildJob,
   run: RegionRunner,
   reader: EncReader = readInProcess,
-  sharing: RegionSharing = { keepBytes: keptParsedBytes(whole.heapMb) }
+  sharing: RegionSharing = { keepBytes: keptParsedBytes(whole.heapMb) },
+  captures?: ReadonlyMap<string, S101Capture>
 ): Promise<BuiltIndex> {
   const { cacheDir } = whole;
   const cache =
@@ -134,7 +141,7 @@ export async function buildByRegion(
       ? { ...whole, dirs: boxCells(whole.dirs, whole.box.bbox, cacheDir) }
       : whole;
     const parsed = sharing.parsed ?? new ParsedCells(0);
-    const reads = new EncReads(cache ? cachedReader(reader, cache) : reader, parsed);
+    const reads = new EncReads(cache ? cachedReader(reader, cache) : reader, parsed, captures);
     return await buildRegions(job, run, reads, sharing);
   } finally {
     await cache?.flush();
@@ -347,25 +354,48 @@ export async function runBuild(
   job: BuildJob,
   reader: EncReader = readInProcess
 ): Promise<{ staging: string; index: IndexParts }> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await buildOnce(settleS101(job), reader);
+    } catch (err) {
+      if (!(err instanceof InputsChanged) || attempt >= BUILD_ATTEMPTS) {
+        throw err;
+      }
+      console.warn(`${err.message}; building again`);
+    }
+  }
+}
+
+/** Builds while S-101 cells change under it: a build ends only from inputs that held still. */
+const BUILD_ATTEMPTS = 3;
+
+async function buildOnce(
+  settled: SettledInputs<BuildJob>,
+  reader: EncReader
+): Promise<{ staging: string; index: IndexParts }> {
+  const { job, captures } = settled;
   const threads = job.threads ?? defaultThreads();
   if (threads <= 1) {
     // The survey's parses are kept for the regions, which run on this thread.
     const parsed = new ParsedCells(keptParsedBytes(job.heapMb));
     const run: RegionRunner = (j) => Promise.resolve(runRegions(j, parsed));
     const sharing = { parsed, keepBytes: parsed.budget };
-    return stage(job, await buildByRegion(job, run, reader, sharing));
+    const built = await buildByRegion(job, run, reader, sharing, captures);
+    checkSettled(settled);
+    return stage(job, built);
   }
   const pool = regionPool(threads, __filename, job.heapMb);
   let built: BuiltIndex;
   try {
     // A column's roots share most of their cells: one thread parses them once.
     const sharing = { perColumn: true, threads, keepBytes: keptParsedBytes(job.heapMb, threads) };
-    built = await buildByRegion(job, pool.run, reader, sharing);
+    built = await buildByRegion(job, pool.run, reader, sharing, captures);
   } finally {
     // Threads still exiting when the index was posted held the main thread's handover back
     // 76–97 ms (32 cells at leaf zoom 20, x86); ended before the staging, 38–54 ms.
     pool.close();
   }
+  checkSettled(settled);
   return stage(job, built);
 }
 

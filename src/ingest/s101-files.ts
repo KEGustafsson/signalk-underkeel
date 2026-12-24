@@ -40,15 +40,39 @@ export interface S101Capture {
   bytes: Uint8Array[];
 }
 
+/** An S-101 cell a build settled on changed before the build was done: it is built again. */
+export class InputsChanged extends Error {}
+
+const CAPTURE_TRIES = 3;
+
 /**
  * The files of the S-101 cell at `file`, read once for every phase of a build, in memory the
- * build's threads share. Stamped before the read, so a stamp never records an update the read
- * did not see.
+ * build's threads share. Stamped before and after the read, so the stamp names the bytes read:
+ * a cell still being replaced is read again.
  */
 export function captureS101(file: string): S101Capture {
-  const files = encStamp(file);
-  const parts = new Map(encFiles(file).map((f, i) => [String(i), fs.readFileSync(f)]));
-  return { files, bytes: Object.values(sharedLayers(parts)) };
+  for (let i = 0; i < CAPTURE_TRIES; i++) {
+    const files = encStamp(file);
+    const parts = new Map(encFiles(file).map((f, j) => [String(j), fs.readFileSync(f)]));
+    if (encStamp(file) === files) {
+      return { files, bytes: Object.values(sharedLayers(parts)) };
+    }
+  }
+  throw new InputsChanged(`${file} kept changing while it was read`);
+}
+
+/** The edition and update of a captured S-101 cell as one comparable number. */
+export function s101CaptureRank(capture: S101Capture): number {
+  try {
+    return datasetRank(s101Dataset(capture.bytes));
+  } catch {
+    return -1;
+  }
+}
+
+function datasetRank(ds: S101Dataset): number {
+  const [edition, update] = ds.edition.split(".").map(Number);
+  return ds.cancelled ? -1 : (edition ?? 0) * 100_000 + (update ?? ds.updates);
 }
 
 export function s101Dataset(bytes: readonly Uint8Array[]): S101Dataset {
@@ -63,9 +87,7 @@ export function readS101Dataset(file: string): S101Dataset {
 /** The edition and update of the S-101 cell at `file` as one comparable number. */
 export function s101VersionRank(file: string): number {
   try {
-    const ds = readS101Dataset(file);
-    const [edition, update] = ds.edition.split(".").map(Number);
-    return ds.cancelled ? -1 : (edition ?? 0) * 100_000 + (update ?? ds.updates);
+    return datasetRank(readS101Dataset(file));
   } catch {
     return -1;
   }

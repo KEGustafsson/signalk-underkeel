@@ -149,7 +149,7 @@ describe("WFS box refresh with S-57 cells", () => {
     const official = path.join(dir, "enc", "101FR00ABCDEF.000");
     const { refreshCells } = await import("../src/wfs-worker");
     const run = { ...job("http://wfs.test/wfs"), cellsDir: empty, cellsRequired: true };
-    expect(refreshCells({ ...run, s101Cells: [official] })).toEqual([official]);
+    expect(refreshCells({ ...run, s101Cells: [official] }).cells).toEqual([official]);
   });
 
   test("official S-101 cells do not stand in for an empty cells directory beside an unreadable index", async () => {

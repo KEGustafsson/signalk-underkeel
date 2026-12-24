@@ -139,10 +139,10 @@ export interface WfsReply extends BuildReply {
  * The S-57 cells under `cellsDir` and the S-101 cells, found before the download. Scanning and stamping the 698
  * NOAA cells took 31–47 ms (x86), so the refresh does it, not the event loop.
  */
-export function refreshCells(job: WfsJob): string[] {
-  const { store, cells } = cellInputs(job.cellsDir, job.s101Cells);
+export function refreshCells(job: WfsJob): RefreshCells {
+  const { store, cells, rivals } = cellInputs(job.cellsDir, job.s101Cells);
   if (job.cellsDir === undefined || store.length > 0) {
-    return cells;
+    return { cells, rivals };
   }
   // Open Data Charts S-101 cells are advisory: they never stand in for the charts away.
   const charted = cells.some((f) => !isOdcS101Cell(f));
@@ -156,19 +156,26 @@ export function refreshCells(job: WfsJob): string[] {
   ) {
     throw new Error(`no S-57 cell found in ${job.cellsDir}`);
   }
-  return cells;
+  return { cells, rivals };
+}
+
+/** A refresh's chart cells, and the other copies of its S-101 cells (`newestCopies`). */
+export interface RefreshCells {
+  cells: string[];
+  rivals: string[];
 }
 
 /**
  * The build once the WFS cell is downloaded: `cells` first and, for a box, every source's
  * stamp as it is now, so a cell downloaded for the first time is recorded by its edition.
  */
-export function refreshBuild(job: WfsJob, cells: string[]): BuildJob {
-  const offered = cells.filter((c) => job.s101Cells?.includes(c));
+export function refreshBuild(job: WfsJob, { cells, rivals }: RefreshCells): BuildJob {
+  const offered = [...cells, ...rivals].filter((c) => job.s101Cells?.includes(c));
   const { changed, ...build } = {
     ...job.build,
     dirs: [...cells, ...job.build.dirs],
-    ...(offered.length > 0 && { offered })
+    ...(offered.length > 0 && { offered }),
+    ...(rivals.length > 0 && { rivals })
   };
   if (job.box) {
     return { ...build, box: { bbox: job.box, sources: sourceKeys(build.dirs) } };

@@ -1,0 +1,134 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+import type { S101Dataset } from "@dirkwa/s-100/s101";
+import * as encWasm from "../../src/ingest/enc-wasm";
+import { captureS101, InputsChanged } from "../../src/ingest/s101-files";
+import * as buildInputs from "../../src/spatial/build-inputs";
+import { checkSettled, settleS101 } from "../../src/spatial/build-inputs";
+import { runBuild } from "../../src/spatial/build-worker";
+import { cellInputs } from "../../src/cell-inputs";
+import { refreshBuild } from "../../src/wfs-worker";
+import { DatasetBuilder, square } from "../helpers/s101-dataset";
+
+/**
+ * A build settles on its S-101 cells once: each read while it holds still, the newest copy by
+ * the bytes read, the box recorded with that read, and the build handed over only while none
+ * of the copies changed since; otherwise it is built again.
+ */
+
+const mockDatasets = new Map<string, S101Dataset>();
+jest.mock("@dirkwa/s-100/s101", () => {
+  const actual = jest.requireActual<typeof import("@dirkwa/s-100/s101")>("@dirkwa/s-100/s101");
+  return {
+    ...actual,
+    readS101: (base: Uint8Array, updates: Uint8Array[] = []): S101Dataset => {
+      const ds = mockDatasets.get(Buffer.from(base).toString());
+      if (!ds) {
+        throw new Error("not an S-101 cell");
+      }
+      return { ...ds, updates: updates.length };
+    }
+  };
+});
+
+let dir: string;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "uk-s101-settle-"));
+  mockDatasets.clear();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function cell(rel: string, edition: string, x = 10): string {
+  const b = new DatasetBuilder("101FR00ABCDEF", edition).meta([x, 50, x + 0.1, 50.1]);
+  b.feature("DepthArea", { depthRangeMinimumValue: "2", depthRangeMaximumValue: "5" }, [
+    b.surface(square(x, 50, 0.01))
+  ]);
+  const file = path.join(dir, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const key = `${rel} ${edition}`;
+  fs.writeFileSync(file, key);
+  mockDatasets.set(key, b.ds);
+  return file;
+}
+
+it("reads a cell again while it is being replaced, and gives up on one that never settles", () => {
+  const file = cell("101FR00ABCDEF.000", "1.0");
+  const stamps = ["before", "during", "after", "after"];
+  jest.spyOn(encWasm, "encStamp").mockImplementation(() => stamps.shift() ?? "after");
+  expect(captureS101(file).files).toBe("after");
+  let n = 0;
+  jest.spyOn(encWasm, "encStamp").mockImplementation(() => String(n++));
+  expect(() => captureS101(file)).toThrow(InputsChanged);
+});
+
+it("settles on the newest copy by what it read, and records the box with that read", () => {
+  const store = cell("store/101FR00ABCDEF.000", "1.0");
+  const offered = cell("offer/101FR00ABCDEF.000", "2.0");
+  const box = { bbox: [10, 50, 10.1, 50.1] as [number, number, number, number] };
+  const settled = settleS101({
+    dirs: [store],
+    rivals: [offered],
+    box: { ...box, sources: ["101FR00ABCDEF files planned", "FI1WFS01 edition 1 update 0"] }
+  });
+  expect(settled.job.dirs).toEqual([offered]);
+  expect(settled.job.box?.sources).toEqual([
+    "101FR00ABCDEF files " + encWasm.encStamp(offered),
+    "FI1WFS01 edition 1 update 0"
+  ]);
+  expect([...settled.captures.keys()]).toEqual([offered]);
+  expect([...settled.stamps.keys()].sort()).toEqual([offered, store].sort());
+});
+
+it("knows when a copy it read, chosen or not, changed or went since", () => {
+  const store = cell("store/101FR00ABCDEF.000", "2.0");
+  const offered = cell("offer/101FR00ABCDEF.000", "1.0");
+  const settled = settleS101({ dirs: [store], rivals: [offered] });
+  expect(() => checkSettled(settled)).not.toThrow();
+  fs.utimesSync(offered, new Date(0), new Date(0));
+  expect(() => checkSettled(settled)).toThrow(InputsChanged);
+  fs.rmSync(offered);
+  expect(() => checkSettled(settled)).toThrow(InputsChanged);
+});
+
+describe("a build whose S-101 cells changed before it was done", () => {
+  const job = (): Parameters<typeof runBuild>[0] => ({
+    dirs: [cell("101FR00ABCDEF.000", "1.0")],
+    leafZoom: 14,
+    threads: 1,
+    indexDir: path.join(dir, "index")
+  });
+
+  it("is built again", async () => {
+    const check = jest.spyOn(buildInputs, "checkSettled").mockImplementationOnce(() => {
+      throw new InputsChanged("the S-101 cell 101FR00ABCDEF changed during the build");
+    });
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const r = await runBuild(job());
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(r.index.catalogue.cells).toHaveLength(1);
+  });
+
+  it("fails once the cells never hold still", async () => {
+    jest.spyOn(buildInputs, "checkSettled").mockImplementation(() => {
+      throw new InputsChanged("the S-101 cell 101FR00ABCDEF changed during the build");
+    });
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(runBuild(job())).rejects.toThrow(InputsChanged);
+  });
+});
+
+it("hands a refresh build the copies it left out, to rank again as it reads them", () => {
+  const store = cell("store/101FR00ABCDEF.000", "1.0");
+  const offered = cell("offer/101FR00ABCDEF.000", "2.0");
+  const inputs = cellInputs(path.join(dir, "store"), [offered]);
+  expect(inputs).toEqual({ store: [store], cells: [offered], rivals: [store] });
+  const job = { build: { dirs: [], leafZoom: 14, indexDir: dir }, s101Cells: [offered] };
+  const build = refreshBuild(job as never, inputs);
+  expect(build).toMatchObject({ dirs: [offered], rivals: [store], offered: [offered] });
+});
