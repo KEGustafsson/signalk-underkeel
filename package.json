@@ -115,6 +115,17 @@
           "tsconfig": "tsconfig.jest.json",
           "diagnostics": false
         }
+      ],
+      "^.+/node_modules/@dirkwa/s-100/dist/.+\\.js$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "allowJs": true,
+            "module": "commonjs",
+            "target": "ES2022"
+          },
+          "diagnostics": false
+        }
       ]
     },
     "moduleFileExtensions": [
@@ -140,7 +151,10 @@
         "lines": 85,
         "statements": 85
       }
-    }
+    },
+    "transformIgnorePatterns": [
+      "/node_modules/(?!@dirkwa/s-100/)"
+    ]
   },
   "lint-staged": {
     "*.{js,ts}": [
@@ -152,6 +166,7 @@
     ]
   },
   "dependencies": {
+    "@dirkwa/s-100": "^1.6.0",
     "gdal3.js": "^2.8.1"
   }
 }

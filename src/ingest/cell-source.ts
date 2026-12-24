@@ -6,29 +6,36 @@ import { readCellDirectory, readCellInfo } from "./cell-reader";
 import type { CellInfo } from "./cells";
 import { usageBandFromName } from "./cells";
 import { baseVersion, dsidVersion, encFiles, encStamp, isIso8211, readEncCell } from "./enc-wasm";
+import { isS101File, readS101Cell, s101VersionRank } from "./s101-cell";
 
 /**
  * Where a cell is read from: an S-57 base cell (`.000`, its updates beside
- * it) read with gdal3.js, or a directory of GeoJSON layers, as the plugin
- * keeps the Traficom WFS cell. The cells directory holds S-57 cells only.
+ * it) read with gdal3.js, an S-101 base cell (`.000` named `101…`, its updates
+ * beside it) read with `@dirkwa/s-100`, or a directory of GeoJSON layers, as
+ * the plugin keeps the Traficom WFS cell. The cells directory holds S-57 and
+ * S-101 cells.
  */
 
-export const isEncFile = (source: string): boolean => /\.000$/i.test(source);
+/** An S-57 base cell: a `.000` file that is not an S-101 cell. */
+export const isEncFile = (source: string): boolean => /\.000$/i.test(source) && !isS101File(source);
 
-/** The cell's name: an S-57 cell's from its file name, the DSID's for a directory. */
+/** A cell read from one base file and its updates: S-57 or S-101. */
+export const isCellFile = (source: string): boolean => isEncFile(source) || isS101File(source);
+
+/** The cell's name: a cell file's from its file name, the DSID's for a directory. */
 export function sourceName(source: string): string {
-  return isEncFile(source)
+  return isCellFile(source)
     ? path.basename(source, path.extname(source))
     : readCellInfo(source).name;
 }
 
 /**
  * What tells whether the cell at `source` changed since an index was saved,
- * read without GDAL: an S-57 cell's name and files' stamp, a directory's DSID
+ * read without GDAL: a cell file's name and files' stamp, a directory's DSID
  * and datum areas.
  */
 export function currentInfo(source: string): Partial<CellInfo> {
-  return isEncFile(source)
+  return isCellFile(source)
     ? { name: sourceName(source), files: encStamp(source) }
     : readCellInfo(source);
 }
@@ -43,6 +50,9 @@ export function sourceIdentity(source: string): string {
   if (isEncFile(source)) {
     return `s57 ${sourceName(source)} ${encStamp(source)}`;
   }
+  if (isS101File(source)) {
+    return `s101 ${sourceName(source)} ${encStamp(source)}`;
+  }
   const hash = createHash("sha256");
   for (const file of fs
     .readdirSync(source)
@@ -56,9 +66,14 @@ export function sourceIdentity(source: string): string {
 }
 
 export function readCell(source: string, cellRef: number): Promise<ReadCell> {
-  return isEncFile(source)
-    ? readEncCell(source, cellRef)
-    : Promise.resolve(readCellDirectory(source, cellRef));
+  if (isEncFile(source)) {
+    return readEncCell(source, cellRef);
+  }
+  return new Promise((resolve) => {
+    resolve(
+      isS101File(source) ? readS101Cell(source, cellRef) : readCellDirectory(source, cellRef)
+    );
+  });
 }
 
 /**
@@ -68,8 +83,12 @@ export function readCell(source: string, cellRef: number): Promise<ReadCell> {
  * reader holds, or 0 (as NOAA's do), and the update after the one it holds; otherwise the
  * reader gives up on the whole cell, as it does on a cell re-issued at update 3 with a `.001`
  * beside it. -1 when the copy would not be read so, or its edition or files cannot be read.
+ * An S-101 copy ranks by the edition and update `@dirkwa/s-100` reads it at (`s101VersionRank`).
  */
 export function cellVersionRank(file: string): number {
+  if (isS101File(file)) {
+    return s101VersionRank(file);
+  }
   try {
     const version = baseVersion(file);
     if (version === undefined) {
@@ -106,7 +125,7 @@ export function cellVersionRank(file: string): number {
 }
 
 export interface CellScan {
-  /** S-57 base cells in path order. */
+  /** S-57 and S-101 base cells in path order. */
   sources: string[];
   /** Entries named like a cell that hold none the scan read, or an older copy of a cell. */
   skipped: string[];
@@ -134,7 +153,7 @@ function isDirectory(p: string): boolean {
 }
 
 /**
- * The S-57 cells under `cellsDir`: every `.000` file down to MAX_DEPTH, such
+ * The S-57 and S-101 cells under `cellsDir`: every `.000` file down to MAX_DEPTH, such
  * as in an ENC_ROOT exchange set, and down to EXCHANGE_SET_DEPTH below any
  * directory holding a CATALOG.031 within it. A name met twice, as one cell in two charts
  * provider collections, keeps the copy of the newest edition and update; between copies of
@@ -195,7 +214,7 @@ export function scanCellSources(cellsDir: string | undefined): CellScan {
       if (depth < limit) {
         walk(full, depth + 1, limit);
       }
-    } else if (isEncFile(e.name) && fs.existsSync(full)) {
+    } else if (isCellFile(e.name) && fs.existsSync(full)) {
       add(full);
     } else if (e.isSymbolicLink() && !fs.existsSync(full)) {
       // A dangling link is most likely a cell the user expects read.

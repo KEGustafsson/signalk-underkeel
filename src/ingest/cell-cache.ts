@@ -7,6 +7,7 @@ import { encBounds } from "./enc-bounds";
 import type { EncReader } from "./enc-read-process";
 import type { EncLayers } from "./enc-wasm";
 import { encReaderId, encStamp, sharedLayers, STAMP_LAYER } from "./enc-wasm";
+import { isS101File, s101Bounds } from "./s101-cell";
 import type { Bbox } from "./wfs-fetch";
 
 /**
@@ -396,17 +397,20 @@ function readExtents(file: string): Extents["cells"] {
 }
 
 /**
- * Each S-57 cell's extent as `encBounds` reads it, kept in `dir` by the cell's file stamp so
+ * Each cell's extent as `encBounds` (S-57) or `s101Bounds` (S-101) reads it, kept in `dir` by the cell's file stamp so
  * only a cell whose files changed is read again; undefined where it gives none. The extents
  * of cells not among `files` are dropped; the file is written only when one changed.
  */
+const boundsOf = (file: string): Bbox | undefined =>
+  isS101File(file) ? s101Bounds(file) : encBounds(file);
+
 export function cellExtents(
   files: readonly string[],
   dir: string | undefined
 ): Map<string, Bbox | undefined> {
   const out = new Map<string, Bbox | undefined>();
   if (dir === undefined) {
-    files.forEach((f) => out.set(f, encBounds(f)));
+    files.forEach((f) => out.set(f, boundsOf(f)));
     return out;
   }
   const file = path.join(dir, EXTENTS);
@@ -417,11 +421,11 @@ export function cellExtents(
     try {
       stamp = encStamp(f);
     } catch {
-      out.set(f, encBounds(f));
+      out.set(f, boundsOf(f));
       continue;
     }
     const was = kept[f];
-    const bbox = was?.stamp === stamp ? (was.bbox ?? undefined) : encBounds(f);
+    const bbox = was?.stamp === stamp ? (was.bbox ?? undefined) : boundsOf(f);
     out.set(f, bbox);
     cells[f] = { stamp, bbox: bbox ?? null };
   }
