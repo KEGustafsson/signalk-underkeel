@@ -262,7 +262,9 @@ describe("cell extents kept for the box", () => {
       if (f !== fi4) {
         return real(f);
       }
-      fs.utimesSync(fi4, new Date(), new Date(Date.now() + 20_000));
+      // Moved on from its own time, so every read changes the stamp however close together.
+      const mtime = fs.statSync(fi4).mtimeMs + 20_000;
+      fs.utimesSync(fi4, new Date(), new Date(mtime));
       return [170, -10, 171, -9];
     });
     try {
