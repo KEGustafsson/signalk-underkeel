@@ -62,11 +62,28 @@ function cell(rel: string, edition: string, x = 10): string {
 it("reads a cell again while it is being replaced, and gives up on one that never settles", () => {
   const file = cell("101FR00ABCDEF.000", "1.0");
   const stamps = ["before", "during", "after", "after"];
-  jest.spyOn(encWasm, "encStamp").mockImplementation(() => stamps.shift() ?? "after");
+  const next = (): string => stamps.shift() ?? "after";
+  jest.spyOn(encWasm, "filesStamp").mockImplementation(next);
+  jest.spyOn(encWasm, "encStamp").mockImplementation(next);
   expect(captureS101(file).files).toBe("after");
   let n = 0;
   jest.spyOn(encWasm, "encStamp").mockImplementation(() => String(n++));
   expect(() => captureS101(file)).toThrow(InputsChanged);
+});
+
+it("stamps the very files it read, though an update came and went meanwhile", () => {
+  const file = cell("101FR00ABCDEF.000", "1.0");
+  fs.writeFileSync(file.replace(/\.000$/, ".001"), "an update");
+  const real = fs.readdirSync;
+  let listings = 0;
+  jest.spyOn(fs, "readdirSync").mockImplementation(((d: fs.PathLike) => {
+    listings++;
+    const names = (real as (d: fs.PathLike) => string[])(d);
+    return listings === 2 ? names : names.filter((f) => !f.endsWith(".001"));
+  }) as never);
+  const capture = captureS101(file);
+  expect(capture.bytes).toHaveLength(1);
+  expect(capture.files).toBe(encWasm.encStamp(file));
 });
 
 it("settles on the newest copy by what it read, and records the box with that read", () => {

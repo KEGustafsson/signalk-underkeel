@@ -1,6 +1,6 @@
 import fs from "fs";
 import type { S101Dataset } from "@dirkwa/s-100/s101";
-import { encFiles, encStamp, sharedLayers } from "./enc-wasm";
+import { encFiles, encStamp, filesStamp, sharedLayers } from "./enc-wasm";
 
 /** S-101 cells' files, read with `@dirkwa/s-100`. */
 
@@ -65,11 +65,14 @@ const CAPTURE_TRIES = 3;
  * a cell still being replaced is read again.
  */
 export function captureS101(file: string): S101Capture {
-  let why = "kept changing while it was read";
+  let why = "";
   for (let i = 0; i < CAPTURE_TRIES; i++) {
+    why = "kept changing while it was read";
     try {
-      const files = encStamp(file);
-      const parts = new Map(encFiles(file).map((f, j) => [String(j), fs.readFileSync(f)]));
+      // The stamp and the bytes come from one listing, so the stamp names every file read.
+      const listed = encFiles(file);
+      const files = filesStamp(listed);
+      const parts = new Map(listed.map((f, j) => [String(j), fs.readFileSync(f)]));
       if (encStamp(file) === files) {
         return { files, bytes: Object.values(sharedLayers(parts)) };
       }
