@@ -116,7 +116,7 @@
           "diagnostics": false
         }
       ],
-      "^.+/node_modules/@dirkwa/s-100/dist/.+\\.js$": [
+      "^.+[/\\\\]node_modules[/\\\\]@dirkwa[/\\\\]s-100[/\\\\]dist[/\\\\].+\\.js$": [
         "ts-jest",
         {
           "tsconfig": {
@@ -124,7 +124,8 @@
             "module": "commonjs",
             "target": "ES2022"
           },
-          "diagnostics": false
+          "diagnostics": false,
+          "isolatedModules": true
         }
       ]
     },
@@ -153,7 +154,7 @@
       }
     },
     "transformIgnorePatterns": [
-      "/node_modules/(?!@dirkwa/s-100/)"
+      "[/\\\\]node_modules[/\\\\](?!@dirkwa[/\\\\]s-100[/\\\\])"
     ]
   },
   "lint-staged": {
