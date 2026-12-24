@@ -15,6 +15,9 @@ import { cellSources } from "../../src/index-loader";
 import { isOdcS101Cell, s101Bounds } from "../../src/ingest/s101-cell";
 import { captureS101 } from "../../src/ingest/s101-files";
 import { runBuild } from "../../src/spatial/build-worker";
+import type { SavedIndex } from "../../src/spatial/build-reuse";
+import { EncReads, survey } from "../../src/spatial/build-survey";
+import { encStamp } from "../../src/ingest/enc-wasm";
 import { boxCells } from "../../src/spatial/build-box";
 import { ParsedCells } from "../../src/spatial/parsed-cells";
 import { DatasetBuilder, square } from "../helpers/s101-dataset";
@@ -99,6 +102,26 @@ it("parses a cell from the files a build read, though they change after", async 
   const parsed = new ParsedCells(0);
   expect(parsed.cell({ dir: file, ref: 0, s101: read }).info.edition).toBe(1);
   expect((await readCell(file, 0)).info.edition).toBe(2);
+});
+
+it("reads anew a kept S-101 cell whose files changed before the build read them", async () => {
+  const file = cell("101FR00ABCDEF.000", dataset("101FR00ABCDEF", 10, "2.0"));
+  const surveyed = async (files: string): Promise<number[]> => {
+    const saved = {
+      cells: [{ name: "101FR00ABCDEF", edition: 1, update: 0, band: 5, files }],
+      reaches: [{}],
+      leafZoom: 14,
+      hazards: new Map(),
+      rules: new Map(),
+      refs: [0],
+      tiles: { ids: ["same"] }
+    } as unknown as SavedIndex;
+    const reads = new EncReads(() => Promise.resolve(new Map()), new ParsedCells(0));
+    const job = { dirs: [file], leafZoom: 14 };
+    return (await survey(job, saved, reads, ["same"])).changed;
+  };
+  expect(await surveyed(encStamp(file))).toEqual([]);
+  expect(await surveyed("an older stamp")).toEqual([0]);
 });
 
 it("marks the catalogue entries of offered cells", async () => {

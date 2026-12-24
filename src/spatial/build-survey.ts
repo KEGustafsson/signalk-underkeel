@@ -70,6 +70,11 @@ export class EncReads {
     return layers;
   }
 
+  /** The stamp of the S-101 cell's files as read. */
+  stampOf(source: string): string | undefined {
+    return this.captured(source)?.files;
+  }
+
   private captured(source: string): S101Capture | undefined {
     if (!isS101File(source)) {
       return undefined;
@@ -130,7 +135,14 @@ export async function survey(
     }
     return job.changed?.includes(dir) ? undefined : unchangedInfo(dir, was);
   });
-  await reads.fetch(job.dirs.filter((_, i) => kept[i] === undefined));
+  await reads.fetch(job.dirs.filter((d, i) => kept[i] === undefined || isS101File(d)));
+  // An S-101 cell kept from the saved index is read now for the regions: one that changed since
+  // it was judged unchanged is read anew, so each cell is of one generation.
+  for (const [i, dir] of job.dirs.entries()) {
+    if (isS101File(dir) && kept[i]?.files !== reads.stampOf(dir)) {
+      kept[i] = undefined;
+    }
+  }
   const offered = new Set(job.offered);
   const origin = (dir: string, info: CellInfo): CellInfo => {
     const { offered: _was, ...rest } = info;
