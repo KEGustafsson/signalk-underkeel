@@ -74,6 +74,11 @@ it("finds S-101 cells beside S-57 cells and tells them apart", () => {
   expect(isEncFile(s57)).toBe(true);
 });
 
+it("leaves Open Data Charts S-101 cells to Charts Provider's offer", () => {
+  cell("odc_S-100/101ODCXZ12-1-2.000", dataset("101ODCXZ12-1-2"));
+  expect(scanCellSources(dir).sources).toEqual([]);
+});
+
 it("names and stamps an S-101 cell by its files, updates included", () => {
   const file = cell("101FR00ABCDEF.000", dataset("101FR00ABCDEF"));
   expect(sourceName(file)).toBe("101FR00ABCDEF");

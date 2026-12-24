@@ -6,7 +6,7 @@ import { readCellDirectory, readCellInfo } from "./cell-reader";
 import type { CellInfo } from "./cells";
 import { usageBandFromName } from "./cells";
 import { baseVersion, dsidVersion, encFiles, encStamp, isIso8211, readEncCell } from "./enc-wasm";
-import { isS101File, readS101Cell, s101VersionRank } from "./s101-cell";
+import { isOdcS101Cell, isS101File, readS101Cell, s101VersionRank } from "./s101-cell";
 
 /**
  * Where a cell is read from: an S-57 base cell (`.000`, its updates beside
@@ -214,7 +214,8 @@ export function scanCellSources(cellsDir: string | undefined): CellScan {
       if (depth < limit) {
         walk(full, depth + 1, limit);
       }
-    } else if (isCellFile(e.name) && fs.existsSync(full)) {
+    } else if (isCellFile(e.name) && !isOdcS101Cell(e.name) && fs.existsSync(full)) {
+      // Open Data Charts S-101 cells come only from the offer, which keeps to their setting.
       add(full);
     } else if (e.isSymbolicLink() && !fs.existsSync(full)) {
       // A dangling link is most likely a cell the user expects read.
