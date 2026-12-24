@@ -9,7 +9,7 @@ import type { CellInfo } from "./ingest/cells";
 import { parseCatalogue } from "./ingest/cells";
 import type { CellScan } from "./ingest/cell-source";
 import { currentInfo, readCell, scanCellSources } from "./ingest/cell-source";
-import { isAdvisorySource, keptStamps } from "./ingest/advisory";
+import { isAdvisorySource, isOwnCell, keptStamps } from "./ingest/advisory";
 import { readBox } from "./spatial/build-box";
 import type { BuildBox } from "./spatial/build-box";
 import type { BuildJob } from "./spatial/build-worker";
@@ -89,8 +89,11 @@ function exists(dir: string): boolean {
 }
 
 /** The S-57 base cells (`.000` files) under `cellsDir`, in path order. */
-export function cellSources(cellsDir: string | undefined): string[] {
-  return scanCellSources(cellsDir).sources;
+export function cellSources(
+  cellsDir: string | undefined,
+  s101Cells: readonly string[] = []
+): string[] {
+  return [...scanCellSources(cellsDir).sources, ...s101Cells];
 }
 
 /**
@@ -241,13 +244,14 @@ function readSaved(indexDir: string): { cells?: CellInfo[]; error?: Error } {
  */
 function scanCells(
   cellsDir: string | undefined,
+  s101Cells: readonly string[],
   saved: readonly CellInfo[] | undefined
 ): { scan: CellScan } | { away: string } {
   if (saved && cellsDir && !fs.existsSync(cellsDir)) {
     return { away: `${cellsDir} not found` };
   }
   const scan = scanCellSources(cellsDir);
-  return cellsMissing(cellsDir, scan.sources, saved)
+  return cellsMissing(cellsDir, [...scan.sources, ...s101Cells], saved)
     ? { away: `no S-57 cell found in ${cellsDir ?? "the charts provider's ENC"}` }
     : { scan };
 }
@@ -271,7 +275,8 @@ function plan(
       ? savedPlan(indexDir, notes, unreadable, syncLoadBytes)
       : { load: { indexDir, built: false, reason } };
   };
-  const found = cellsNow(scanCells(cfg.cellsDir, saved), cfg, indexDir);
+  const s101 = cfg.s101Cells ?? [];
+  const found = cellsNow(scanCells(cfg.cellsDir, s101, saved), cfg, indexDir);
   if ("away" in found) {
     return fromSaved(
       [`${found.away}; using the saved index`],
@@ -282,12 +287,12 @@ function plan(
   const { scan } = found;
   // Each cell is stamped once, for the saved catalogue and the saved box alike.
   let stamps: string[] | undefined;
-  const encKeys = (): string[] => (stamps ??= scan.sources.map(sourceKey));
+  const encKeys = (): string[] => (stamps ??= [...scan.sources, ...s101].map(sourceKey));
   const change = cellsChange(cfg.cellsDir, saved, encKeys);
   const away = found.note === undefined ? [] : [found.note];
   const notes = [...away, ...(change ? [change] : []), ...skippedNote(cfg.cellsDir, scan)];
-  const sources = Boolean(cfg.cellsDir) || extraDirs.length > 0;
-  const dirs = [...scan.sources, ...extraDirs];
+  const dirs = [...scan.sources, ...s101, ...extraDirs];
+  const sources = Boolean(cfg.cellsDir) || dirs.length > 0;
   const keys = (): string[] => [...encKeys(), ...extraDirs.map(sourceKey)].sort();
   const rebuild = (why: string[]): IndexPlan => buildPlan(cfg, indexDir, dirs, why);
   // A power cut during a save can leave a file empty or short; the cells are read again, in
@@ -474,7 +479,7 @@ function cellsChange(
     return undefined;
   }
   const was = saved
-    .filter((c) => !isAdvisorySource(c.source))
+    .filter((c) => !isOwnCell(c))
     .map(cellKey)
     .sort();
   const now = [...keys()].sort();

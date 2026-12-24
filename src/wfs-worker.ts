@@ -28,8 +28,9 @@ export interface WfsJob {
   download?: Omit<WfsDownload, "fetch" | "signal" | "now"> & { now: string };
   /** The Open Data Charts tiles staged for the box, written as its cell before the build. */
   odc?: OdcCellJob;
-  /** The S-57 cells found under it are built ahead of `build.dirs`. */
+  /** The S-57 cells found under it, then `s101Cells`, are built ahead of `build.dirs`. */
   cellsDir?: string;
+  s101Cells?: string[];
   /**
    * Finding no S-57 cell in `cellsDir` fails the refresh and keeps the index in use: the
    * charts provider's store is away, as on a drive unmounted. Without it the refresh fails so
@@ -49,6 +50,8 @@ export interface BoxJobDeps {
   config: WfsConfig | { radiusKm: number };
   inBox: boolean;
   cellsDir?: string;
+  /** S-101 cells built with the S-57 cells, after them (`PluginConfig.s101Cells`). */
+  s101Cells?: string[];
   index: () => ChartIndex | undefined;
   leafZoom: number;
   indexDir: string;
@@ -69,7 +72,7 @@ export function refreshJob(
   parts?: readonly Bbox[],
   odc?: OdcCellJob
 ): WfsJob {
-  const { config, inBox, cellsDir } = deps;
+  const { config, inBox, cellsDir, s101Cells } = deps;
   const wfs = "url" in config ? config : undefined;
   // With advisory depths alone in use an empty cells directory loses nothing.
   const cells = deps.index()?.catalogue.cells.some((c) => !isAdvisorySource(c.source));
@@ -87,6 +90,7 @@ export function refreshJob(
       linesUrl: wfsUrl(FTIA_WFS_URL, wfs.viaChartsProvider)
     },
     cellsDir,
+    ...(s101Cells && { s101Cells }),
     ...(odc && { odc }),
     // WFS and Open Data Charts depths are built whatever ENC the charts provider has, but an
     // index of charted hazards is kept while its cells are away, not replaced by depths alone.
@@ -119,11 +123,11 @@ export interface WfsReply extends BuildReply {
 }
 
 /**
- * The S-57 cells under `cellsDir`, found before the download. Scanning and stamping the 698
+ * The S-57 cells under `cellsDir` and the S-101 cells, found before the download. Scanning and stamping the 698
  * NOAA cells took 31–47 ms (x86), so the refresh does it, not the event loop.
  */
 export function refreshCells(job: WfsJob): string[] {
-  const cells = cellSources(job.cellsDir);
+  const cells = cellSources(job.cellsDir, job.s101Cells);
   if (job.cellsDir === undefined || cells.length > 0) {
     return cells;
   }

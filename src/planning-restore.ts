@@ -45,6 +45,8 @@ export interface HoldInputs {
   indexDir: string;
   config: WfsConfig | { radiusKm: number };
   cellsDir?: string;
+  /** S-101 cells built with the S-57 cells, after them (`PluginConfig.s101Cells`). */
+  s101Cells?: string[];
   leafZoom: number;
   source?: string;
   /** Open Data Charts depths, when that source is on. */
@@ -61,7 +63,7 @@ interface Scan {
 
 /** Reads every chart cell's header once: their stamps, and with the WFS cell's, the sources'. */
 function scan(d: HoldInputs): Scan {
-  const cells = cellSources(d.cellsDir);
+  const cells = cellSources(d.cellsDir, d.s101Cells);
   const keys = sourceKeys(cells);
   const wfs = "url" in d.config ? sourceKeys([d.dir]) : [];
   return { cells: keys, sources: [...keys, ...wfs].sort() };
@@ -116,7 +118,7 @@ export function holdStamp(d: HoldInputs, bbox: Bbox): string | undefined {
  */
 export function cellsStamp(d: HoldInputs): string | undefined {
   try {
-    return JSON.stringify(sourceKeys(cellSources(d.cellsDir)));
+    return JSON.stringify(sourceKeys(cellSources(d.cellsDir, d.s101Cells)));
   } catch {
     return undefined;
   }
@@ -186,10 +188,10 @@ export function dropDamagedHold(indexDir: string, err: unknown): never {
 export function holdInputsOf(deps: {
   dir: string;
   indexDir: string;
-  job(): Pick<HoldInputs, "config" | "cellsDir" | "leafZoom" | "source">;
+  job(): Pick<HoldInputs, "config" | "cellsDir" | "s101Cells" | "leafZoom" | "source">;
   odc?: OdcSource;
 }): HoldInputs {
-  const { config, cellsDir, leafZoom, source } = deps.job();
+  const { config, cellsDir, s101Cells, leafZoom, source } = deps.job();
   const { dir, indexDir, odc } = deps;
   return {
     dir,
@@ -197,6 +199,7 @@ export function holdInputsOf(deps: {
     config,
     leafZoom,
     ...(cellsDir !== undefined && { cellsDir }),
+    ...(s101Cells !== undefined && { s101Cells }),
     ...(source !== undefined && { source }),
     ...(odc && { odc })
   };
