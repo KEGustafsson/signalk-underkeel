@@ -17,7 +17,6 @@ import { s101Readable, s101VersionRank } from "./s101-files";
  * S-101 cells.
  */
 
-/** An S-57 base cell: a `.000` file that is not an S-101 cell. */
 export const isEncFile = (source: string): boolean => /\.000$/i.test(source) && !isS101File(source);
 
 /** A cell read from one base file and its updates: S-57 or S-101. */
@@ -275,12 +274,6 @@ function holdsCell(dir: string | undefined, holding: ReadonlySet<string>): boole
   return dir !== undefined && [...holding].some((d) => d === dir || d.startsWith(dir + path.sep));
 }
 
-/**
- * `sources` with one copy of each cell name, the newer edition or update where two copies
- * meet (the first on a tie), in the order of the copies kept: a cell in the cells directory
- * and the same cell in Charts Provider's offer are one cell.
- */
-/** `source` in place of the copy `kept` names when it is newer; the older one skipped. */
 function keepNewer(
   scan: CellScan,
   kept: { at: number; rank?: number },
@@ -302,6 +295,11 @@ function keepNewer(
   }
 }
 
+/**
+ * `sources` with one copy of each cell name, the newer edition or update where two copies
+ * meet (the first on a tie), in the order of the copies kept: a cell in the cells directory
+ * and the same cell in Charts Provider's offer are one cell.
+ */
 export function newestByName(sources: readonly string[]): string[] {
   return newestCopies(sources).cells;
 }
