@@ -73,9 +73,10 @@ export function watchChartsProviderS100(app: PropertyValues): () => void {
 export const chartsProviderS100 = (): ChartsProviderS100Api | undefined => offered;
 
 /**
- * The S-101 base cells Charts Provider serves, each name once, in path order: an official cell
- * always, an Open Data Charts cell (advisory) only with `odc`. None without an offer, or when
- * it cannot be read.
+ * The S-101 base cells Charts Provider serves, each path once, in path order: an official cell
+ * always, an Open Data Charts cell (advisory) only with `odc`. Copies of a cell in two chart
+ * sets are all given, for the build to read the newest. None without an offer, or when it
+ * cannot be read.
  */
 export function s101Cells(odc: boolean, api = offered): string[] {
   if (!isOffer(api)) {
@@ -87,20 +88,19 @@ export function s101Cells(odc: boolean, api = offered): string[] {
   } catch {
     return [];
   }
-  const files = new Map<string, string>();
+  const files = new Set<string>();
   for (const chart of Array.isArray(charts) ? charts : []) {
     if (chart.product !== S101_PRODUCT) {
       continue;
     }
     for (const cell of chart.cells ?? []) {
       const base = cell.paths[0];
-      const name = typeof base === "string" ? path.basename(base).toUpperCase() : "";
-      if (isS101File(name) && (odc || !isOdcS101Cell(name)) && !files.has(name)) {
-        files.set(name, base as string);
+      if (typeof base === "string" && isS101File(base) && (odc || !isOdcS101Cell(base))) {
+        files.add(base);
       }
     }
   }
-  return [...files.values()].sort();
+  return [...files].sort();
 }
 
 /** Each cell with the stamp of its files, so a cell changed at the same path counts as changed. */

@@ -58,6 +58,16 @@ function propertyValues() {
 }
 
 describe("s101Cells", () => {
+  it("gives every copy of a cell once, for the newest to be read", () => {
+    const copy = "/data/charts/enc2/101FR00ABCDEF/101FR00ABCDEF.000";
+    expect(
+      s101Cells(
+        false,
+        offer(() => [[ENC], [copy], [ENC]])
+      )
+    ).toEqual([ENC, copy].sort());
+  });
+
   it("reads each S-101 base cell once, Open Data Charts cells only when asked", () => {
     const api = offer(() => [
       [ENC, ENC.replace(".000", ".001")],
