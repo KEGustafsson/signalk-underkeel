@@ -7,7 +7,7 @@ import type { CellInfo } from "./cells";
 import { usageBandFromName } from "./cells";
 import { baseVersion, dsidVersion, encFiles, encStamp, isIso8211, readEncCell } from "./enc-wasm";
 import { isOdcS101Cell, isS101File, readS101Cell } from "./s101-cell";
-import { s101VersionRank } from "./s101-files";
+import { s101Readable, s101VersionRank } from "./s101-files";
 
 /**
  * Where a cell is read from: an S-57 base cell (`.000`, its updates beside
@@ -21,7 +21,8 @@ import { s101VersionRank } from "./s101-files";
 export const isEncFile = (source: string): boolean => /\.000$/i.test(source) && !isS101File(source);
 
 /** A cell read from one base file and its updates: S-57 or S-101. */
-export const isCellFile = (source: string): boolean => isEncFile(source) || isS101File(source);
+export const isCellFile = (source: string): boolean =>
+  isEncFile(source) || (isS101File(source) && s101Readable());
 
 /** The cell's name: a cell file's from its file name, the DSID's for a directory. */
 export function sourceName(source: string): string {

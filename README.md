@@ -59,7 +59,7 @@ and never steers the boat. The full list is under [Guarantees](#guarantees).
 
 ## Requirements
 
-- A Signal K server on Node.js 22 or newer.
+- A Signal K server on Node.js 22 or newer; S-101 cells need Node.js 22.12 or newer.
 - Unencrypted S-57 ENC cells for your area. The plugin reads them with its own WebAssembly
   build of GDAL; nothing needs installing. Encrypted S-63 cells are not supported.
 - The vessel's draft, set in the plugin or in Signal K `design.draft.maximum`.

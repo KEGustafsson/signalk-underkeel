@@ -9,8 +9,8 @@ export type GeometryModule = typeof import("@dirkwa/s-100/geometry");
 
 /**
  * `@dirkwa/s-100` is an ES module, which Node's `require()` loads from 22.12 on. It is loaded at
- * the first S-101 cell read, so on an older Node the plugin still starts and refuses S-101
- * cells alone, with the reason.
+ * the first S-101 cell met, so on an older Node the plugin still starts and leaves S-101 cells
+ * out (`s101Readable`).
  */
 let s100: { s101: S101Module; geometry: GeometryModule } | undefined;
 export const s100Lib = (): { s101: S101Module; geometry: GeometryModule } =>
@@ -18,6 +18,21 @@ export const s100Lib = (): { s101: S101Module; geometry: GeometryModule } =>
     s101: require("@dirkwa/s-100/s101") as S101Module,
     geometry: require("@dirkwa/s-100/geometry") as GeometryModule
   });
+
+let readable: boolean | undefined;
+
+/** Whether this Node can load the S-101 reader; S-101 cells are no cells where it cannot. */
+export function s101Readable(): boolean {
+  if (readable === undefined) {
+    try {
+      s100Lib();
+      readable = true;
+    } catch {
+      readable = false;
+    }
+  }
+  return readable;
+}
 
 /** An S-101 cell's files as read once: their stamp, then the base cell's bytes and its updates'. */
 export interface S101Capture {

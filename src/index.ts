@@ -43,7 +43,13 @@ import {
   watchSharedCells,
   withSharedCells
 } from "./shared-enc";
-import { watchChartsProviderS100, watchS101Cells, withS101Cells } from "./charts-provider-s100";
+import {
+  s101Cells,
+  watchChartsProviderS100,
+  watchS101Cells,
+  withS101Cells
+} from "./charts-provider-s100";
+import { s101Readable } from "./ingest/s101-files";
 import { watchChartsProviderWfs } from "./charts-provider-wfs";
 import { watchChartTiles } from "./charts-provider-tiles";
 import { watchS104 } from "./s104-offer";
@@ -270,6 +276,10 @@ function followS101Cells(
   restart: (() => void) | undefined
 ): PluginConfig {
   own.defer(watchChartsProviderS100(c.app));
+  if (s101Cells(true).length > 0 && !s101Readable()) {
+    c.app.error(`S-101 cells need Node 22.12 or newer (this is ${process.version}); left out`);
+    return configured;
+  }
   const config = withS101Cells(configured);
   if (config.chartsProviderEnc !== undefined) {
     const odc = config.openDataCharts !== undefined;

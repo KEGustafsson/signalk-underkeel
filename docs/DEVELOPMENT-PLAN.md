@@ -580,7 +580,8 @@ of them restarts the plugin as a change of the ENC store does. A cell both in th
 offered is read once, the newer edition or update. An offered cell's catalogue entry says so
 (`offered`), so the missing-store guard asks the store only for the cells read from it. A build
 reads each S-101 cell's files once, before the phase that needs them, so every phase parses the
-same generation.
+same generation. `@dirkwa/s-100` is an ES module, which `require()` loads from Node 22.12 on;
+on an older Node S-101 cells are left out, with the reason, and S-57 cells are read as before.
 
 **S-102 depth grids (decision, 2026-12-20, issue #130; not implemented).** Charts Provider lists
 an S-100 exchange set's S-102 datasets as a chart of type `S-102` (`<identifier>-s102`, its files
