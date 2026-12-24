@@ -7,6 +7,7 @@ import { DEFAULT_DREDGED, ODC_READING } from "./ingest/odc";
 import type { Bbox } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { readBox } from "./spatial/build-box";
+import { isOwnCell } from "./ingest/advisory";
 import { transientReadError } from "./spatial/block-reader";
 import { savedIndexIsCurrent } from "./spatial/chart-index";
 
@@ -234,14 +235,18 @@ export function recordHold(
 }
 
 /**
- * Whether the index committed in `d.indexDir` was built from the chart cells `cells` names: its
- * box records the cells as the build read them, which a cell put back between the build and the
- * record would make differ.
+ * Whether the index committed in `d.indexDir` was built from exactly the chart cells `cells`
+ * names: its box records the cells as the build read them, with the cells the build writes
+ * itself, which a cell put back, or come and gone, between the build and the record would make
+ * differ.
  */
 function builtFrom(d: HoldInputs, cells: string): boolean {
-  const built = new Set(readBox(d.indexDir)?.sources);
-  return (JSON.parse(cells) as string[]).every((key) => built.has(key));
+  const built = (readBox(d.indexDir)?.sources ?? []).filter((key) => !isOwnKey(key)).sort();
+  return JSON.stringify(built) === JSON.stringify([...(JSON.parse(cells) as string[])].sort());
 }
+
+/** A box source key of a cell the build writes itself (`cellKey` starts with the name). */
+const isOwnKey = (key: string): boolean => isOwnCell({ name: key.split(" ")[0] });
 
 const sameBbox = (a: Bbox, b: Bbox): boolean => a.every((v, i) => v === b[i]);
 

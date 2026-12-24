@@ -490,6 +490,25 @@ describe("a planning index's record", () => {
   });
 });
 
+describe("a planning index's record, built from a cell since gone", () => {
+  test("is not saved", async () => {
+    const c = counting();
+    const extra: WfsRefresher = async (job, signal, progress) => {
+      const r = await c.refresh(job, signal, progress);
+      // As if the build had read a cell that went before the record.
+      const file = path.join(job.build.indexDir, "box.json");
+      const box = JSON.parse(fs.readFileSync(file, "utf8")) as { sources: string[] };
+      box.sources.push("101FR00GONE001 files gone");
+      fs.writeFileSync(file, JSON.stringify(box));
+      return r;
+    };
+    const b = boxes(extra);
+    expect((await b.prepare(REGION, NEVER)).ok).toBe(true);
+    expect(readHold(path.join(dir, "planning-index"))).toBeUndefined();
+    b.stop();
+  });
+});
+
 describe("prepare with held", () => {
   test("gives what is held or saved, and starts no build: 404 with neither", async () => {
     const c = counting();
