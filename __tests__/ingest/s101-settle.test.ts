@@ -3,7 +3,9 @@ import os from "os";
 import path from "path";
 import type { S101Dataset } from "@dirkwa/s-100/s101";
 import * as encWasm from "../../src/ingest/enc-wasm";
-import { captureS101, InputsChanged } from "../../src/ingest/s101-files";
+import { captureS101, InputsChanged, nodeAtLeast } from "../../src/ingest/s101-files";
+import { planIndex } from "../../src/index-loader";
+import { cellsConfig } from "../helpers/cells-config";
 import * as buildInputs from "../../src/spatial/build-inputs";
 import { checkSettled, settleS101 } from "../../src/spatial/build-inputs";
 import { runBuild } from "../../src/spatial/build-worker";
@@ -158,7 +160,7 @@ it("keeps the chosen copy when a rival is gone, and checks the rival stays gone"
 
 it("reads none of the cells a box leaves out, and still checks them at handoff", () => {
   const near = cell("near/101FR00ABCDEF.000", "1.0");
-  const far = cell("far/101FR00ABCDEF.000", "1.0", 20);
+  const far = cell("far/101FR00FARAWAY.000", "1.0", 20);
   const settled = settleS101({ dirs: [near, far] }, (dirs) => dirs.filter((d) => d !== far));
   expect([...settled.captures.keys()]).toEqual([near]);
   expect(settled.reached).toEqual([near]);
@@ -171,4 +173,54 @@ it("ranks the older copies in the cells directory again, and one path once", () 
   const newer = cell("store/b/101FR00ABCDEF.000", "2.0");
   const inputs = cellInputs(path.join(dir, "store"), [newer]);
   expect(inputs).toEqual({ store: [newer], cells: [newer], rivals: [older] });
+});
+
+it("ranks a cell whose rival reaches the box though the chosen copy does not", () => {
+  const chosen = cell("a/101FR00ABCDEF.000", "1.0", 20);
+  const rival = cell("b/101FR00ABCDEF.000", "2.0");
+  const settled = settleS101({ dirs: [chosen], rivals: [rival] }, (dirs) =>
+    dirs.filter((d) => d === rival)
+  );
+  expect(settled.job.dirs).toEqual([rival]);
+  expect(settled.reached).toEqual([rival]);
+});
+
+it("records the box with the stamps of the cells it left out as they were settled", () => {
+  const far = cell("101FR00ABCDEF.000", "1.0", 20);
+  const box = { bbox: [10, 50, 10.1, 50.1] as [number, number, number, number] };
+  const settled = settleS101(
+    { dirs: [far], box: { ...box, sources: ["101FR00ABCDEF files planned"] } },
+    () => []
+  );
+  expect(settled.job.box?.sources).toEqual(["101FR00ABCDEF files " + encWasm.encStamp(far)]);
+});
+
+it("compares a saved index of offered cells with the offer, with no cells directory", () => {
+  const offered = cell("offer/101FR00ABCDEF.000", "2.0");
+  const indexDir = path.join(dir, "index");
+  fs.mkdirSync(indexDir);
+  const saved = {
+    name: "101FR00ABCDEF",
+    edition: 1,
+    update: 0,
+    band: 5,
+    source: "Shom",
+    files: "an older read",
+    offered: true
+  };
+  fs.writeFileSync(
+    path.join(indexDir, "cells.json"),
+    JSON.stringify({ version: 1, cells: [saved] })
+  );
+  fs.writeFileSync(path.join(indexDir, "pyramid.bin"), "");
+  const cfg = cellsConfig({ cellsDir: path.join(dir, "gone"), indexDir, boxRadiusKm: 0 });
+  const p = planIndex({ ...cfg, s101Cells: [offered] }, dir);
+  expect("build" in p && p.build.dirs).toEqual([offered]);
+});
+
+it("knows which Node can read S-101 cells", () => {
+  expect(nodeAtLeast("22.17.1", [22, 18])).toBe(false);
+  expect(nodeAtLeast("22.18.0", [22, 18])).toBe(true);
+  expect(nodeAtLeast("24.0.0", [22, 18])).toBe(true);
+  expect(nodeAtLeast("21.9.0", [22, 18])).toBe(false);
 });

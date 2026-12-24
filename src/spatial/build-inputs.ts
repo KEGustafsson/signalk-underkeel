@@ -38,8 +38,8 @@ const stampNow = (dir: string): string => {
 };
 
 /**
- * `job` settled on its S-101 cells. With `inBox`, the cells it leaves out are only stamped, as
- * are their other copies: one that changes is caught at handoff, and the box costs no reads.
+ * `job` settled on its S-101 cells. With `inBox`, a cell none of whose copies reaches the box is
+ * only stamped, with its copies: one that changes is caught at handoff, and costs no read.
  */
 export function settleS101<J extends Settleable>(
   job: J,
@@ -50,7 +50,11 @@ export function settleS101<J extends Settleable>(
   for (const dir of [...job.dirs.filter(isS101File), ...rivals]) {
     stamps.set(dir, stampNow(dir));
   }
-  const reaching = new Set(inBox ? inBox(job.dirs) : job.dirs);
+  const reaching = new Set(inBox ? inBox([...job.dirs, ...rivals]) : job.dirs);
+  // A cell reaches the box when any of its copies does: a rival may be the newer one.
+  const reachingCells = new Set([...reaching].filter(isS101File).map(sourceName));
+  const reaches = (dir: string): boolean =>
+    isS101File(dir) ? reachingCells.has(sourceName(dir)) : reaching.has(dir);
   const captures = new Map<string, S101Capture>();
   const read = (dir: string): S101Capture => {
     const c = captureS101(dir);
@@ -58,10 +62,10 @@ export function settleS101<J extends Settleable>(
     return c;
   };
   const dirs = job.dirs.map((dir) =>
-    isS101File(dir) && reaching.has(dir) ? newestCopy(dir, rivals, read, captures) : dir
+    isS101File(dir) && reaches(dir) ? newestCopy(dir, rivals, read, captures) : dir
   );
-  const reached = inBox && dirs.filter((d, i) => reaching.has(job.dirs[i] as string));
-  const box = job.box && { ...job.box, sources: settledSources(job.box.sources, captures) };
+  const reached = inBox && dirs.filter((d) => reaches(d));
+  const box = job.box && { ...job.box, sources: settledSources(job.box.sources, dirs, stamps) };
   return {
     job: { ...job, dirs, ...(box ? { box } : {}) },
     captures,
@@ -102,11 +106,18 @@ function newestCopy(
 }
 
 /**
- * `sources` (`sourceKeys`) with each chosen S-101 cell's key from its read, so the next start
- * compares its cells with what the build read.
+ * `sources` (`sourceKeys`) with each chosen S-101 cell's key from its stamp as settled, read or
+ * looked at, so the next start compares its cells with what the build saw. A cell gone by then
+ * keeps no stamp the cells can match: the next start builds again.
  */
-function settledSources(sources: readonly string[], captures: Map<string, S101Capture>): string[] {
-  const read = new Map([...captures].map(([dir, c]) => [`${sourceName(dir)} files `, c.files]));
+function settledSources(
+  sources: readonly string[],
+  dirs: readonly string[],
+  stamps: ReadonlyMap<string, string>
+): string[] {
+  const read = new Map(
+    dirs.filter(isS101File).map((dir) => [`${sourceName(dir)} files `, stamps.get(dir) ?? ABSENT])
+  );
   return sources
     .map((key) => {
       for (const [prefix, files] of read) {
