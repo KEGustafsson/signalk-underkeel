@@ -1,6 +1,7 @@
 import path from "path";
 import type { Clock } from "./clock";
 import type { PluginConfig } from "./config";
+import { encStamp } from "./ingest/enc-wasm";
 import { isS101File, isOdcS101Cell } from "./ingest/s101-cell";
 
 /**
@@ -102,8 +103,22 @@ export function s101Cells(odc: boolean, api = offered): string[] {
   return [...files.values()].sort();
 }
 
+/** Each cell with the stamp of its files, so a cell changed at the same path counts as changed. */
+function generation(cells: readonly string[]): string {
+  return cells
+    .map((f) => {
+      try {
+        return `${f} ${encStamp(f)}`;
+      } catch {
+        return `${f} unreadable`;
+      }
+    })
+    .join("\n");
+}
+
 /**
- * Calls `onChange` once the S-101 cells `s101Cells(odc)` gives differ from `started`, read
+ * Calls `onChange` once the S-101 cells `s101Cells(odc)` gives, or their files, differ from
+ * `started` as they are when the watch starts, read
  * `settleMs` after Charts Provider last told of a change: it tells of every chart it adds,
  * changes or removes, and of its charts read again. Returns the call that stops watching.
  */
@@ -114,7 +129,7 @@ export function watchS101Cells(
   onChange: () => void,
   settleMs = 5_000
 ): () => void {
-  const was = started.join("\n");
+  const was = generation(started);
   let changedAt: number | undefined;
   let timer: unknown;
   let unsubscribe: (() => void) | undefined;
@@ -136,7 +151,7 @@ export function watchS101Cells(
     }
     changedAt = undefined;
     stopTimer();
-    if (s101Cells(odc).join("\n") !== was) {
+    if (generation(s101Cells(odc)) !== was) {
       stop();
       onChange();
     }

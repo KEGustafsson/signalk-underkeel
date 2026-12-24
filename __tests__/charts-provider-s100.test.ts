@@ -1,3 +1,6 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import type { ChartsProviderS100Api } from "../src/charts-provider-s100";
 import {
   chartsProviderS100,
@@ -117,6 +120,26 @@ describe("watchS101Cells", () => {
     expect(restarts).toBe(1);
     stop();
     stopFollowing();
+  });
+
+  it("restarts once a cell is written again at the same path", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uk-s100-"));
+    const file = path.join(dir, "101FR00ABCDEF.000");
+    fs.writeFileSync(file, "edition 1");
+    const pv = propertyValues();
+    const stopFollowing = watchChartsProviderS100(pv.app);
+    const api = offer(() => [[file]]);
+    pv.emit(api);
+    const clock = fakeClock(0);
+    let restarts = 0;
+    const stop = watchS101Cells([file], false, clock, () => restarts++, 5_000);
+    fs.writeFileSync(file, "edition 2, longer");
+    api.tell();
+    clock.advance(6_000);
+    expect(restarts).toBe(1);
+    stop();
+    stopFollowing();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("restarts when an offer with other cells appears after the start", () => {
