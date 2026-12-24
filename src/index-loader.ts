@@ -243,10 +243,12 @@ function scanCells(
   cellsDir: string | undefined,
   saved: readonly CellInfo[] | undefined
 ): { scan: CellScan } | { away: string } {
-  if (saved && cellsDir && !fs.existsSync(cellsDir)) {
+  const gone = Boolean(cellsDir) && !fs.existsSync(cellsDir as string);
+  if (gone && saved?.some((c) => c.offered !== true)) {
     return { away: `${cellsDir} not found` };
   }
-  const scan = scanCellSources(cellsDir);
+  // A saved index of offered cells alone needs no cells directory: it is compared with the offer.
+  const scan = gone && saved ? { sources: [], skipped: [] } : scanCellSources(cellsDir);
   const where = cellsDir ?? "the charts provider's ENC";
   return storeCellsMissing(cellsDir, scan.sources, saved)
     ? { away: [`no S-57 cell found in ${where}`, ...unreadableNote(where, scan)].join("; ") }
