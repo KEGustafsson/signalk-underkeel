@@ -191,6 +191,19 @@ describe("silent areas", () => {
     expect(M.areas({ across }, boat, [])[0]).toMatchObject({ where: "167 m away", listed: true });
   });
 
+  test("an area half the globe away is far, and one drawn across 180° is one area", () => {
+    const antipode = square("Alaska", -158, 60);
+    expect(M.areas({ antipode }, BOAT, [])[0]).toMatchObject({ listed: false });
+    const across = square("Lagoon", 180, 0);
+    // As charts store it: no longitude past 180°.
+    across.feature.geometry.coordinates[0]?.forEach((c) => {
+      const lon = Number(c[0]);
+      c[0] = lon > 180 ? lon - 360 : lon;
+    });
+    const boat = { latitude: 0, longitude: -179.9995 };
+    expect(M.areas({ across }, boat, [])[0]).toMatchObject({ where: "you are here" });
+  });
+
   test("lists every region by name where the position is not known", () => {
     expect(M.areas(regions, undefined, []).map((a) => [a.name, a.where, a.listed])).toEqual([
       ["Fuel dock", "", true],

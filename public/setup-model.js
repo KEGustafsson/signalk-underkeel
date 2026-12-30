@@ -168,10 +168,11 @@
     const polygons = g.type === "Polygon" ? [coordinates] : g.type === "MultiPolygon" ? coordinates : [];
     const east = KM_PER_DEG * Math.cos((position.latitude * Math.PI) / 180);
     return polygons.reduce(function (least, rings) {
+      let lon = position.longitude;
       const at = (rings[0] || []).map(function (c) {
-        // The short way round, also across 180°.
-        const degrees = ((c[0] - position.longitude + 540) % 360) - 180;
-        return [degrees * east, (c[1] - position.latitude) * KM_PER_DEG];
+        // The short way from the corner before, so a ring across 180° stays in one piece.
+        lon += ((c[0] - lon + 540) % 360) - 180;
+        return [(lon - position.longitude) * east, (c[1] - position.latitude) * KM_PER_DEG];
       });
       // Even-odd: the boat, at 0, 0, is inside when an odd number of sides lie to its east.
       const crossed = at.filter(function (a, i) {
