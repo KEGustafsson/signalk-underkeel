@@ -68,12 +68,15 @@ describe("public reason", () => {
     expect(publicReason(raw)).toBe(shown);
   });
 
-  test("an S-57 cell file keeps its name, its directory does not", () => {
+  test("a cell file keeps its name, its directory does not", () => {
     expect(publicReason("cell /srv/charts/ENC_ROOT/US5MA22M/US5MA22M.000: bad record")).toBe(
       "cell <path>/US5MA22M.000: bad record"
     );
     expect(publicReason("update C:\\srv\\charts\\FI5HKI01.002 skipped")).toBe(
       "update <path>/FI5HKI01.002 skipped"
+    );
+    expect(publicReason("S-101 cell /srv/s100/101ODCXZ12-3936-2304.000 cannot be read: x")).toBe(
+      "S-101 cell <path>/101ODCXZ12-3936-2304.000 cannot be read: x"
     );
   });
 
