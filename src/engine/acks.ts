@@ -293,16 +293,9 @@ function positionCapped(result: LookaheadResult): boolean {
   return result.capped === true;
 }
 
-/**
- * Whether a boat in a zone floats where the chart says it cannot. The skipper marked the place and
- * `navigation.state` says the boat is moored there: neither is enough alone. The echo sounder,
- * where there is one, must agree.
- */
-function afloat(result: LookaheadResult, { moored, depth, waterLevel }: SuppressionContext) {
-  // Below the surface the boat needs its draft, the waves and the margin.
-  const needs = (result.threshold ?? Infinity) + waterLevel.h;
-  return moored === true && (depth === undefined || depth >= needs);
-}
+/** Whether the echo sounder shows less water than the draft, the waves and the margin take. */
+const tooShallow = (result: LookaheadResult, { depth, waterLevel }: SuppressionContext): boolean =>
+  depth !== undefined && depth < (result.threshold ?? Infinity) + waterLevel.h;
 
 const lowered = (r: LookaheadResult, why: string): LookaheadResult => ({
   ...r,
@@ -316,11 +309,14 @@ export function suppress(result: LookaheadResult, ctx: SuppressionContext): Look
     return result;
   }
   const rings = riskyRings(result, ctx.thresholds);
-  const zone = ctx.moored === false ? undefined : ctx.zones.find((z) => inZone(rings, z));
+  const counts = ctx.moored !== false && !tooShallow(result, ctx);
+  const zone = counts ? ctx.zones.find((z) => inZone(rings, z)) : undefined;
   const within = `in mooring zone ${zone?.name}`;
   if (certain(result, ctx.certainWithin)) {
+    // The skipper marked the place and `navigation.state` says the boat is moored there: neither
+    // is enough alone.
     const sounder = ctx.depth === undefined ? "depth not measured" : "afloat by the sounder";
-    return zone && afloat(result, ctx) ? lowered(result, `${within}, ${sounder}`) : result;
+    return zone && ctx.moored ? lowered(result, `${within}, ${sounder}`) : result;
   }
   if (zone) {
     return lowered(result, within);

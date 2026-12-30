@@ -2632,18 +2632,18 @@ closing repeat would drop a vertex and could enlarge the zone.
 
 **Decision (moored in its zone, 2026-12-30, issue #137; proposed).** A mooring zone also covers a
 negative mean UKC within `certainWithin`, charted land included, while `navigation.state` is
-`moored` and a fresh echo sounder depth, where there is one, is at least the draft, the wave
-allowance and the margin. It is published as `alert`, never `normal`. At a berth the chart draws as
-land the alarm sounded for as long as the boat lay there, and an alarm that never ends hides the
-next one. Neither the zone nor the state is enough alone: a boat under way can run aground inside
-its zone, and signalk-autostate also says `moored` of a boat that drifts less than 100 m in 10
-minutes. Whether the boat lies still is that plugin's to tell and is not worked out here. No zone
-counts while the state is anything but `moored`; with no state a zone counts as it did before,
-without this rule. Every risky footprint must lie in the zone, so a boat that leaves it sounds at
-once. An acknowledgement still never covers a negative mean UKC, and a capped tick (§4.8) is never
-lowered. `POST /berth` (readwrite) draws the zone: a region 20 m past the hull around a moored
-boat, saved in the settings without the restart that would sound the alarm again. The panel offers
-it only while it would silence what sounds (`mooringZones.offer` in `GET /status`).
+`moored`. It is published as `alert`, never `normal`. At a berth the chart draws as land the alarm
+sounded for as long as the boat lay there, and an alarm that never ends hides the next one. Neither
+the zone nor the state is enough alone: a boat under way can run aground inside its zone, and
+signalk-autostate also says `moored` of a boat that drifts less than 100 m in 10 minutes. Whether
+the boat lies still is that plugin's to tell and is not worked out here. No zone counts while the
+state is anything but `moored`, nor while a fresh echo sounder depth is less than the draft, the
+wave allowance and the margin take; with no state a zone counts as it did before, without this
+rule. Every risky footprint must lie in the zone, so a boat that leaves it sounds at once. An
+acknowledgement still never covers a negative mean UKC, and a capped tick (§4.8) is never lowered.
+`POST /berth` (readwrite) draws the zone: a region 20 m past the hull around a moored boat, saved
+in the settings without the restart that would sound the alarm again. The panel offers it only
+while it would silence what sounds (`mooringZones.offer` in `GET /status`).
 
 ### 4.13 Living chart
 

@@ -256,6 +256,14 @@ describe("acknowledged passages", () => {
     expect([state(true), state(false), state(undefined)]).toEqual(["alert", "warn", "alert"]);
   });
 
+  test("a zone does not lower a likely shoal the sounder confirms", () => {
+    const zones = [{ name: "home berth", polygon: PASSAGE, holes: [] }];
+    // The result needs 2.5 m at a level of 0.2 m.
+    const state = (depth: number) =>
+      suppress(WARN, ctx({ acks: [], zones, moored: true, depth })).state;
+    expect([state(2.8), state(2.6)]).toEqual(["alert", "warn"]);
+  });
+
   describe("at a berth charted as land", () => {
     const HULL = box(22.001, 60.002, 22.0012, 60.0021);
     const ASHORE = result("alarm", [fp(0, HULL, 1, -Infinity)]);

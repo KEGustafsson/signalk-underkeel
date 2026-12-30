@@ -38,8 +38,8 @@ const INPUTS: Record<string, { key: keyof NavState; read: (v: unknown) => unknow
   "navigation.gnss.methodQuality": { key: "methodQuality", read: asString },
   "environment.water.waves.significantHeight": { key: "waveHeight", read: (v) => asNumber(v) },
   "navigation.state": { key: "state", read: asString },
-  "environment.depth.belowSurface": { key: "depth", read: asDepth },
-  "environment.depth.belowTransducer": { key: "depth", read: asDepth }
+  "environment.depth.belowSurface": { key: "belowSurface", read: asDepth },
+  "environment.depth.belowTransducer": { key: "belowTransducer", read: asDepth }
 };
 
 export const INPUT_PATHS = Object.keys(INPUTS);

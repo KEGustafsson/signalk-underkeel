@@ -233,6 +233,26 @@ describe("mooring zones from Signal K regions", () => {
     ]);
   });
 
+  test("a slow read never brings back the zones of before a later one", async () => {
+    const region = { feature: { geometry: { type: "Polygon", coordinates: [square] } } };
+    let answer: (region: unknown) => void = () => undefined;
+    const slow = new Promise((resolve) => (answer = resolve));
+    const chosen = ["home"];
+    const seen: number[] = [];
+    const watch = watchZones(
+      () => chosen,
+      () => (seen.length === 0 && chosen.length === 1 ? slow : Promise.resolve(region)),
+      { setInterval: () => 1, clearInterval: () => undefined },
+      ({ zones }) => seen.push(zones.length)
+    );
+    chosen.push("Nauvo");
+    await watch.read();
+    answer(region);
+    await new Promise((r) => setImmediate(r));
+    expect(seen).toEqual([2]);
+    watch.stop();
+  });
+
   test("a region chosen or moved later counts at the next read, and none after the stop", async () => {
     const region = (name: string) => ({
       name,

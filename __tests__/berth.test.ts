@@ -4,7 +4,8 @@ import path from "path";
 import underkeel = require("../src/index");
 import { haversine } from "../src/foundation/geo";
 import type { LonLat } from "../src/foundation/geo";
-import { chartsProviderAt } from "./helpers/charts-provider";
+import { CHARTS_PROVIDER_ID } from "../src/shared-enc";
+import { installChartsProvider } from "./helpers/charts-provider";
 import { CELLS, LAND, prepareFixtureIndex, seedFixtureIndex } from "./helpers/fixture-index";
 import { fakeApp, fakeClock, fakeRouter, lastValue, navDelta, T0 } from "./helpers/plugin-harness";
 
@@ -52,8 +53,16 @@ function berthed(state: string | undefined, broken: { region?: true; save?: true
   const { router, call, post, levels } = fakeRouter();
   plugin.registerWithRouter?.(router as never);
   seedFixtureIndex(dataDir);
-  const settings = { ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18 };
-  plugin.start({ ...settings, mooringZones: ["elsewhere"] }, () => undefined);
+  const provider = installChartsProvider(CELLS);
+  const settings = { chartsProvider: CHARTS_PROVIDER_ID, boxRadiusKm: 0, leafZoom: 18 };
+  const restarts: object[] = [];
+  plugin.start({ ...settings, mooringZones: ["elsewhere"] }, (c) => restarts.push(c));
+  /** The charts change, which restarts the plugin with the settings it passes on to be saved. */
+  const newCharts = (): object | undefined => {
+    provider.emit("Test_Set");
+    clock.advance(15_000);
+    return restarts.at(-1);
+  };
   const lie = (said = state, sog = 0): unknown => {
     clock.advance(1000);
     const nav = navDelta(LAND[0], LAND[1], sog, clock.now());
@@ -68,7 +77,8 @@ function berthed(state: string | undefined, broken: { region?: true; save?: true
   };
   const offer = (): unknown =>
     (call("/v1/status").body as { mooringZones: { offer: boolean } }).mooringZones.offer;
-  return { f, plugin, post, lie, offer, regions, levels };
+  const minute = (): void => clock.advance(60_000);
+  return { f, plugin, post, lie, offer, newCharts, minute, regions, levels };
 }
 
 const ALARM = ["alarm", "visual", "sound"];
@@ -95,6 +105,33 @@ test("marking the berth silences the alarm at once, is saved and drawn, and ends
   expect(new Set(ring.map((c) => Math.round(haversine(LAND, c))))).toEqual(new Set([26]));
   expect(b.lie("motoring", 1.5)).toEqual(ALARM);
   expect(b.levels.get("POST /v1/berth")).toBe("readwrite");
+  b.plugin.stop();
+});
+
+test("a marked berth outlives the restart that new charts bring", async () => {
+  const b = berthed("moored");
+  b.lie();
+  const { id } = (await b.post("/v1/berth", {})).body as { id: string };
+  expect(b.newCharts()).toMatchObject({ mooringZones: ["elsewhere", id] });
+  b.plugin.stop();
+});
+
+test("a boat in a hole cut out of a silent area has a berth of its own to mark", async () => {
+  const b = berthed("moored");
+  const box = (half: number): LonLat[] =>
+    [-1, 1, 1, -1, -1].map((x, i): LonLat => [
+      LAND[0] + x * half,
+      LAND[1] + ([-1, -1, 1, 1, -1][i] ?? 0) * half
+    ]);
+  b.regions.set("elsewhere", { name: "Harbour", feature: { geometry: { coordinates: [] } } });
+  Object.assign(b.regions.get("elsewhere")?.feature.geometry ?? {}, {
+    type: "Polygon",
+    coordinates: [box(0.004), box(0.002)]
+  });
+  b.minute();
+  await new Promise((r) => setImmediate(r));
+  expect([b.lie(), b.offer()]).toEqual([ALARM, true]);
+  expect((await b.post("/v1/berth", {})).code).toBe(201);
   b.plugin.stop();
 });
 

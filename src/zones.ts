@@ -90,10 +90,12 @@ export function watchZones(
   use: (found: { zones: Zone[]; errors: string[] }) => void
 ): ZoneWatch {
   let stopped = false;
+  let reads = 0;
   const read = async (): Promise<void> => {
+    const turn = ++reads;
     const found = await loadZones(ids(), getRegion);
-    // A slow read of an earlier start must not reach a later one.
-    if (!stopped) {
+    // A slow read must not undo a later one, nor reach a later start.
+    if (!stopped && turn === reads) {
       use(found);
     }
   };

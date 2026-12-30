@@ -43,8 +43,11 @@ let plugin = "up";
 let offer = false;
 /** What \`POST /berth\` answers. */
 let berthStatus = 201;
+/** Runs while the plugin works on it. */
+let meanwhile = async () => undefined;
 globalThis.fetch = async (_url, init) => {
   if (init.method === "POST") {
+    await meanwhile();
     return { status: berthStatus, json: async () => ({ name: "Berth 2026-12-30" }) };
   }
   if (plugin === "down") {
@@ -110,6 +113,15 @@ out.offered = button();
 berthStatus = 401;
 await berth.click();
 out.loggedOut = button();
+// A status that comes in meanwhile takes the offer back, and a refusal does not renew it.
+meanwhile = async () => {
+  offer = false;
+  listeners.forEach((f) => f());
+  await wait(20);
+};
+await berth.click();
+out.takenBack = button()[0];
+meanwhile = async () => undefined;
 berthStatus = 201;
 await berth.click();
 out.marked = button();
@@ -150,6 +162,7 @@ describe("details panel", () => {
       notOffered: ["hidden", ""],
       offered: ["offered", ""],
       loggedOut: ["offered", "Log in to Signal K to mark your berth."],
+      takenBack: "hidden",
       marked: ["hidden", expect.stringMatching(/^Marked as “Berth 2026-12-30”/)]
     });
   });

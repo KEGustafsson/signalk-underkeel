@@ -28,7 +28,9 @@ export function berthButton(button, note, done) {
     const reply = await markBerth();
     note.textContent = reply.text;
     button.disabled = false;
-    button.hidden = reply.ok;
+    if (reply.ok) {
+      button.hidden = true;
+    }
     done();
   });
   return (offered) => {

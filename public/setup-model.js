@@ -161,13 +161,14 @@
   const NEAR_KM = 10;
   const KM_PER_DEG = 111.32;
 
-  /** Kilometres from the boat at `position` to a region: 0 inside it, else to its nearest corner. */
+  /** Kilometres from the boat at `position` to a region: 0 inside it, else to its nearest side. */
   function distanceKm(region, position) {
     const g = (region.feature && region.feature.geometry) || {};
-    const polygons = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
+    const coordinates = g.coordinates || [];
+    const polygons = g.type === "Polygon" ? [coordinates] : g.type === "MultiPolygon" ? coordinates : [];
     const east = KM_PER_DEG * Math.cos((position.latitude * Math.PI) / 180);
     return polygons.reduce(function (least, rings) {
-      const at = rings[0].map(function (c) {
+      const at = (rings[0] || []).map(function (c) {
         return [(c[0] - position.longitude) * east, (c[1] - position.latitude) * KM_PER_DEG];
       });
       // Even-odd: the boat, at 0, 0, is inside when an odd number of sides lie to its east.
@@ -175,10 +176,14 @@
         const b = at[(i + 1) % at.length];
         return a[1] > 0 !== b[1] > 0 && a[0] - (a[1] * (b[0] - a[0])) / (b[1] - a[1]) > 0;
       });
-      const corners = at.map(function (a) {
-        return Math.hypot(a[0], a[1]);
+      const sides = at.map(function (a, i) {
+        const b = at[(i + 1) % at.length];
+        const x = b[0] - a[0];
+        const y = b[1] - a[1];
+        const along = Math.max(0, Math.min(1, -(a[0] * x + a[1] * y) / (x * x + y * y || 1)));
+        return Math.hypot(a[0] + along * x, a[1] + along * y);
       });
-      return crossed.length % 2 === 1 ? 0 : Math.min.apply(null, [least].concat(corners));
+      return crossed.length % 2 === 1 ? 0 : Math.min.apply(null, [least].concat(sides));
     }, Infinity);
   }
 
@@ -204,7 +209,7 @@
         const region = regions[id] || { name: "An area no longer drawn" };
         const km = position ? distanceKm(region, position) : Infinity;
         const on = ids.includes(id);
-        return { id: id, name: region.name || id, where: away(km), km: km, on: on, listed: on || !position || km <= NEAR_KM };
+        return { id: id, name: String(region.name || id), where: away(km), km: km, on: on, listed: on || !position || km <= NEAR_KM };
       })
       .sort(function (a, b) {
         return a.km === b.km ? a.name.localeCompare(b.name) : a.km - b.km;

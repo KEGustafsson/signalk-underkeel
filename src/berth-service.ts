@@ -27,7 +27,7 @@ function berthOf(m: Moored): { at: LonLat } | { why: string } {
     return { why: "navigation.state is not moored" };
   }
   // One area for one place, however often it is asked for.
-  return m.zones.some((z) => inside(at, z.polygon))
+  return m.zones.some((z) => inside(at, z.polygon) && !z.holes.some((h) => inside(at, h)))
     ? { why: "the boat is in a silent area already" }
     : { at };
 }

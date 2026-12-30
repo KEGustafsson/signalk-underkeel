@@ -307,7 +307,12 @@ function begin(
   const { app, clock, state, fetch, build } = c;
   own.defer(watchChartTiles(app));
   own.defer(watchChartsProviderWfs(app));
-  const config = followS101Cells(c, own, configured, restart && (() => restart(options)));
+  const config = followS101Cells(
+    c,
+    own,
+    configured,
+    restart && (() => restart(state.options ?? options))
+  );
   own.defer(watchS104(app));
   const wfs = own.own(startBox({ app, clock, state, config, fetch, build, own }), (w) => w.stop());
   const planning = own.own(
@@ -356,8 +361,9 @@ function begin(
     ),
     (z) => z.stop()
   );
-  own.own(watchAtStart(app, clock, state, plan, restart && (() => restart(options))), (w) =>
-    w.stop()
+  own.own(
+    watchAtStart(app, clock, state, plan, restart && (() => restart(state.options ?? options))),
+    (w) => w.stop()
   );
   mountAssets(app);
   app.registerResourceProvider(manifestProvider(VERSION));

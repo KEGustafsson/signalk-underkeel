@@ -232,7 +232,8 @@ export class Monitor {
       thresholds: this.config.lookahead.thresholds,
       certainWithin: this.config.lookahead.certainWithin,
       moored: this.nav.state && this.nav.state.value === "moored",
-      depth: this.freshValue(this.nav.depth)
+      // Below the transducer first: it reads as less water, never more.
+      depth: this.freshValue(this.nav.belowTransducer) ?? this.freshValue(this.nav.belowSurface)
     });
   }
 

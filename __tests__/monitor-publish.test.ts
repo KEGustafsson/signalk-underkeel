@@ -180,11 +180,17 @@ describe("tick publishing", () => {
       [x + d, y + d],
       [x - d, y + d]
     ];
-    const heard = (state: string, depth: number | null = null, sog = 0): unknown => {
+    const heard = (
+      state: string,
+      depth: number | null = null,
+      sog = 0,
+      belowSurface: number | null = null
+    ): unknown => {
       const nav = navDelta(x, y, sog, 0);
       const values = [
         ...(nav.updates[0]?.values ?? []),
         { path: "navigation.state", value: state },
+        { path: "environment.depth.belowSurface", value: belowSurface },
         { path: "environment.depth.belowTransducer", value: depth }
       ];
       r.tick({ ...nav, updates: [{ values }] } as never);
@@ -199,6 +205,8 @@ describe("tick publishing", () => {
     // The harness boat draws 3.2 m.
     expect(heard("moored", 4)).toEqual(["alert", "visual"]);
     expect(heard("moored", 3)).toEqual(alarm);
+    // A path the sounder leaves empty does not take back what it says on the other.
+    expect(heard("moored", null, 0, 3)).toEqual(alarm);
     expect(heard("moored", 0)).toEqual(["alert", "visual"]);
     expect(heard("motoring")).toEqual(alarm);
     expect(heard("moored", null, 1)).toEqual(alarm);

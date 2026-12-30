@@ -173,10 +173,16 @@ describe("silent areas", () => {
   test("lists the nearest first, saying where the boat is; one far away waits unless chosen", () => {
     expect(shown(undefined)).toEqual([
       ["here", "you are here", false, true],
-      ["near", "339 m away", false, true],
+      ["near", "334 m away", false, true],
       ["far", "22.2 km away", false, false]
     ]);
     expect(shown(["far"])[2]).toEqual(["far", "22.2 km away", true, true]);
+  });
+
+  test("a long area is as near as its nearest side, however far its corners are", () => {
+    const long = square("Fairway", 22, 60.004);
+    long.feature.geometry.coordinates[0]?.forEach((c) => (c[0] = 22 + (Number(c[0]) - 22) * 300));
+    expect(M.areas({ long }, BOAT, [])[0]).toMatchObject({ where: "334 m away", listed: true });
   });
 
   test("lists every region by name where the position is not known", () => {
@@ -205,6 +211,19 @@ describe("silent areas", () => {
       ["many", "you are here", true],
       ["none", "", false]
     ]);
+  });
+
+  test("a region of another plugin with no usable shape or name does not break the list", () => {
+    const shaped = (geometry: object) => ({ name: 7, feature: { geometry } });
+    const odd = {
+      a: shaped({ type: "Polygon" }),
+      b: shaped({ type: "Polygon", coordinates: [] }),
+      c: shaped({ type: "MultiPolygon" }),
+      d: shaped({ type: "GeometryCollection", geometries: [] })
+    };
+    expect(M.areas(odd, BOAT, ["a"]).map((x) => [x.name, x.where])).toEqual(
+      Object.keys(odd).map(() => ["7", ""])
+    );
   });
 
   test("the choice is saved as a list, and choosing back what is saved leaves nothing to save", () => {
