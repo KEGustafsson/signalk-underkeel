@@ -550,6 +550,7 @@ function warningsStep() {
       "div",
       { class: "switches" },
       toggle("livechart.enabled", "Learn from my sounder (living chart)"),
+      toggle("openDataCharts.enabled", "Fill chart gaps from Open Data Charts (not for navigation)"),
       toggle("wfs.enabled", "Fill chart gaps from Traficom WFS (not for navigation)"),
       toggle("groundingDetector.enabled", "Detect actual grounding")
     ),
