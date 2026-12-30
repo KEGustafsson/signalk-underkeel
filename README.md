@@ -1,9 +1,9 @@
 # signalk-underkeel
 
 A [Signal K](https://signalk.org/) server plugin that warns before a boat runs into water too
-shallow for its keel. It reads S-57 electronic nautical charts (ENC), combines the charted
-depth and the survey quality behind it with the vessel's draft, motion and the current water
-level, and publishes the risk of grounding ahead, route checks and a depth overlay for chart
+shallow for its keel. It reads S-57 and S-101 electronic nautical charts (ENC), combines the
+charted depth and the survey quality behind it with the vessel's draft, motion and the current
+water level, and publishes the risk of grounding ahead, route checks and a depth overlay for chart
 plotters such as [Freeboard-SK](https://github.com/SignalK/freeboard-sk).
 
 > Advisory navigation aid, non-commercial. Not ECDIS, and not a replacement for official
@@ -60,8 +60,8 @@ and never steers the boat. The full list is under [Guarantees](#guarantees).
 ## Requirements
 
 - A Signal K server on Node.js 22 or newer; S-101 cells need Node.js 22.18 or newer.
-- Unencrypted S-57 ENC cells for your area. The plugin reads them with its own WebAssembly
-  build of GDAL; nothing needs installing. Encrypted S-63 cells are not supported.
+- Unencrypted S-57 or S-101 ENC cells for your area. The plugin brings its own readers; nothing
+  needs installing. Encrypted S-63 cells are not supported.
 - The vessel's draft, set in the plugin or in Signal K `design.draft.maximum`.
 - GNSS position, course and speed over ground. Heading, rate of turn, speed through water,
   significant wave height and depth are used when present; roll (attitude) is not read.
@@ -110,8 +110,8 @@ S-101 cells are read too: an S-101 cell in the ENC store, and the S-101 cells th
 provider serves (2.37.0 or later), from its exchange sets and its Open Data Charts (S-100)
 sets. Each is read in place with `@dirkwa/s-100`, its updates applied, and ranks by its band
 as an S-57 cell does. Open Data Charts S-101 cells are read only with **Open Data Charts
-depths** on, and are advisory as those depths are (below). When the charts provider's S-101 cells change,
-the plugin restarts itself and rebuilds the index from them.
+depths** on, and are advisory as those depths are (below). When the charts provider's S-101
+cells change, the plugin restarts itself and rebuilds the index from them.
 
 Each new index box asks the charts provider for the ENC cells of its area. With its
 **Download the ENC cells around the vessel** on, it downloads the free ENC cells there into its
@@ -121,13 +121,13 @@ area, it has no ENC for this area (with its reason, such as no free ENC covering
 not running, or it is too old to be asked. Traficom WFS depths (below) are downloaded
 whatever ENC the charts provider has, and with none at all; Open Data Charts depths (below)
 are read from the sets downloaded in its Open Data Charts tab, also with no ENC.
-The cells are
-read in place with GDAL compiled to WebAssembly
-(gdal3.js), which the plugin installs with it, and the updates are applied as they are read.
+S-57 cells are read in place with GDAL compiled to WebAssembly (gdal3.js), which the plugin
+installs with it, and the updates are applied as they are read.
 Nothing is converted or written next to the cells. A cell without an `M_COVR` coverage layer
 is rejected. A cell's usage band comes from the third character of its name, else from its
 `DSID_INTU`, else from its compilation scale by the IHO ranges: Inland ENC cells, purpose 7 in
-both, at 1:2 000 are berthing (6). Depths in feet or fathoms and heights in feet, as the cell's
+both, at 1:2 000 are berthing (6). An S-101 cell's comes from its optimum display scale by the
+same ranges. Depths in feet or fathoms and heights in feet, as the cell's
 DSID states them, are read in metres; a cell in fathoms and feet, in units S-57 does not list,
 or with `M_UNIT` areas in other units than its DSID is refused with the reason.
 
@@ -186,7 +186,8 @@ There are two places to set the plugin up, and both write the same configuration
   while no air height is set here or in Signal K. The page shows the draft and the air height
   Signal K already states, the vertical datum of your charts with the water-level source that fits
   it, and a setup check, which also lists the machine's RAM and CPUs with advice on the index
-  settings. **Save and restart** needs a Signal K admin login.
+  settings. The warnings step has a switch for each optional feature. **Save and restart** needs
+  a Signal K admin login.
 - The plugin's page in the admin UI. It asks for the same essentials first; **Show expert
   settings** opens the rest, and an optional feature's fields appear once it is enabled. Admin
   UIs older than Signal K 2.32 show every field at once.
@@ -436,7 +437,7 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 chart index and its cell editions, the look-ahead summary, the water-level source and the
 datum mapping. Absolute paths in its reasons, replaced settings and mooring zone errors, in 5xx
 replies and in notification messages show
-as `<path>` (an S-57 cell file keeps its name); the plugin status line and the server log keep
+as `<path>` (a cell file keeps its name); the plugin status line and the server log keep
 them whole.
 
 | Reason shown                                                  | Cause and fix                                                             |
@@ -446,6 +447,7 @@ them whole.
 | `course or speed stale: only the current position is checked` | no recent COG or SOG                                                      |
 | `no chart index loaded`                                       | choose the charts provider; an index error is shown as the plugin's error |
 | `no chart coverage`                                           | the boat or its footprints are outside every ENC cell                     |
+| `GDAL cannot read …` or `S-101 cell … cannot be read`         | damaged cell file; no index is built until it is replaced or deleted      |
 
 # For developers
 
@@ -453,7 +455,7 @@ them whole.
 
 ```mermaid
 flowchart LR
-  ENC[S-57 ENC cells,<br/>read with GDAL] --> IDX[(chart index:<br/>min-depth pyramid<br/>and hazard tree)]
+  ENC[S-57 and S-101<br/>ENC cells] --> IDX[(chart index:<br/>min-depth pyramid<br/>and hazard tree)]
   NAV[Signal K position,<br/>course, heading] --> LA
   WL[water level] --> LA
   IDX --> LA[look-ahead, 1 Hz]
@@ -478,7 +480,7 @@ and ESLint (`no-restricted-imports`) enforces it:
 | Layer      | Directory         | Responsibility                                                 |
 | ---------- | ----------------- | -------------------------------------------------------------- |
 | foundation | `src/foundation/` | shared types, Signal K paths, geodesy and geometry             |
-| ingest     | `src/ingest/`     | S-57 reading with GDAL, coverage mosaic, vertical datums, WFS  |
+| ingest     | `src/ingest/`     | S-57 and S-101 reading, coverage mosaic, vertical datums, WFS  |
 | spatial    | `src/spatial/`    | min-depth pyramid, hazard R-tree, index storage, build worker  |
 | model      | `src/model/`      | vessel, water level providers, uncertainty, position integrity |
 | engine     | `src/engine/`     | look-ahead, hysteresis, route check, repair, departure window  |

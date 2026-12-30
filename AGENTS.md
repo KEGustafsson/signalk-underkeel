@@ -10,8 +10,8 @@ This guide tells AI and human contributors how to work safely in the signalk-und
 repository. It is model-agnostic: map the roles below to whatever agents, modes or prompts
 your tool provides.
 
-signalk-underkeel is a Signal K server plugin that estimates under-keel clearance from S-57
-chart data, water level and vessel state, and warns before the vessel reaches shoal water. A
+signalk-underkeel is a Signal K server plugin that estimates under-keel clearance from S-57 and
+S-101 chart data, water level and vessel state, and warns before the vessel reaches shoal water. A
 wrong "safe" answer can put a boat aground, so safety behaviour outranks features and
 performance.
 
@@ -40,7 +40,7 @@ this with `no-restricted-imports` in `eslint.config.js`.
 | Layer        | Directory         | Responsibility                                               |
 | ------------ | ----------------- | ------------------------------------------------------------ |
 | foundation   | `src/foundation/` | shared types, Signal K path constants, geo math, logging     |
-| ingest       | `src/ingest/`     | S-57 / open-data reading, coverage mosaic, vertical datum    |
+| ingest       | `src/ingest/`     | S-57, S-101 and open data, coverage mosaic, vertical datum   |
 | spatial      | `src/spatial/`    | min-depth pyramid, hazard R-tree, survey-quality uncertainty |
 | model        | `src/model/`      | vessel model, water level providers, uncertainty, integrity  |
 | engine       | `src/engine/`     | look-ahead, route check/repair, departure window, acks       |

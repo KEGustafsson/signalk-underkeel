@@ -51,17 +51,19 @@ length 12 m and beam 4 m; the water level is set manually to +0.2 m.
 The chart data is not in this repository; only the screenshots are. Each map screenshot repeats
 the attribution and the not-for-navigation notice in its footer.
 
-The admin page, the setup steps and three of the Freeboard screenshots in §13 (Open setup, the
-setup steps in the panel, the route-check legs) are newer: Signal K server 2.37.0 and
+The admin page and three of the Freeboard screenshots in §13 (Open setup, the setup steps in the
+panel, the route-check legs) are newer: Signal K server 2.37.0 and
 Freeboard-SK 3.5.0, with the Traficom WFS read through Charts Provider's WFS proxy and given
 CATZOC A1, a vessel of draft 0.9 m and beam 2.5 m with a 0.1 m margin, and the water level set
-manually to +0.2 m. Freeboard draws the same Traficom S-57 WMS as the background chart.
+manually to +0.2 m. Freeboard draws the same Traficom S-57 WMS as the background chart. The
+setup steps in §3 are the page of version 0.18.0 drawn in a browser with example settings, without
+a Signal K server.
 
 ## 2. The whole picture
 
 ```mermaid
 flowchart LR
-  ENC[S-57 ENC cells<br/>.000 and updates] --> IDX[(Chart index<br/>built once,<br/>saved to disk)]
+  ENC[S-57 and S-101 ENC cells<br/>.000 and updates] --> IDX[(Chart index<br/>built once,<br/>saved to disk)]
   NAV[Signal K navigation<br/>position, COG, SOG,<br/>heading, wave height] --> LA
   VES[Vessel<br/>draft, length, beam] --> Q
   WL[Water level<br/>none, manual,<br/>Signal K tide, FMI, S-104] --> Q
@@ -94,8 +96,9 @@ The setup steps, opened with **Open setup** in Freeboard's Under-keel details pa
 same essentials in three steps:
 the boat on a side view whose keel, margin line and sounder can be dragged, with its air height
 and air margin for bridges and overhead cables, the water-level
-source with the one that fits the charts' datum marked, and a warning style. The admin page
-asks for them first too and shows the rest under **Show expert settings**.
+source with the one that fits the charts' datum marked, and a warning style, with a switch for
+each optional feature. The admin page asks for them first too and shows the rest under **Show
+expert settings**.
 
 ![The setup steps: boat, water level and warnings](images/how-it-works/setup-panel.png)
 
@@ -103,8 +106,9 @@ The plugin reads unencrypted S-57 cells as delivered, each `.000` with its updat
 compiled to WebAssembly, from the chart provider service chosen in **Charts provider**:
 every cell signalk-charts-provider-simple shares in its ENC store, where its ENC Charts sets
 and the charts it converted keep their cells (the [README](../README.md#prepare-the-charts)
-has the details). The plugin has no cells directory of its own. Each index box asks that
-plugin for the ENC cells of its area: with its area downloads on, it downloads the free ENC
+has the details). S-101 cells in that store, and those Charts Provider serves (2.37.0 or later),
+are read beside them with `@dirkwa/s-100`. The plugin has no cells directory of its own. Each
+index box asks that plugin for the ENC cells of its area: with its area downloads on, it downloads the free ENC
 there, the cells are shared like any chart set's, and their arrival rebuilds the index. Where
 the vessel has no coverage and the charts provider explains it, the reason adds what it
 answered: downloading, no ENC for this area, not running, or too old to ask. Where it holds
@@ -129,8 +133,8 @@ the index reason in `/status` names the cells.
 whose index format differs is rebuilt too, and so is one whose files cannot be read, as a power
 cut during a save can leave them; the reason then names the read error.
 
-A charts provider store that is gone, or holds no cell while the saved index holds S-57
-cells, most likely sits on a drive that is not mounted: the saved index stays in use, and the
+A charts provider store that is gone, or holds no cell while the saved index holds cells read
+from it, most likely sits on a drive that is not mounted: the saved index stays in use, and the
 reason says so. A saved index of an older index version is not used then: the reason asks for
 the charts to be mounted so it can be rebuilt. A Traficom WFS refresh then keeps that index too, rather than replace its
 charted hazards with WFS depths alone; with an index of WFS depths alone, or none, it builds
@@ -175,12 +179,17 @@ area exists.
 | `PONTON`, `FLODOC`, `HULKES` | land                                                                             |
 | `UNSARE`                     | no depth: read as a coverage gap, never as water                                 |
 
+An S-101 cell is read as the same objects: each feature type under the S-57 object the IHO's
+S-101 feature catalogue names for it, such as `DepthArea` as `DEPARE` and `FoulGround` as
+`OBSTRN`. Where it states the survey quality for several periods, the worst of them counts.
+
 Inside a cell's coverage, a place that no depth area, land or unsurveyed area reaches has no
 depth either; a sounding's burn disc does not make it water.
 
 Where cells of different usage bands overlap, the larger-scale cell wins and the smaller one
 only fills gaps. A cell's band is the third character of its name, else its `DSID_INTU`, else
-its compilation scale: Inland ENC cells (purpose 7) at 1:2 000 count as berthing, band 6.
+its compilation scale: Inland ENC cells (purpose 7) at 1:2 000 count as berthing, band 6. An
+S-101 cell's band comes from its optimum display scale.
 
 ### How the index is built
 
@@ -1036,7 +1045,7 @@ that. Setup opened from the panel keeps the panel's scheme.
   meeting along an edge: covered across a seam up to 0.5 m wide, no coverage across a wider one.
 - The UKC overlay does not apply the survey shadow, so it can draw a margin beside CATZOC C or
   D water that the look-ahead, a route check and a query leave out.
-- Only unencrypted S-57 cells are read: S-63 encrypted cells must be decrypted first.
+- Only unencrypted S-57 and S-101 cells are read: S-63 encrypted cells must be decrypted first.
 - The look-ahead follows course and turn rate, not the route. In a winding fairway it sees the
   shore ahead before each bend and raises warn or alarm until the boat turns.
 - Freeboard shows the envelope and leg colours through the Plotter Extensions API. It cannot
