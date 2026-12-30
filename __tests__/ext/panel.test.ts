@@ -122,6 +122,21 @@ meanwhile = async () => {
 await berth.click();
 out.takenBack = button()[0];
 meanwhile = async () => undefined;
+offer = true;
+listeners.forEach((f) => f());
+await wait(20);
+// No answer: whether it was marked is not known.
+const answers = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (init.method === "POST") {
+    throw new Error("timeout");
+  }
+  return answers(url, init);
+};
+console.warn = () => undefined;
+await berth.click();
+out.unanswered = button();
+globalThis.fetch = answers;
 berthStatus = 201;
 await berth.click();
 out.marked = button();
@@ -163,6 +178,7 @@ describe("details panel", () => {
       offered: ["offered", ""],
       loggedOut: ["offered", "Log in to Signal K to mark your berth."],
       takenBack: "hidden",
+      unanswered: ["offered", "The plugin did not answer: the berth may or may not be marked."],
       marked: ["hidden", expect.stringMatching(/^Marked as “Berth 2026-12-30”/)]
     });
   });

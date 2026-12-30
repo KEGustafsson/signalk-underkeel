@@ -25,7 +25,7 @@ import { licenceNotes } from "./ingest/advisory";
 import type { WaterLevelStatus } from "./water-level-service";
 import { WaterLevelService } from "./water-level-service";
 import { ChangeNotifier, groundingNotification, integrityUpdate } from "./notifications";
-import { INPUT_PATHS, NavInputs, sampleTime, vesselOf } from "./nav-inputs";
+import { INPUT_PATHS, NavInputs, sampleTime, soundedDepth, vesselOf } from "./nav-inputs";
 import type { Clock } from "./clock";
 import { onMonotonic, SYSTEM_CLOCK } from "./clock";
 import { ClockCheck, DATETIME_PATH } from "./clock-check";
@@ -232,8 +232,7 @@ export class Monitor {
       thresholds: this.config.lookahead.thresholds,
       certainWithin: this.config.lookahead.certainWithin,
       moored: this.nav.state && this.nav.state.value === "moored",
-      // Below the transducer first: it reads as less water, never more.
-      depth: this.freshValue(this.nav.belowTransducer) ?? this.freshValue(this.nav.belowSurface)
+      depth: soundedDepth(this.nav, (s) => this.freshValue(s))
     });
   }
 

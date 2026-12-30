@@ -14,7 +14,7 @@ async function markBerth() {
     return UKC.berthReply(res.status, await res.json().catch(() => null));
   } catch (err) {
     console.warn("under-keel berth", err);
-    return { ok: false, text: "Not marked: the plugin did not answer." };
+    return { ok: false, text: "The plugin did not answer: the berth may or may not be marked." };
   }
 }
 

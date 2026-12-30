@@ -185,6 +185,12 @@ describe("silent areas", () => {
     expect(M.areas({ long }, BOAT, [])[0]).toMatchObject({ where: "334 m away", listed: true });
   });
 
+  test("an area across the 180° meridian is near", () => {
+    const boat = { latitude: 0, longitude: 179.999 };
+    const across = square("Lagoon", -179.999, 0, 0.0005);
+    expect(M.areas({ across }, boat, [])[0]).toMatchObject({ where: "167 m away", listed: true });
+  });
+
   test("lists every region by name where the position is not known", () => {
     expect(M.areas(regions, undefined, []).map((a) => [a.name, a.where, a.listed])).toEqual([
       ["Fuel dock", "", true],

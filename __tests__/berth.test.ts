@@ -23,7 +23,10 @@ beforeEach(() => (dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-ber
 afterEach(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
 /** The plugin started for a boat of 12 m lying on charted land, with `navigation.state`. */
-function berthed(state: string | undefined, broken: { region?: true; save?: true } = {}) {
+function berthed(
+  state: string | undefined,
+  broken: { region?: true; save?: true; stopped?: true } = {}
+) {
   const f = fakeApp(dataDir, {
     "design.draft": { value: { maximum: 2 } },
     "design.length": { value: { overall: 12 } }
@@ -41,6 +44,9 @@ function berthed(state: string | undefined, broken: { region?: true; save?: true
     setResource: async (_type: string, id: string, region: Region) => {
       if (broken.region) {
         throw new Error("no provider");
+      }
+      if (broken.stopped) {
+        plugin.stop();
       }
       regions.set(id, region);
     }
@@ -173,6 +179,14 @@ test("with no position there is no berth to mark, and a body that is not JSON is
   const form = { "content-type": "application/x-www-form-urlencoded" };
   expect((await b.post("/v1/berth", {}, form)).code).toBe(415);
   b.plugin.stop();
+});
+
+test("a plugin stopped while a berth is marked leaves the saved settings alone", async () => {
+  const b = berthed("moored", { stopped: true });
+  b.lie();
+  const before = b.f.savedOptions.length;
+  expect(await b.post("/v1/berth", {})).toMatchObject({ code: 500 });
+  expect(b.f.savedOptions).toHaveLength(before);
 });
 
 test("a plugin that is not started has nothing to mark", async () => {

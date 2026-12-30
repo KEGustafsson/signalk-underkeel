@@ -76,7 +76,10 @@ export async function chooseZone(
   s: PluginState,
   id: string
 ): Promise<void> {
-  const chosen = s.options?.mooringZones;
+  if (!s.options) {
+    throw new Error("the plugin stopped");
+  }
+  const chosen = s.options.mooringZones;
   const options = { ...s.options, mooringZones: [...(Array.isArray(chosen) ? chosen : []), id] };
   await new Promise<void>((resolve, reject) =>
     app.savePluginOptions(options, (err) => (err ? reject(err) : resolve()))

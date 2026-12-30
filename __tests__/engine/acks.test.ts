@@ -79,7 +79,7 @@ function ctx(over: Partial<SuppressionContext> = {}): SuppressionContext {
     thresholds: DEFAULT_LOOKAHEAD.thresholds,
     certainWithin: DEFAULT_LOOKAHEAD.certainWithin,
     moored: undefined,
-    depth: undefined,
+    depth: Infinity,
     ...over
   };
 }

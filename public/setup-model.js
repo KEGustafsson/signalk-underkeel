@@ -169,7 +169,9 @@
     const east = KM_PER_DEG * Math.cos((position.latitude * Math.PI) / 180);
     return polygons.reduce(function (least, rings) {
       const at = (rings[0] || []).map(function (c) {
-        return [(c[0] - position.longitude) * east, (c[1] - position.latitude) * KM_PER_DEG];
+        // The short way round, also across 180°.
+        const degrees = ((c[0] - position.longitude + 540) % 360) - 180;
+        return [degrees * east, (c[1] - position.latitude) * KM_PER_DEG];
       });
       // Even-odd: the boat, at 0, 0, is inside when an odd number of sides lie to its east.
       const crossed = at.filter(function (a, i) {

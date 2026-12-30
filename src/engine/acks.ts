@@ -63,8 +63,8 @@ export interface SuppressionContext {
    * nothing says a state. A zone does not count for a boat said to be anything else.
    */
   moored: boolean | undefined;
-  /** Depth by the echo sounder now, metres; undefined without one. */
-  depth: number | undefined;
+  /** Depth by the echo sounder now, metres; Infinity without one. */
+  depth: number;
 }
 
 /** The water level may fall this far below the acknowledged one (plan §4.12). */
@@ -295,7 +295,7 @@ function positionCapped(result: LookaheadResult): boolean {
 
 /** Whether the echo sounder shows less water than the draft, the waves and the margin take. */
 const tooShallow = (result: LookaheadResult, { depth, waterLevel }: SuppressionContext): boolean =>
-  depth !== undefined && depth < (result.threshold ?? Infinity) + waterLevel.h;
+  depth < (result.threshold ?? Infinity) + waterLevel.h;
 
 const lowered = (r: LookaheadResult, why: string): LookaheadResult => ({
   ...r,
@@ -315,7 +315,7 @@ export function suppress(result: LookaheadResult, ctx: SuppressionContext): Look
   if (certain(result, ctx.certainWithin)) {
     // The skipper marked the place and `navigation.state` says the boat is moored there: neither
     // is enough alone.
-    const sounder = ctx.depth === undefined ? "depth not measured" : "afloat by the sounder";
+    const sounder = ctx.depth === Infinity ? "depth not measured" : "afloat by the sounder";
     return zone && ctx.moored ? lowered(result, `${within}, ${sounder}`) : result;
   }
   if (zone) {
