@@ -1,0 +1,348 @@
+import { append, minOf } from "../foundation/arrays";
+import path from "path";
+import type { AttrNode, Feature, InfoAssoc, S101Dataset, SpatialRef } from "@dirkwa/s-100/s101";
+import type { ReadCell } from "./cell-reader";
+import { cellLayers, readCellLayers } from "./cell-reader";
+import { usageBandFromScale } from "./cells";
+import { ODC_SOURCE } from "./odc";
+import { numberOf, propertiesOf, S101_CLASSES, SPATIAL_QUALITY, valuesAt } from "./s101-classes";
+import type { GeometryModule, S101Capture } from "./s101-files";
+import { captureS101, readS101Dataset, s100Lib, s101Dataset } from "./s101-files";
+import type { GeoJsonFeature, GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
+import { POSITION_LAYER } from "./s57-geojson";
+import type { Bbox } from "./wfs-fetch";
+
+/**
+ * Reads an S-101 ENC cell (`.000`, its updates beside it) with `@dirkwa/s-100` and gives its
+ * features as the S-57 layers the cell reader parses (`readCellLayers`): each feature type the
+ * index or the rule checks use, under its S-57 object class, with its attributes under their
+ * S-57 acronyms. Depths and heights in S-101 are always metres.
+ */
+
+const lineCoords: GeometryModule["lineCoords"] = (ds, ref) =>
+  s100Lib().geometry.lineCoords(ds, ref);
+
+/** The S-100 record names (RCNM) of the records S-101 features and their geometry refer to. */
+const RCNM = {
+  information: 150,
+  point: 110,
+  multipoint: 115,
+  curve: 120,
+  composite: 125,
+  surface: 130
+} as const;
+
+/** S-100 dataset names begin with the product, `101`, then the producer code. */
+const S101_NAME = /^101[A-Z0-9]{4}/i;
+/** An S-57 cell name is eight characters; an S-100 dataset name is longer. */
+const S57_NAME_LENGTH = 8;
+
+/** Whether `file` is an S-101 base cell, by its name. */
+export function isS101File(file: string): boolean {
+  const name = path.basename(file);
+  const ext = path.extname(name);
+  const stem = path.basename(name, ext);
+  return /^\.000$/i.test(ext) && S101_NAME.test(stem) && stem.length > S57_NAME_LENGTH;
+}
+
+/**
+ * Open Data Charts writes its S-101 cells under the producer code `ODCX`. They are not official
+ * ENCs, so their cell is read as advisory like the Open Data Charts S-57 cell (`ODC_SOURCE`).
+ */
+export const ODC_S101_PRODUCER = "ODCX";
+
+const producerOf = (name: string): string => name.slice(3, 7).toUpperCase();
+
+type Position = [number, number] | [number, number, number];
+
+function closed(ring: [number, number][]): [number, number][] | undefined {
+  if (ring.length < 3) {
+    return undefined;
+  }
+  const first = ring[0] as [number, number];
+  const last = ring[ring.length - 1] as [number, number];
+  const out = first[0] === last[0] && first[1] === last[1] ? ring : [...ring, first];
+  return out.length >= 4 ? out : undefined;
+}
+
+/** A surface's polygons: each exterior ring, the interior rings with the first. */
+function surfacePolygons(ds: S101Dataset, rrid: number): [number, number][][][] {
+  const refs = ds.surfaces.get(rrid)?.refs ?? [];
+  const ring = (r: SpatialRef): [number, number][] | undefined => closed(lineCoords(ds, r));
+  const outers = refs.filter((r) => r.usag === 1).map(ring);
+  const inners = refs.filter((r) => r.usag !== 1).map(ring);
+  const holes = inners.filter((r): r is [number, number][] => r !== undefined);
+  return outers
+    .filter((r): r is [number, number][] => r !== undefined)
+    .map((outer, i) => (i === 0 ? [outer, ...holes] : [outer]));
+}
+
+function pointsOf(ds: S101Dataset, ref: SpatialRef): Position[] {
+  if (ref.rrnm === RCNM.point) {
+    const p = ds.points.get(ref.rrid);
+    return p ? [[p.x, p.y]] : [];
+  }
+  const m = ds.multipoints.get(ref.rrid);
+  const out: Position[] = [];
+  for (let i = 0; m && i + 2 < m.pts.length; i += 3) {
+    out.push([m.pts[i] as number, m.pts[i + 1] as number, m.pts[i + 2] as number]);
+  }
+  return out;
+}
+
+interface Parts {
+  points: Position[];
+  lines: [number, number][][];
+  polygons: [number, number][][][];
+}
+
+function partsOf(ds: S101Dataset, spas: readonly SpatialRef[]): Parts {
+  const parts: Parts = { points: [], lines: [], polygons: [] };
+  for (const ref of spas) {
+    if (ref.rrnm === RCNM.point || ref.rrnm === RCNM.multipoint) {
+      append(parts.points, pointsOf(ds, ref));
+    } else if (ref.rrnm === RCNM.curve || ref.rrnm === RCNM.composite) {
+      const line = lineCoords(ds, ref);
+      if (line.length >= 2) {
+        parts.lines.push(line);
+      }
+    } else if (ref.rrnm === RCNM.surface) {
+      append(parts.polygons, surfacePolygons(ds, ref.rrid));
+    }
+  }
+  return parts;
+}
+
+/** A feature's geometry in GeoJSON: its surfaces, else its curves, else its points. */
+export function geometryOf(ds: S101Dataset, spas: readonly SpatialRef[]): GeoJsonGeometry | null {
+  const { points, lines, polygons } = partsOf(ds, spas);
+  if (polygons.length > 0) {
+    return polygons.length === 1
+      ? { type: "Polygon", coordinates: polygons[0] }
+      : { type: "MultiPolygon", coordinates: polygons };
+  }
+  if (lines.length > 0) {
+    return lines.length === 1
+      ? { type: "LineString", coordinates: lines[0] }
+      : { type: "MultiLineString", coordinates: lines };
+  }
+  if (points.length === 0) {
+    return null;
+  }
+  return points.length === 1 && spas[0]?.rrnm === RCNM.point
+    ? { type: "Point", coordinates: points[0] }
+    : { type: "MultiPoint", coordinates: points };
+}
+
+const collection = (features: GeoJsonFeature[]): GeoJsonFeatureCollection => ({
+  type: "FeatureCollection",
+  features
+});
+
+const isSpan = (f: Feature | undefined): f is Feature =>
+  f?.code === "SpanFixed" || f?.code === "SpanOpening";
+
+/**
+ * The ids of the bridges a span with geometry belongs to: those spans are what is checked. The
+ * association may be written on the bridge, on the span or on both.
+ */
+function spannedBridges(ds: S101Dataset): Set<number> {
+  const out = new Set<number>();
+  for (const f of ds.features.values()) {
+    if (f.code !== "Bridge" && !isSpan(f)) {
+      continue;
+    }
+    for (const { rrid } of f.fasc) {
+      const other = ds.features.get(rrid);
+      const [bridge, span] = isSpan(f) ? [other, f] : [f, other];
+      if (bridge?.code === "Bridge" && isSpan(span) && geometryOf(ds, span.spas)) {
+        out.add(bridge.id);
+      }
+    }
+  }
+  return out;
+}
+
+/** The attributes of the SpatialQuality records `inas` refers to. */
+const qualityAttrs = (ds: S101Dataset, inas: readonly InfoAssoc[]): AttrNode[] =>
+  inas
+    .map((a) => (a.rrnm === RCNM.information ? ds.information.get(a.rrid) : undefined))
+    .flatMap((info) => (info?.code === "SpatialQuality" ? info.attrs : []));
+
+/** The S-57 layers of `ds`'s features, by object class. */
+function featureLayers(ds: S101Dataset): Map<string, GeoJsonFeature[]> {
+  const layers = new Map<string, GeoJsonFeature[]>();
+  const spanned = spannedBridges(ds);
+  for (const f of ds.features.values()) {
+    const map = S101_CLASSES.get(f.code);
+    if (!map || spanned.has(f.id)) {
+      continue;
+    }
+    const geometry = geometryOf(ds, f.spas);
+    if (!geometry) {
+      continue;
+    }
+    const list = layers.get(map.objectClass) ?? [];
+    const attrs = [...f.attrs, ...qualityAttrs(ds, f.inas)];
+    list.push({ type: "Feature", geometry, properties: propertiesOf({ attrs }, map) });
+    layers.set(map.objectClass, list);
+  }
+  return layers;
+}
+
+/**
+ * The spatial records whose SpatialQuality says their position is not surveyed or states its
+ * accuracy, as the QUAPOS layer the gdal3.js reader builds for an S-57 cell. Every S-101 cell has
+ * it, empty or not: its positional quality is stated with its spatial records.
+ */
+function positionLayer(ds: S101Dataset): GeoJsonFeature[] {
+  const out: GeoJsonFeature[] = [];
+  const push = (geometry: GeoJsonGeometry | null, props: Record<string, unknown>): void => {
+    if (geometry && Object.keys(props).length > 0) {
+      out.push({ type: "Feature", geometry, properties: { PRIM: "vector", ...props } });
+    }
+  };
+  const records: [number, ReadonlyMap<number, { inas: InfoAssoc[] }>][] = [
+    [RCNM.point, ds.points],
+    [RCNM.multipoint, ds.multipoints],
+    [RCNM.curve, ds.curves],
+    [RCNM.composite, ds.composites],
+    [RCNM.surface, ds.surfaces]
+  ];
+  for (const [rrnm, byId] of records) {
+    for (const [rrid, r] of byId) {
+      const props = propertiesOf({ attrs: qualityAttrs(ds, r.inas) }, SPATIAL_QUALITY);
+      push(geometryOf(ds, [{ rrnm, rrid, ornt: 1 }]), props);
+    }
+  }
+  return out;
+}
+
+/** The S-100 vertical datum codes a meta layer's areas state, most common first. */
+function datums(features: readonly GeoJsonFeature[] | undefined): number[] {
+  const counts = new Map<number, number>();
+  for (const f of features ?? []) {
+    const v = f.properties?.VERDAT;
+    if (typeof v === "number") {
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([v]) => v);
+}
+
+/** The smallest optimum display scale of the cell's data coverage, its largest scale. */
+function optimumScale(ds: S101Dataset): number | undefined {
+  const scales: number[] = [];
+  for (const f of ds.features.values()) {
+    if (f.code === "DataCoverage") {
+      const s = numberOf(valuesAt(f.attrs, "optimumDisplayScale")[0]);
+      if (s !== undefined && s > 0) {
+        scales.push(s);
+      }
+    }
+  }
+  return scales.length > 0 ? minOf(scales) : undefined;
+}
+
+/**
+ * The dataset identification of `ds` as the S-57 DSID fields the cell reader takes: name,
+ * edition and update, its sounding and vertical datum (the one most of its meta areas state; an
+ * area on another one makes it a cell on more than one datum, as in S-57), its compilation scale
+ * (the optimum display scale of its data coverage) and, for an Open Data Charts cell, its source
+ * and no compilation scale, as the Open Data Charts S-57 cell has none.
+ */
+function dsidOf(ds: S101Dataset, layers: Map<string, GeoJsonFeature[]>): Record<string, unknown> {
+  const name = ds.name.replace(/\.\d{3}$/, "");
+  const [edition, update] = ds.edition.split(".");
+  const odc = producerOf(name) === ODC_S101_PRODUCER;
+  const scale = odc ? undefined : optimumScale(ds);
+  return {
+    DSID_DSNM: `${name}.000`,
+    DSID_EDTN: numberOf(edition) ?? 0,
+    DSID_UPDN: numberOf(update) ?? ds.updates,
+    DSPM_SDAT: datums(layers.get("M_SDAT"))[0],
+    DSPM_VDAT: datums(layers.get("M_VDAT"))[0],
+    DSPM_DUNI: 1,
+    DSPM_HUNI: 1,
+    ...(scale !== undefined && { DSPM_CSCL: scale }),
+    ...(odc && { UK_SOURCE: ODC_SOURCE })
+  };
+}
+
+/** The usage band of a cell by its largest display scale: S-101 names carry none. */
+function bandOf(ds: S101Dataset): number | undefined {
+  return usageBandFromScale(optimumScale(ds));
+}
+
+/** The S-57 layers of an S-101 dataset, as `readCellLayers` reads them. */
+export function s101Layers(ds: S101Dataset): ReturnType<typeof cellLayers> {
+  const layers = featureLayers(ds);
+  const all = new Map<string, GeoJsonFeatureCollection>();
+  for (const [name, features] of layers) {
+    all.set(name, collection(features));
+  }
+  all.set(
+    "DSID",
+    collection([{ type: "Feature", geometry: null, properties: dsidOf(ds, layers) }])
+  );
+  all.set(POSITION_LAYER, collection(positionLayer(ds)));
+  return cellLayers(
+    (layer) => all.get(layer),
+    (layer) => all.has(layer)
+  );
+}
+
+/** The S-101 cell at `file`, parsed as an S-57 cell's layers are, from `capture` when given. */
+export function readS101Cell(
+  file: string,
+  cellRef: number,
+  { files, bytes }: S101Capture = captureS101(file)
+): ReadCell {
+  let ds: S101Dataset;
+  try {
+    ds = s101Dataset(bytes);
+  } catch (err) {
+    throw new Error(`S-101 cell ${file} cannot be read: ${(err as Error).message}`, { cause: err });
+  }
+  const name = path.basename(file, path.extname(file));
+  const band = bandOf(ds);
+  if (band === undefined) {
+    throw new Error(`S-101 cell ${name}: no optimum display scale in its data coverage`);
+  }
+  const cell = readCellLayers(s101Layers(ds), name, cellRef, band, file);
+  return { ...cell, info: { ...cell.info, name, files } };
+}
+
+/** West, south, east, north of every point and curve of the S-101 cell at `file`; undefined when none or unreadable. */
+export function s101Bounds(file: string): Bbox | undefined {
+  const box = { w: Infinity, s: Infinity, e: -Infinity, n: -Infinity };
+  const take = (x: number, y: number): void => {
+    box.w = Math.min(box.w, x);
+    box.e = Math.max(box.e, x);
+    box.s = Math.min(box.s, y);
+    box.n = Math.max(box.n, y);
+  };
+  try {
+    const ds = readS101Dataset(file);
+    for (const p of ds.points.values()) {
+      take(p.x, p.y);
+    }
+    for (const m of ds.multipoints.values()) {
+      for (let i = 0; i + 1 < m.pts.length; i += 3) {
+        take(m.pts[i] as number, m.pts[i + 1] as number);
+      }
+    }
+    for (const c of ds.curves.values()) {
+      for (let i = 0; i + 1 < c.coords.length; i += 2) {
+        take(c.coords[i] as number, c.coords[i + 1] as number);
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return box.w <= box.e && box.s <= box.n ? [box.w, box.s, box.e, box.n] : undefined;
+}
+
+/** Whether the S-101 cell at `file` is an Open Data Charts cell, by its producer code. */
+export const isOdcS101Cell = (file: string): boolean =>
+  isS101File(file) && producerOf(path.basename(file)) === ODC_S101_PRODUCER;

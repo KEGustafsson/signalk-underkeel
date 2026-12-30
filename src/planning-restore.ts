@@ -7,6 +7,7 @@ import { DEFAULT_DREDGED, ODC_READING } from "./ingest/odc";
 import type { Bbox } from "./ingest/wfs";
 import type { OdcSource } from "./odc-box";
 import { readBox } from "./spatial/build-box";
+import { isOwnCell } from "./ingest/advisory";
 import { transientReadError } from "./spatial/block-reader";
 import { savedIndexIsCurrent } from "./spatial/chart-index";
 
@@ -45,6 +46,8 @@ export interface HoldInputs {
   indexDir: string;
   config: WfsConfig | { radiusKm: number };
   cellsDir?: string;
+  /** S-101 cells built with the S-57 cells, after them (`PluginConfig.s101Cells`). */
+  s101Cells?: string[];
   leafZoom: number;
   source?: string;
   /** Open Data Charts depths, when that source is on. */
@@ -61,7 +64,7 @@ interface Scan {
 
 /** Reads every chart cell's header once: their stamps, and with the WFS cell's, the sources'. */
 function scan(d: HoldInputs): Scan {
-  const cells = cellSources(d.cellsDir);
+  const cells = cellSources(d.cellsDir, d.s101Cells);
   const keys = sourceKeys(cells);
   const wfs = "url" in d.config ? sourceKeys([d.dir]) : [];
   return { cells: keys, sources: [...keys, ...wfs].sort() };
@@ -116,7 +119,7 @@ export function holdStamp(d: HoldInputs, bbox: Bbox): string | undefined {
  */
 export function cellsStamp(d: HoldInputs): string | undefined {
   try {
-    return JSON.stringify(sourceKeys(cellSources(d.cellsDir)));
+    return JSON.stringify(sourceKeys(cellSources(d.cellsDir, d.s101Cells)));
   } catch {
     return undefined;
   }
@@ -186,10 +189,10 @@ export function dropDamagedHold(indexDir: string, err: unknown): never {
 export function holdInputsOf(deps: {
   dir: string;
   indexDir: string;
-  job(): Pick<HoldInputs, "config" | "cellsDir" | "leafZoom" | "source">;
+  job(): Pick<HoldInputs, "config" | "cellsDir" | "s101Cells" | "leafZoom" | "source">;
   odc?: OdcSource;
 }): HoldInputs {
-  const { config, cellsDir, leafZoom, source } = deps.job();
+  const { config, cellsDir, s101Cells, leafZoom, source } = deps.job();
   const { dir, indexDir, odc } = deps;
   return {
     dir,
@@ -197,6 +200,7 @@ export function holdInputsOf(deps: {
     config,
     leafZoom,
     ...(cellsDir !== undefined && { cellsDir }),
+    ...(s101Cells !== undefined && { s101Cells }),
     ...(source !== undefined && { source }),
     ...(odc && { odc })
   };
@@ -217,7 +221,7 @@ export function recordHold(
   // The stamp recorded and the change check from one read, after the commit: a cell changed
   // after it is in neither, and the record then does not match the cells when next read.
   const { stamp, cells } = stampsNow({ ...d, scanned: undefined }, held.bbox);
-  if (stamp === undefined || read === undefined || cells !== read) {
+  if (stamp === undefined || read === undefined || cells !== read || !builtFrom(d, cells)) {
     return;
   }
   const parts = held.parts?.map((p): Bbox => [p[0], p[1], p[2], p[3]]);
@@ -229,6 +233,20 @@ export function recordHold(
     stamp
   });
 }
+
+/**
+ * Whether the index committed in `d.indexDir` was built from exactly the chart cells `cells`
+ * names: its box records the cells as the build read them, with the cells the build writes
+ * itself, which a cell put back, or come and gone, between the build and the record would make
+ * differ.
+ */
+function builtFrom(d: HoldInputs, cells: string): boolean {
+  const built = (readBox(d.indexDir)?.sources ?? []).filter((key) => !isOwnKey(key)).sort();
+  return JSON.stringify(built) === JSON.stringify([...(JSON.parse(cells) as string[])].sort());
+}
+
+/** A box source key of a cell the build writes itself (`cellKey` starts with the name). */
+const isOwnKey = (key: string): boolean => isOwnCell({ name: key.split(" ")[0] });
 
 const sameBbox = (a: Bbox, b: Bbox): boolean => a.every((v, i) => v === b[i]);
 

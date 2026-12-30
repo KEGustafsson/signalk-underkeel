@@ -42,6 +42,8 @@ export interface CellInfo {
    * compilation scale rather than by the survey's CATZOC (plan §4.4).
    */
   positionQuality?: boolean;
+  /** Read from Charts Provider's offer, not from the cells directory, which need not hold it. */
+  offered?: boolean;
 }
 
 /**
@@ -83,6 +85,8 @@ export function usageBandFromScale(scale: number | undefined): number | undefine
   const i = limits.findIndex((limit) => scale >= limit);
   return i < 0 ? 6 : i + 1;
 }
+
+const onlyTrue = (v: unknown): true | undefined => (v === true ? true : undefined);
 
 /**
  * A cell's usage band: the third character of its name, else the intended
@@ -134,7 +138,8 @@ function parseCell(raw: unknown, index: number): CellInfo {
     source: typeof r.source === "string" ? r.source : undefined,
     files: typeof r.files === "string" ? r.files : undefined,
     compilationScale: finiteOrUndefined(r.compilationScale),
-    positionQuality: r.positionQuality === true ? true : undefined
+    positionQuality: onlyTrue(r.positionQuality),
+    offered: onlyTrue(r.offered)
   };
 }
 

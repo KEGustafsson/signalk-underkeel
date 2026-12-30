@@ -336,15 +336,17 @@ describe("a planning build and its record", () => {
     const c = counting();
     await boxes(c.refresh).prepare(REGION, NEVER);
     const listed = jest.spyOn(loader, "cellSources");
+    const inputs = jest.spyOn(loader, "cellInputs");
     try {
       const b = boxes(c.refresh);
       expect((await b.prepare(FAR, NEVER)).ok).toBe(true);
       // The pass (the saved index that does not serve, and the one the build replaces), the
       // build's stamp before it reads, the build's own listing, and the stamp after its commit.
-      expect(listed).toHaveBeenCalledTimes(4);
+      expect(listed.mock.calls.length + inputs.mock.calls.length).toBe(4);
       b.stop();
     } finally {
       listed.mockRestore();
+      inputs.mockRestore();
     }
   });
 
@@ -457,6 +459,53 @@ describe("a planning build and its record", () => {
     expect(again.builds()).toBe(1);
     expect(readHold(path.join(dir, "planning-index"))?.region).toEqual(REGION);
     b2.stop();
+  });
+});
+
+describe("a planning index's record", () => {
+  test("is not saved when a cell is put back after the build read its replacement", async () => {
+    const cells = path.join(dir, "cells");
+    fs.cpSync(CELLS, cells, { recursive: true });
+    const file = path.join(cells, "FI5SYNTH.000");
+    const was = new Date(NOW);
+    fs.utimesSync(file, was, was);
+    const c = counting();
+    const putBack: WfsRefresher = async (job, signal, progress) => {
+      const later = new Date(NOW + 60_000);
+      fs.utimesSync(file, later, later);
+      const r = await c.refresh(job, signal, progress);
+      fs.utimesSync(file, was, was);
+      return r;
+    };
+    const job = () => ({
+      config: { radiusKm: 10 },
+      cellsDir: cells,
+      index: () => undefined,
+      leafZoom: 16
+    });
+    const b = boxes(putBack, { job });
+    expect((await b.prepare(REGION, NEVER)).ok).toBe(true);
+    expect(readHold(path.join(dir, "planning-index"))).toBeUndefined();
+    b.stop();
+  });
+});
+
+describe("a planning index's record, built from a cell since gone", () => {
+  test("is not saved", async () => {
+    const c = counting();
+    const extra: WfsRefresher = async (job, signal, progress) => {
+      const r = await c.refresh(job, signal, progress);
+      // As if the build had read a cell that went before the record.
+      const file = path.join(job.build.indexDir, "box.json");
+      const box = JSON.parse(fs.readFileSync(file, "utf8")) as { sources: string[] };
+      box.sources.push("101FR00GONE001 files gone");
+      fs.writeFileSync(file, JSON.stringify(box));
+      return r;
+    };
+    const b = boxes(extra);
+    expect((await b.prepare(REGION, NEVER)).ok).toBe(true);
+    expect(readHold(path.join(dir, "planning-index"))).toBeUndefined();
+    b.stop();
   });
 });
 

@@ -497,8 +497,13 @@ export function encFiles(file: string): string[] {
  * edition, an update added or a file replaced changes it, without reading the cell.
  */
 export function encStamp(file: string): string {
+  return filesStamp(encFiles(file));
+}
+
+/** `encStamp` of the files `encFiles` listed. */
+export function filesStamp(files: readonly string[]): string {
   const hash = createHash("sha256");
-  for (const f of encFiles(file)) {
+  for (const f of files) {
     const st = fs.statSync(f);
     hash.update(`${path.basename(f)} ${st.size} ${st.mtimeMs}\n`);
   }

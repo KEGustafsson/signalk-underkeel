@@ -130,6 +130,52 @@ describe("WFS box refresh with S-57 cells", () => {
     }
   });
 
+  test("Open Data Charts S-101 cells do not stand in for an empty cells directory", async () => {
+    const empty = path.join(dir, "cells");
+    fs.mkdirSync(empty);
+    const odc = path.join(dir, "odc_S-100", "101ODCXZ12-1-2.000");
+    const { runWfsJob } = await import("../src/wfs-worker");
+    await expect(
+      runWfsJob(
+        { ...job("http://wfs.test/wfs"), cellsDir: empty, cellsRequired: true, s101Cells: [odc] },
+        () => Promise.reject(new Error("no network"))
+      )
+    ).rejects.toThrow(`no S-57 cell found in ${empty}`);
+  });
+
+  test("official S-101 cells stand in for an empty cells directory with no index saved", async () => {
+    const empty = path.join(dir, "cells");
+    fs.mkdirSync(empty);
+    const official = path.join(dir, "enc", "101FR00ABCDEF.000");
+    const { refreshCells } = await import("../src/wfs-worker");
+    const run = { ...job("http://wfs.test/wfs"), cellsDir: empty, cellsRequired: true };
+    expect(refreshCells({ ...run, s101Cells: [official] }).cells).toEqual([official]);
+  });
+
+  test("official S-101 cells do not stand in for an empty cells directory beside an unreadable index", async () => {
+    const empty = path.join(dir, "cells");
+    fs.mkdirSync(empty);
+    fs.mkdirSync(path.join(dir, "index"));
+    fs.writeFileSync(path.join(dir, "index", "cells.json"), "{ cut short");
+    const official = path.join(dir, "enc", "101FR00ABCDEF.000");
+    const { refreshCells } = await import("../src/wfs-worker");
+    const run = { ...job("http://wfs.test/wfs"), cellsDir: empty, cellsRequired: true };
+    expect(() => refreshCells({ ...run, s101Cells: [official] })).toThrow(
+      `no S-57 cell found in ${empty}`
+    );
+  });
+
+  test("offered S-101 cells never stand in for the cells directory an index in use was read from", async () => {
+    const empty = path.join(dir, "cells");
+    fs.mkdirSync(empty);
+    const official = path.join(dir, "enc", "101FR00ABCDEF.000");
+    const { refreshCells } = await import("../src/wfs-worker");
+    const run = { ...job("http://wfs.test/wfs"), cellsDir: empty, storeRequired: true };
+    expect(() => refreshCells({ ...run, s101Cells: [official] })).toThrow(
+      `no S-57 cell found in ${empty}`
+    );
+  });
+
   test("an empty cells directory fails before anything is downloaded", async () => {
     const empty = path.join(dir, "cells");
     fs.mkdirSync(empty);

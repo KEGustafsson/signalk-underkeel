@@ -277,7 +277,8 @@ function featureFor(
             role: "quality",
             catzoc: catzocOf(props),
             posacc: num(props, "POSACC"),
-            souacc: num(props, "SOUACC")
+            souacc: num(props, "SOUACC"),
+            souaccFactor: num(props, "UK_SOUACC_FACTOR")
           }
         : undefined;
     case "SWPARE":

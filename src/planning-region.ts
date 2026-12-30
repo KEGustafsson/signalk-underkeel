@@ -46,7 +46,7 @@ export function planningBbox(region: Bbox): Bbox {
 }
 
 /** What of a build's settings its size is measured by. */
-type Measured = Pick<BoxJobDeps, "config" | "index" | "cellsDir">;
+type Measured = Pick<BoxJobDeps, "config" | "index" | "cellsDir" | "s101Cells">;
 
 /**
  * How a planning box of `bbox`, or of its corridor's `parts`, is measured against the cap:
@@ -60,10 +60,12 @@ export function boxMeasure(
   listed?: ListedCells
 ): { km2: number; wfs: boolean; corridor: boolean } {
   const wfs = "url" in deps.config;
-  // The cells the build reads: those of the index in use, and any S-57 cell in cellsDir now.
+  // The cells the build reads: those of the index in use, and any chart cell there is now.
   const cells =
     deps.index()?.catalogue.cells.some((c) => !isAdvisorySource(c.source)) === true ||
-    (parts !== undefined && (listed?.of(deps.cellsDir) ?? cellSources(deps.cellsDir)).length > 0);
+    (parts !== undefined &&
+      (listed?.of(deps.cellsDir, deps.s101Cells) ?? cellSources(deps.cellsDir, deps.s101Cells))
+        .length > 0);
   const corridor = parts !== undefined && wfs && !cells;
   const km2 = corridor ? parts.reduce((sum, p) => sum + bboxKm2(p), 0) : bboxKm2(bbox);
   return { km2, wfs, corridor };
@@ -129,9 +131,9 @@ export class ListedCells {
     this.passes++;
   }
 
-  of(cellsDir: string | undefined): string[] {
+  of(cellsDir: string | undefined, s101Cells?: readonly string[]): string[] {
     if (!this.list) {
-      this.list = cellSources(cellsDir);
+      this.list = cellSources(cellsDir, s101Cells);
       this.readAt = this.passes;
     }
     return this.list;

@@ -6,6 +6,9 @@ import type { EncReader } from "../ingest/enc-read-process";
 import type { EncLayers } from "../ingest/enc-wasm";
 import type { DepthFeature } from "../ingest/features";
 import type { RuleFeature } from "../ingest/rule-features";
+import { isS101File } from "../ingest/s101-cell";
+import type { S101Capture } from "../ingest/s101-files";
+import { captureS101 } from "../ingest/s101-files";
 import type { CellReach } from "./build-items";
 import { cellReach, DEFAULT_BUILD } from "./build-items";
 import { reportProgress } from "./build-progress";
@@ -21,17 +24,27 @@ import type { RootRange } from "./pyramid-build";
  * S-57 cells' layers, each read once per build through `reader` before the phase that needs
  * them: the cells the survey reads, then the rest of those reaching the roots to build. Read
  * in a child process, gdal3.js's WebAssembly memory is gone before the roots are built.
- * Directories are read by whoever needs them.
+ * S-101 cells' files are read once in the same steps, so every phase parses one generation of
+ * a cell. Directories are read by whoever needs them.
  */
 export class EncReads {
   private readonly layers = new Map<string, EncLayers>();
+  private readonly s101: Map<string, S101Capture>;
 
   constructor(
     private readonly reader: EncReader,
-    private readonly parsed: ParsedCells
-  ) {}
+    private readonly parsed: ParsedCells,
+    captures: ReadonlyMap<string, S101Capture> = new Map()
+  ) {
+    this.s101 = new Map(captures);
+  }
 
   async fetch(sources: readonly string[]): Promise<void> {
+    for (const s of sources) {
+      if (isS101File(s) && !this.s101.has(s)) {
+        this.s101.set(s, captureS101(s));
+      }
+    }
     const files = sources.filter((s) => isEncFile(s) && !this.layers.has(s));
     if (files.length === 0) {
       return;
@@ -60,9 +73,26 @@ export class EncReads {
     return layers;
   }
 
+  /** The stamp of the S-101 cell's files as read. */
+  stampOf(source: string): string | undefined {
+    return this.captured(source)?.files;
+  }
+
+  private captured(source: string): S101Capture | undefined {
+    if (!isS101File(source)) {
+      return undefined;
+    }
+    const capture = this.s101.get(source);
+    if (!capture) {
+      throw new Error(`${source} was not read before the build needed it`);
+    }
+    return capture;
+  }
+
   source(dir: string, ref: number, id?: string): CellSource {
     const layers = this.of(dir);
-    const c: CellSource = layers ? { dir, ref, layers } : { dir, ref };
+    const s101 = this.captured(dir);
+    const c: CellSource = layers ? { dir, ref, layers } : s101 ? { dir, ref, s101 } : { dir, ref };
     return id === undefined ? c : { ...c, id };
   }
 
@@ -90,7 +120,7 @@ export interface Survey {
  * unchanged when its identity (`ids`, `sourceIdentity`) is the one saved.
  */
 export async function survey(
-  job: { dirs: string[]; leafZoom: number; changed?: string[] },
+  job: { dirs: string[]; offered?: string[]; leafZoom: number; changed?: string[] },
   saved: SavedIndex | undefined,
   reads: EncReads,
   ids?: string[]
@@ -108,12 +138,24 @@ export async function survey(
     }
     return job.changed?.includes(dir) ? undefined : unchangedInfo(dir, was);
   });
-  await reads.fetch(job.dirs.filter((_, i) => kept[i] === undefined));
+  await reads.fetch(job.dirs.filter((d, i) => kept[i] === undefined || isS101File(d)));
+  // An S-101 cell kept from the saved index is read now for the regions: one that changed since
+  // it was judged unchanged is read anew, so each cell is of one generation.
+  for (const [i, dir] of job.dirs.entries()) {
+    if (isS101File(dir) && kept[i]?.files !== reads.stampOf(dir)) {
+      kept[i] = undefined;
+    }
+  }
+  const offered = new Set(job.offered);
+  const origin = (dir: string, info: CellInfo): CellInfo => {
+    const { offered: _was, ...rest } = info;
+    return offered.has(dir) ? { ...rest, offered: true } : rest;
+  };
   for (const [i, dir] of job.dirs.entries()) {
     const info = kept[i];
     const j = saved?.refs[i];
     if (saved && info && j !== undefined) {
-      out.infos.push(info);
+      out.infos.push(origin(dir, info));
       const hazards = saved.hazards.get(j) ?? [];
       append(out.hazards, j === i ? hazards : hazards.map((f) => ({ ...f, cellRef: i })));
       const rules = saved.rules.get(j) ?? [];
@@ -122,7 +164,7 @@ export async function survey(
       continue;
     }
     const cell = reads.cell(dir, i);
-    out.infos.push(cell.info);
+    out.infos.push(origin(dir, cell.info));
     append(out.hazards, cell.features.filter(isNamedHazard));
     append(out.rules, cell.rules);
     out.reaches.push(cellReach(cell.features, opts));

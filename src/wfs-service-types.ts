@@ -59,6 +59,8 @@ export interface WfsServiceDeps {
    * before the WFS cell so they keep their catalogue order.
    */
   cellsDir?: string;
+  /** S-101 cells built with the S-57 cells, after them (`PluginConfig.s101Cells`). */
+  s101Cells?: string[];
   /** Builds the ENC cells in the box too (plan §4.2), not whole. */
   inBox: boolean;
   /** The index in use; with none, a refresh is due whatever the saved box says. */

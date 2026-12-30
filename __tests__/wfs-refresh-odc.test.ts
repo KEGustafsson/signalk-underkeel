@@ -4,6 +4,7 @@ import path from "path";
 import type { Bbox } from "../src/ingest/wfs";
 import type { BoxJobDeps } from "../src/wfs-worker";
 import { refreshJob, writeOdc } from "../src/wfs-worker";
+import { WFS_CELL_NAME, WFS_SOURCE } from "../src/ingest/wfs";
 
 /** The Open Data Charts cell in a refresh's build: rebuilt past a box, dropped when unwritable. */
 
@@ -60,5 +61,25 @@ describe("an Open Data Charts cell that cannot be written", () => {
     const written = writeOdc(job);
     expect(written.job.build.dirs).toEqual([WFS_DIR]);
     expect(written.odc?.error).toBeDefined();
+  });
+});
+
+describe("the cells directory an index in use was read from", () => {
+  const using = (...cells: object[]): BoxJobDeps => ({
+    ...deps(false, true),
+    index: () => ({ catalogue: { cells } }) as never
+  });
+
+  test("is required while the index holds charted cells read from it", () => {
+    const job = refreshJob(using({ name: "US5AA11M", source: "NOAA" }), WFS_DIR, BBOX, 0);
+    expect(job.storeRequired).toBe(true);
+  });
+
+  test("is not required for offered or advisory cells alone", () => {
+    const offered = { name: "101FR00ABCDEF", source: "Shom", offered: true };
+    const advisory = { name: WFS_CELL_NAME, source: WFS_SOURCE };
+    expect(refreshJob(using(offered), WFS_DIR, BBOX, 0).storeRequired).toBeUndefined();
+    expect(refreshJob(using(advisory), WFS_DIR, BBOX, 0).storeRequired).toBeUndefined();
+    expect(refreshJob(deps(false, true), WFS_DIR, BBOX, 0).storeRequired).toBeUndefined();
   });
 });

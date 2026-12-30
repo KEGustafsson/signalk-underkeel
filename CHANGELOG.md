@@ -4,6 +4,16 @@ All notable changes to signalk-underkeel are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- S-101 ENC cells are read beside S-57 cells: those in the ENC store, and those Charts Provider
+  2.37.0 or later serves from its exchange sets and its Open Data Charts (S-100) sets. Each is
+  read in place with `@dirkwa/s-100`, a new runtime dependency (about 28 MB installed), its
+  updates applied, and ranks by its band as an S-57 cell does. Open Data Charts S-101 cells are
+  read only with **Open Data Charts depths** on, and are advisory. The plugin restarts and
+  rebuilds the index when the served cells change. S-101 cells need Node.js 22.18 or newer; on an
+  older one they are left out, with the reason, and S-57 cells are read as before (#134).
+
 ### Changed
 
 - The `s104` water-level source reads each source's model run where signalk-tidal-currents
