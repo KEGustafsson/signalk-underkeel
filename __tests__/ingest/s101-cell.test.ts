@@ -1,9 +1,20 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import type { Feature, SpatialRef } from "@dirkwa/s-100/s101";
 import { readCellLayers } from "../../src/ingest/cell-reader";
 import { usageBandFromScale } from "../../src/ingest/cells";
 import { ODC_SOURCE } from "../../src/ingest/odc";
 import { POSITION_LAYER } from "../../src/ingest/s57-geojson";
-import { geometryOf, isOdcS101Cell, isS101File, s101Layers } from "../../src/ingest/s101-cell";
+import {
+  geometryOf,
+  isOdcS101Cell,
+  isS101File,
+  readS101Cell,
+  s101Bounds,
+  s101Layers
+} from "../../src/ingest/s101-cell";
+import { s101VersionRank } from "../../src/ingest/s101-files";
 import { sigmaFor } from "../../src/spatial/quality";
 import type { Attrs } from "../helpers/s101-dataset";
 import { DatasetBuilder, square } from "../helpers/s101-dataset";
@@ -323,6 +334,18 @@ describe("geometryOf", () => {
     expect(geometryOf(b.ds, [b.point(1, 2)])).toEqual({ type: "Point", coordinates: [1, 2] });
     expect(geometryOf(b.ds, [])).toBeNull();
   });
+});
+
+it("fails by its name on a damaged cell: no bytes, a web page, zeros", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uk-s101-damaged-"));
+  const file = path.join(dir, "101FR00ABCDEF.000");
+  for (const content of ["", "<!DOCTYPE html>", "\0".repeat(64)]) {
+    fs.writeFileSync(file, content);
+    expect(s101Bounds(file)).toBeUndefined();
+    expect(s101VersionRank(file)).toBe(-1);
+    expect(() => readS101Cell(file, 0)).toThrow(`S-101 cell ${file} cannot be read: `);
+  }
+  fs.rmSync(dir, { recursive: true });
 });
 
 describe("an S-101 cell parsed as a chart cell", () => {

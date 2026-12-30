@@ -298,7 +298,12 @@ export function readS101Cell(
   cellRef: number,
   { files, bytes }: S101Capture = captureS101(file)
 ): ReadCell {
-  const ds = s101Dataset(bytes);
+  let ds: S101Dataset;
+  try {
+    ds = s101Dataset(bytes);
+  } catch (err) {
+    throw new Error(`S-101 cell ${file} cannot be read: ${(err as Error).message}`, { cause: err });
+  }
   const name = path.basename(file, path.extname(file));
   const band = bandOf(ds);
   if (band === undefined) {
