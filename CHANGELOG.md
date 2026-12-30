@@ -16,6 +16,8 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Changed
 
+- The setup page's extras offer **Open Data Charts** beside the Traficom WFS, so the source can be
+  turned on from Freeboard and not only on the admin page.
 - The `s104` water-level source reads each source's model run where signalk-tidal-currents
   announces it (`sources[].issued`, its 0.7.1; signalk-tidal-currents#42). A forecast's lead time
   and its 36 h age count from that run instead of the newest file time of the answer, which a
