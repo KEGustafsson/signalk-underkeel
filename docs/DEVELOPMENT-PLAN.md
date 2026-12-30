@@ -567,7 +567,9 @@ Catalogue (Edition 2.1.0) gives it, with its attributes under their S-57 acronym
 (`SpanFixed`, `SpanOpening`), which are read as `BRIDGE`; a `Bridge` with geometry of its own and no
 span with geometry associated with it is a `BRIDGE` with no clearance, so a leg under it is
 `unverified`. `FoulGround` is `OBSTRN` at its `valueOfSounding`, at 0 m without one, and
-`HighConfidenceDepthArea` is `SWPARE` at its `depthRangeMinimumValue`. `DataCoverage` is `M_COVR`,
+`HighConfidenceDepthArea` (`SweptArea` in edition 2.0) is `SWPARE` at its `depthRangeMinimumValue`.
+A clearance's `VERDAT` is the datum stated with it, or in edition 2.0 on the feature.
+`DataCoverage` is `M_COVR`,
 `QualityOfBathymetricData` `M_QUAL` (unassessed data reads as CATZOC 6 whatever zone it states; of
 several zones of confidence, each for its dates, the worst category and the largest `POSACC` and
 `SOUACC` hold, stated in the zones or in the `SpatialQuality` record the area refers to, and one

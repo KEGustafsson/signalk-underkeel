@@ -33,6 +33,7 @@ const HAZARD = { VALSOU: "valueOfSounding", WATLEV: "waterLevelEffect" };
 const CLEARANCE = { VERCLR: "verticalClearanceFixed.verticalClearanceValue" };
 const FIXED = ["verticalClearanceFixed"];
 const RESTRICTIONS = { RESTRN: "restriction" };
+const SWEPT: ClassMap = { objectClass: "SWPARE", attrs: { DRVAL1: "depthRangeMinimumValue" } };
 const HORIZONTAL = "horizontalPositionUncertainty.uncertaintyFixed";
 const VERTICAL = "verticalUncertainty.uncertaintyFixed";
 const VERTICAL_FACTOR = "verticalUncertainty.uncertaintyVariableFactor";
@@ -67,10 +68,9 @@ export const S101_CLASSES: ReadonlyMap<string, ClassMap> = new Map<string, Class
   ["VerticalDatumOfData", { objectClass: "M_VDAT", attrs: { VERDAT: "verticalDatum" } }],
   ["DepthArea", { objectClass: "DEPARE", attrs: DEPTH_RANGE }],
   ["DredgedArea", { objectClass: "DRGARE", attrs: DEPTH_RANGE }],
-  [
-    "HighConfidenceDepthArea",
-    { objectClass: "SWPARE", attrs: { DRVAL1: "depthRangeMinimumValue" } }
-  ],
+  ["HighConfidenceDepthArea", SWEPT],
+  // The same area under its edition 2.0 name.
+  ["SweptArea", SWEPT],
   ["Sounding", { objectClass: "SOUNDG" }],
   ["UnderwaterAwashRock", { objectClass: "UWTROC", attrs: HAZARD }],
   ["Wreck", { objectClass: "WRECKS", attrs: HAZARD }],
@@ -163,15 +163,17 @@ const numbersAt = (nodes: readonly AttrNode[], p: AttrPath): number[] =>
     .map(numberOf)
     .filter((n): n is number => n !== undefined);
 
-/** The vertical datum of the first of `clearances` the feature states a value for. */
+/**
+ * The vertical datum of the first of `clearances` the feature states a value for: stated with the
+ * clearance in edition 2.1, on the feature itself in edition 2.0.
+ */
 function clearanceDatum(
   attrs: readonly AttrNode[],
   clearances: readonly string[]
 ): number | undefined {
   const stated = clearances.find((c) => valuesAt(attrs, `${c}.verticalClearanceValue`).length > 0);
-  return stated === undefined
-    ? undefined
-    : numberOf(valuesAt(attrs, `${stated}.datumDifferenceInformation.verticalDatum`)[0]);
+  const paths = [`${stated}.datumDifferenceInformation.verticalDatum`, "verticalDatum"];
+  return stated === undefined ? undefined : paths.flatMap((p) => numbersAt(attrs, p))[0];
 }
 
 /** A feature's S-57 attributes, each only when the feature states it. */

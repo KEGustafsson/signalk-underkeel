@@ -220,6 +220,17 @@ describe("s101Layers", () => {
     expect(props(b, "CBLOHD")).toEqual([{ VERCLR: 30, VERCSA: 25, VERDAT: 16 }]);
   });
 
+  it("reads the datum an edition 2.0 feature states for its clearance", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    const clearance = { verticalClearanceFixed: { verticalClearanceValue: "18.5" } };
+    const line: [number, number][] = [
+      [10, 50],
+      [10.05, 50.05]
+    ];
+    b.feature("SpanFixed", { ...clearance, verticalDatum: "3" }, [b.curve(line)]);
+    expect(props(b, "BRIDGE")).toEqual([{ VERCLR: 18.5, VERDAT: 3 }]);
+  });
+
   it("gives the dataset's identification, datum and compilation scale as DSID", () => {
     const b = new DatasetBuilder("101FR00ABCDEF", "3.2").meta(BOX, "22000", "12");
     expect(props(b, "DSID")).toEqual([
@@ -383,13 +394,14 @@ describe("an S-101 cell parsed as a chart cell", () => {
     ]);
   });
 
-  it("reads a high confidence depth area as a swept area at its depth", () => {
+  it("reads a swept area at its depth, under either edition's name", () => {
     const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX);
-    b.feature("HighConfidenceDepthArea", { depthRangeMinimumValue: "9.5" }, [
-      b.surface(square(10, 50, 0.01))
-    ]);
+    for (const code of ["HighConfidenceDepthArea", "SweptArea"]) {
+      b.feature(code, { depthRangeMinimumValue: "9.5" }, [b.surface(square(10, 50, 0.01))]);
+    }
     const swept = parsed(b).features.filter((f) => f.objectClass === "SWPARE");
-    expect(swept).toMatchObject([{ role: "swept", depth: 9.5 }]);
+    const area = { role: "swept", depth: 9.5 };
+    expect(swept).toMatchObject([area, area]);
   });
 
   describe("a bridge", () => {
