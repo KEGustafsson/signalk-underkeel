@@ -1,5 +1,6 @@
 // Details panel: the look-ahead explanation, water level, data notices and
 // the route-check result of each route on the chart.
+import { berthButton } from "./berth.js";
 import { connectExtension } from "./vendor/plotterext-bus/extension.js";
 
 const UKC = globalThis.UKC;
@@ -24,6 +25,11 @@ function text(id, value) {
   document.getElementById(id).textContent = value;
 }
 
+/** Offers the berth button while it would silence what sounds; the next tick publishes that. */
+const offerBerth = berthButton(document.getElementById("berth"), document.getElementById("berth-note"), () =>
+  setTimeout(refreshStatus, 1500)
+);
+
 /** The state chip: its label, and its colours from theme.css for the state. */
 function showState(state) {
   const chip = document.getElementById("state");
@@ -33,6 +39,7 @@ function showState(state) {
 
 function showUnknownStatus(why) {
   statusKnown = false;
+  offerBerth(false);
   showState("unknown");
   text("source", `Under-keel status unavailable: ${why}`);
   clearNotice();
@@ -82,6 +89,7 @@ async function refreshStatus() {
     statusKnown = UKC.stateKey(s.engine.state) !== "unknown";
     showState(s.engine.state);
     text("source", UKC.statusLines(s, unit).join(" · "));
+    offerBerth(s.mooringZones?.offer);
     if (statusKnown) {
       void refreshNotice();
     } else {

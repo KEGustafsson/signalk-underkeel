@@ -230,14 +230,15 @@ export class Monitor {
       draft: vessel.draft,
       now: this.clock.now(),
       thresholds: this.config.lookahead.thresholds,
-      certainWithin: this.config.lookahead.certainWithin
+      certainWithin: this.config.lookahead.certainWithin,
+      moored: this.nav.state && this.nav.state.value === "moored",
+      depth: this.freshValue(this.nav.depth)
     });
   }
 
   /** Fresh true heading, else COG; undefined when neither is fresh. */
   heading(): number | undefined {
-    const fresh = (x: Sample<number> | undefined) => this.freshValue(x);
-    return fresh(this.nav.heading) ?? fresh(this.nav.cog);
+    return this.freshValue(this.nav.heading) ?? this.freshValue(this.nav.cog);
   }
 
   /** Also subscribes `paths` and hands their values to `fn`, before or after start(). */

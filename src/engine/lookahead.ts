@@ -57,6 +57,10 @@ export interface NavState {
   methodQuality?: Sample<string>;
   /** Significant wave height, metres. */
   waveHeight?: Sample<number>;
+  /** `navigation.state`, for a boat moored in its zone (`acks.ts`). */
+  state?: Sample<string>;
+  /** Depth by the echo sounder, below the surface or, reading as less water, the transducer. */
+  depth?: Sample<number>;
 }
 
 /** P(UKC < 0) levels of the state table (plan §4.7). */

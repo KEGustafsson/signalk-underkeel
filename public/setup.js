@@ -6,7 +6,7 @@ const ADMIN_PAGE = "/admin/#/serverConfiguration/plugins/signalk-underkeel";
 const STEPS = ["Boat", "Water level", "Warnings"];
 const REFERENCE_KNOTS = 6;
 
-const s = { data: null, patch: {}, step: 0, saving: false, dragScale: undefined };
+const s = { data: null, patch: {}, step: 0, saving: false, dragScale: undefined, areas: {}, allAreas: false };
 
 function h(tag, attrs, ...kids) {
   const svg = tag.startsWith("svg:");
@@ -518,6 +518,39 @@ function coneSvg(style) {
   );
 }
 
+const chosenAreas = () => val("mooringZones") ?? [];
+
+/** The regions drawn on the server, each with a switch that makes it a silent area. */
+function silentAreas() {
+  const title = h("div", { class: "field", style: "margin-top:14px" }, h("label", {}, "Silent areas while moored"));
+  if (!s.areas.regions) {
+    return [title, h("p", { class: "hint" }, "The areas drawn on this server could not be read.")];
+  }
+  const all = M.areas(s.areas.regions, s.areas.position, chosenAreas());
+  const shown = s.allAreas ? all : all.filter((a) => a.listed);
+  const toggle = (a) => {
+    const onchange = (e) => {
+      const others = chosenAreas().filter((id) => id !== a.id);
+      edit("mooringZones", e.target.checked ? [...others, a.id] : others, false);
+    };
+    return h("label", {}, h("span", {}, a.name, h("small", {}, a.where)), h("input", { type: "checkbox", checked: a.on, onchange }));
+  };
+  const showAll = () => {
+    s.allAreas = true;
+    render();
+  };
+  return [
+    title,
+    h("span", { class: "hint" }, "In these areas the alarm is shown without sound while navigation.state says the boat is moored, as the signalk-autostate plugin does."),
+    shown.length > 0
+      ? h("div", { class: "switches" }, shown.map(toggle))
+      : h("p", { class: "hint" }, "None is drawn near the boat. Moored here? Tap “This is my berth” in the under-keel details when the alarm sounds, or draw a region on the chart."),
+    shown.length < all.length
+      ? h("button", { type: "button", class: "more", onclick: showAll }, `Show ${all.length - shown.length} more`)
+      : null
+  ];
+}
+
 function warningsStep() {
   const style = val("warningStyle") ?? "balanced";
   const lines = M.styleLines(s.data.presets.warningStyles[style], REFERENCE_KNOTS);
@@ -554,6 +587,7 @@ function warningsStep() {
       toggle("wfs.enabled", "Fill chart gaps from Traficom WFS (not for navigation)"),
       toggle("groundingDetector.enabled", "Detect actual grounding")
     ),
+    silentAreas(),
     h(
       "div",
       { class: "checks" },
@@ -650,9 +684,24 @@ function show(data, sent) {
   }
 }
 
+/** What a Signal K path answers; undefined when it cannot be read, which only empties the list. */
+const readSignalK = (path) =>
+  fetch(`/signalk/${path}`, { credentials: "same-origin", signal: AbortSignal.timeout(4000) })
+    .then((res) => (res.ok ? res.json() : undefined))
+    .catch(() => undefined);
+
+async function fetchAreas() {
+  const [regions, position] = await Promise.all([
+    readSignalK("v2/api/resources/regions"),
+    readSignalK("v1/api/vessels/self/navigation/position")
+  ]);
+  return { regions, position: position?.value };
+}
+
 async function load() {
   try {
-    const r = await fetchSettings();
+    const [r, areas] = await Promise.all([fetchSettings(), fetchAreas()]);
+    s.areas = areas;
     if (r.status === 401 || r.status === 403) {
       blocked("Log in to Signal K as an administrator to see and change the under-keel settings.", "/admin/");
       return;

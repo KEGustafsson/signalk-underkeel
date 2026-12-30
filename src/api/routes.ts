@@ -38,6 +38,8 @@ export interface ApiProvider {
   acks(): ApiReply;
   addAck(body: unknown): ApiReply;
   deleteAck(id: string): ApiReply;
+  /** Marks the place the boat is moored at (`berth-service.ts`). */
+  markBerth(): Promise<ApiReply>;
   discrepancies(): ApiReply;
   csb(): ApiReply;
   /** The configuration, what the plugin sees and the setup checks, for the setup panel. */
@@ -165,6 +167,14 @@ function isJson(req: Request): boolean {
   return /^application\/([\w.+-]+\+)?json$/.test(type.trim().toLowerCase());
 }
 
+/** `handler` for a request with a JSON body; any other is answered 415. */
+const jsonOnly =
+  (handler: Handler): Handler =>
+  (req, res) =>
+    isJson(req)
+      ? handler(req, res)
+      : res.status(415).json({ errors: ["Content-Type must be application/json"] });
+
 /** A 5xx reply's error reasons, with internals kept off the wire. */
 function publicBody(status: number, body: unknown): unknown {
   const errors = (body as { errors?: unknown } | null)?.errors;
@@ -259,29 +269,27 @@ export function registerRoutes(
   w.get(`${API_BASE}/livechart/csb.geojson`, (_req: Request, res: Response) =>
     send(res, api.csb())
   );
-  w.post(`${API_BASE}/acks`, (req: Request, res: Response) => {
-    if (!isJson(req)) {
-      res.status(415).json({ errors: ["Content-Type must be application/json"] });
-      return;
-    }
-    return readJsonBody(req).then((body) => send(res, api.addAck(body)));
-  });
+  w.post(
+    `${API_BASE}/acks`,
+    jsonOnly((req, res) => readJsonBody(req).then((body) => send(res, api.addAck(body))))
+  );
   w.delete(`${API_BASE}/acks/:id`, (req: Request, res: Response) => {
     send(res, api.deleteAck(String((req.params as Record<string, unknown> | undefined)?.id ?? "")));
   });
+  w.post(
+    `${API_BASE}/berth`,
+    jsonOnly((_req, res) => api.markBerth().then((reply) => send(res, reply)))
+  );
   registerSettings(guarded(router, log), api);
 }
 
 /** On the plain router, so admin-only: the configuration names directories on the server. */
 function registerSettings(router: Registrar, api: ApiProvider): void {
   router.get(`${API_BASE}/settings`, (_req: Request, res: Response) => send(res, api.settings()));
-  router.post(`${API_BASE}/settings`, (req: Request, res: Response) => {
-    if (!isJson(req)) {
-      res.status(415).json({ errors: ["Content-Type must be application/json"] });
-      return;
-    }
-    return readJsonBody(req).then((body) => send(res, api.saveSettings(body)));
-  });
+  router.post(
+    `${API_BASE}/settings`,
+    jsonOnly((req, res) => readJsonBody(req).then((body) => send(res, api.saveSettings(body))))
+  );
 }
 
 /**

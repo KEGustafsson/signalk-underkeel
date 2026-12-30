@@ -31,7 +31,9 @@ import type { LivechartService } from "./livechart-service";
 import type { PlanningBoxes } from "./planning-box";
 import { readBox } from "./spatial/build-box";
 import type { WfsService } from "./wfs-service";
-import { saveSettings, settingsReply } from "./settings-service";
+import { markBerth } from "./berth-service";
+import { chooseZone, saveSettings, settingsReply } from "./settings-service";
+import type { ZoneWatch } from "./zones";
 
 /** The REST handlers bound to the plugin's current state (plan §4.10). */
 
@@ -40,6 +42,8 @@ export interface PluginState {
   load?: IndexLoad;
   config?: PluginConfig;
   acks?: AckStore;
+  /** Keeps the monitor's mooring zones as they are drawn. */
+  zones?: ZoneWatch;
   zoneErrors: string[];
   livechart?: LivechartService;
   wfs?: WfsService;
@@ -141,8 +145,23 @@ export function routeDepsFor(
   };
 }
 
+type BerthApp = Pick<ServerAPI, "resourcesApi" | "savePluginOptions">;
+
+/** `POST /berth` for the boat as the plugin has it now. */
+function berthReply(app: BerthApp, clock: Clock, s: PluginState): Promise<ApiReply> {
+  return s.monitor
+    ? markBerth({
+        monitor: s.monitor,
+        length: s.monitor.vessel()?.length ?? 0,
+        regions: app.resourcesApi,
+        choose: (id) => chooseZone(app, s, id),
+        now: () => clock.now()
+      })
+    : Promise.resolve(NOT_STARTED);
+}
+
 export function apiFor(
-  app: Pick<ServerAPI, "resourcesApi" | "error" | "getSelfPath">,
+  app: Pick<ServerAPI, "error" | "getSelfPath"> & BerthApp,
   clock: Clock,
   s: PluginState
 ): ApiProvider {
@@ -207,6 +226,7 @@ export function apiFor(
     acks: () => withAcks(listAcks),
     addAck: (body) => withAcks((deps) => addAck(body, deps)),
     deleteAck: (id) => withAcks((deps) => deleteAck(id, deps)),
+    markBerth: () => berthReply(app, clock, s),
     discrepancies: () => livechartReply(s, (l) => l.discrepancies()),
     csb: () =>
       s.livechart

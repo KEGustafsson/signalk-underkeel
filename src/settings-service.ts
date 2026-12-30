@@ -67,6 +67,25 @@ export function persistMigration(
   });
 }
 
+/**
+ * Chooses the region `id` as a mooring zone from now on. Saved without a restart, which would sound
+ * the alarm it is to silence while the charts are loaded again.
+ */
+export async function chooseZone(
+  app: Pick<ServerAPI, "savePluginOptions">,
+  s: PluginState,
+  id: string
+): Promise<void> {
+  const chosen = s.options?.mooringZones;
+  const options = { ...s.options, mooringZones: [...(Array.isArray(chosen) ? chosen : []), id] };
+  await new Promise<void>((resolve, reject) =>
+    app.savePluginOptions(options, (err) => (err ? reject(err) : resolve()))
+  );
+  s.options = options;
+  s.config?.mooringZones.push(id);
+  await s.zones?.read();
+}
+
 export function settingsReply(app: Pick<ServerAPI, "getSelfPath">, s: PluginState): ApiReply {
   if (!s.options) {
     return { status: 503, body: { errors: ["plugin not started"] } };

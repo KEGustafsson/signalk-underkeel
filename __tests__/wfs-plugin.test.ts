@@ -85,7 +85,7 @@ describe("plugin with the Traficom WFS source", () => {
     plugin.stop();
   });
 
-  test("a living chart started with the first WFS index subscribes its depth path", async () => {
+  test("a living chart started with the first WFS index has its depth path subscribed", async () => {
     const clock = fakeClock(T0);
     const h = fakeApp(dataDir);
     const plugin = underkeel(h.app, clock, fetch, build);
@@ -97,7 +97,6 @@ describe("plugin with the Traficom WFS source", () => {
       },
       () => undefined
     );
-    expect(h.subscribed).not.toContain("environment.depth.belowSurface");
     h.send(navDelta(22.0, 60.0, 0, clock.now()));
     clock.advance(10_000);
     for (let i = 0; i < 5; i++) {

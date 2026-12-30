@@ -1,0 +1,145 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+import underkeel = require("../src/index");
+import { haversine } from "../src/foundation/geo";
+import type { LonLat } from "../src/foundation/geo";
+import { chartsProviderAt } from "./helpers/charts-provider";
+import { CELLS, LAND, prepareFixtureIndex, seedFixtureIndex } from "./helpers/fixture-index";
+import { fakeApp, fakeClock, fakeRouter, lastValue, navDelta, T0 } from "./helpers/plugin-harness";
+
+/** `POST /berth`, the panel's "This is my berth", from the alarm to its silence. */
+
+beforeAll(prepareFixtureIndex);
+
+interface Region {
+  name: string;
+  feature: { geometry: { coordinates: LonLat[][] } };
+}
+
+let dataDir: string;
+beforeEach(() => (dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-berth-"))));
+afterEach(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+/** The plugin started for a boat of 12 m lying on charted land, with `navigation.state`. */
+function berthed(state: string | undefined, broken: { region?: true; save?: true } = {}) {
+  const f = fakeApp(dataDir, {
+    "design.draft": { value: { maximum: 2 } },
+    "design.length": { value: { overall: 12 } }
+  });
+  const regions = new Map<string, Region>();
+  const app = f.app as unknown as Record<string, unknown>;
+  app.resourcesApi = {
+    getResource: async (_type: string, id: string) => {
+      const region = regions.get(id);
+      if (!region) {
+        throw new Error("not found");
+      }
+      return region;
+    },
+    setResource: async (_type: string, id: string, region: Region) => {
+      if (broken.region) {
+        throw new Error("no provider");
+      }
+      regions.set(id, region);
+    }
+  };
+  if (broken.save) {
+    app.savePluginOptions = (_c: object, cb: (err: Error | null) => void) => cb(new Error("full"));
+  }
+  const clock = fakeClock(T0);
+  const plugin = underkeel(f.app, clock);
+  const { router, call, post, levels } = fakeRouter();
+  plugin.registerWithRouter?.(router as never);
+  seedFixtureIndex(dataDir);
+  const settings = { ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18 };
+  plugin.start({ ...settings, mooringZones: ["elsewhere"] }, () => undefined);
+  const lie = (said = state, sog = 0): unknown => {
+    clock.advance(1000);
+    const nav = navDelta(LAND[0], LAND[1], sog, clock.now());
+    const values = [
+      ...(nav.updates[0]?.values ?? []),
+      ...(said === undefined ? [] : [{ path: "navigation.state", value: said }])
+    ];
+    f.send({ ...nav, updates: [{ values }] } as never);
+    clock.advance(1000);
+    const n = lastValue(f.deltas, "notifications.navigation.underKeel") as Record<string, unknown>;
+    return [n.state, ...(n.method as string[])];
+  };
+  const offer = (): unknown =>
+    (call("/v1/status").body as { mooringZones: { offer: boolean } }).mooringZones.offer;
+  return { f, plugin, post, lie, offer, regions, levels };
+}
+
+const ALARM = ["alarm", "visual", "sound"];
+const SILENT = ["alert", "visual"];
+
+test("marking the berth silences the alarm at once, is saved and drawn, and ends under way", async () => {
+  const b = berthed("moored");
+  expect([b.lie(), b.offer()]).toEqual([ALARM, true]);
+  const { code, body } = await b.post("/v1/berth", {});
+  expect(code).toBe(201);
+  const { id, name } = body as { id: string; name: string };
+  expect(name).toBe("Berth 2026-10-17");
+  expect([b.lie(), b.offer()]).toEqual([SILENT, false]);
+  expect(b.f.savedOptions.at(-1)).toMatchObject({ mooringZones: ["elsewhere", id] });
+  // Asked for again, as by a double tap, it is the same area.
+  expect(await b.post("/v1/berth", {})).toMatchObject({
+    code: 409,
+    body: { errors: ["the boat is in a silent area already"] }
+  });
+  expect(b.regions.size).toBe(1);
+  // A closed ring 20 m past the 12 m hull on every side.
+  const ring = b.regions.get(id)?.feature.geometry.coordinates[0] ?? [];
+  expect(ring[0]).toEqual(ring.at(-1));
+  expect(new Set(ring.map((c) => Math.round(haversine(LAND, c))))).toEqual(new Set([26]));
+  expect(b.lie("motoring", 1.5)).toEqual(ALARM);
+  expect(b.levels.get("POST /v1/berth")).toBe("readwrite");
+  b.plugin.stop();
+});
+
+test.each([
+  ["under way", "motoring"],
+  ["of no known state", undefined]
+])("a boat %s has no berth to mark", async (_what, state) => {
+  const b = berthed(state);
+  expect([b.lie(), b.offer()]).toEqual([ALARM, false]);
+  expect(await b.post("/v1/berth", {})).toMatchObject({
+    code: 409,
+    body: { errors: ["navigation.state is not moored"] }
+  });
+  expect(b.regions.size).toBe(0);
+  expect(b.f.savedOptions.at(-1)).toMatchObject({ mooringZones: ["elsewhere"] });
+  b.plugin.stop();
+});
+
+test.each([
+  ["the server takes no region", { region: true } as const, "no provider"],
+  ["the settings cannot be saved", { save: true } as const, "full"]
+])("the alarm goes on when %s, and the reply says why", async (_what, broken, why) => {
+  const b = berthed("moored", broken);
+  b.lie();
+  expect(await b.post("/v1/berth", {})).toMatchObject({
+    code: 500,
+    body: { errors: [`berth not saved: ${why}`] }
+  });
+  expect([b.lie(), b.offer()]).toEqual([ALARM, true]);
+  b.plugin.stop();
+});
+
+test("with no position there is no berth to mark, and a body that is not JSON is refused", async () => {
+  const b = berthed("moored");
+  expect(await b.post("/v1/berth", {})).toMatchObject({
+    code: 409,
+    body: { errors: ["no position"] }
+  });
+  const form = { "content-type": "application/x-www-form-urlencoded" };
+  expect((await b.post("/v1/berth", {}, form)).code).toBe(415);
+  b.plugin.stop();
+});
+
+test("a plugin that is not started has nothing to mark", async () => {
+  const { router, post } = fakeRouter();
+  underkeel(fakeApp(dataDir).app, fakeClock(T0)).registerWithRouter?.(router as never);
+  expect((await post("/v1/berth", {})).code).toBe(503);
+});

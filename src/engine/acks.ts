@@ -7,8 +7,9 @@ import type { LookaheadResult, Thresholds } from "./lookahead";
 /**
  * Acknowledged passages and mooring zones (plan §4.8, §4.12). Inside one,
  * warn and alarm are published as `alert` with the reason; they are never
- * `normal`. A negative mean UKC within `certainWithin` is never suppressed:
- * an acknowledgement covers an uncertain chart, not a charted depth
+ * `normal`. A negative mean UKC within `certainWithin` is suppressed only for
+ * a boat moored in its zone, as at a berth the chart draws as land: an
+ * acknowledgement covers an uncertain chart, not a charted depth
  * shallower than the keel. Nor does it cover an untrusted position: while the
  * position buffer is capped no warn or alarm is suppressed (plan §4.8).
  */
@@ -57,6 +58,13 @@ export interface SuppressionContext {
   now: number;
   thresholds: Thresholds;
   certainWithin: number;
+  /**
+   * `navigation.state` is `moored`, as signalk-autostate or the skipper sets it; undefined where
+   * nothing says a state. A zone does not count for a boat said to be anything else.
+   */
+  moored: boolean | undefined;
+  /** Depth by the echo sounder now, metres; undefined without one. */
+  depth: number | undefined;
 }
 
 /** The water level may fall this far below the acknowledged one (plan §4.12). */
@@ -100,7 +108,7 @@ function noWorse(ack: Ack, result: LookaheadResult, ctx: SuppressionContext): bo
 }
 
 /** Even-odd test in the lon/lat plane, which is enough at passage scale. */
-function inside(p: LonLat, ring: readonly LonLat[]): boolean {
+export function inside(p: LonLat, ring: readonly LonLat[]): boolean {
   let c = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[i] as LonLat;
@@ -285,23 +293,38 @@ function positionCapped(result: LookaheadResult): boolean {
   return result.capped === true;
 }
 
+/**
+ * Whether a boat in a zone floats where the chart says it cannot. The skipper marked the place and
+ * `navigation.state` says the boat is moored there: neither is enough alone. The echo sounder,
+ * where there is one, must agree.
+ */
+function afloat(result: LookaheadResult, { moored, depth, waterLevel }: SuppressionContext) {
+  // Below the surface the boat needs its draft, the waves and the margin.
+  const needs = (result.threshold ?? Infinity) + waterLevel.h;
+  return moored === true && (depth === undefined || depth >= needs);
+}
+
+const lowered = (r: LookaheadResult, why: string): LookaheadResult => ({
+  ...r,
+  state: "alert",
+  reason: `${why}: ${r.reason}`
+});
+
 /** The result to publish once acknowledgements and mooring zones are applied. */
 export function suppress(result: LookaheadResult, ctx: SuppressionContext): LookaheadResult {
-  if (
-    (result.state !== "warn" && result.state !== "alarm") ||
-    certain(result, ctx.certainWithin) ||
-    positionCapped(result)
-  ) {
+  if ((result.state !== "warn" && result.state !== "alarm") || positionCapped(result)) {
     return result;
   }
   const rings = riskyRings(result, ctx.thresholds);
-  const zone = ctx.zones.find((z) => inZone(rings, z));
+  const zone = ctx.moored === false ? undefined : ctx.zones.find((z) => inZone(rings, z));
+  const within = `in mooring zone ${zone?.name}`;
+  if (certain(result, ctx.certainWithin)) {
+    const sounder = ctx.depth === undefined ? "depth not measured" : "afloat by the sounder";
+    return zone && afloat(result, ctx) ? lowered(result, `${within}, ${sounder}`) : result;
+  }
   if (zone) {
-    return { ...result, state: "alert", reason: `in mooring zone ${zone.name}: ${result.reason}` };
+    return lowered(result, within);
   }
   const ack = ctx.acks.find((a) => ackCovers(a, result, rings, ctx));
-  if (ack) {
-    return { ...result, state: "alert", reason: `acknowledged passage: ${result.reason}` };
-  }
-  return result;
+  return ack ? lowered(result, "acknowledged passage") : result;
 }

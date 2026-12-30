@@ -1,3 +1,4 @@
+import { offersBerth } from "./berth-service";
 import { publicReason } from "./foundation/public-text";
 import type { EngineStatus } from "./foundation/state";
 import type { IndexLoad } from "./index-loader";
@@ -75,7 +76,9 @@ export function statusReport(s: {
     chartBox: s.wfs ? boxSection(s.wfs) : null,
     mooringZones: {
       loaded: s.monitor?.zones.map((z) => z.name) ?? [],
-      errors: publicTexts(s.zoneErrors)
+      errors: publicTexts(s.zoneErrors),
+      // Whether `POST /berth` would silence what sounds now.
+      offer: s.monitor !== undefined && offersBerth(s.monitor)
     },
     // "running" once a request has used it, "idle" before, "off" when route work runs on the
     // server's thread: turned off, no worker to start, or stopped after it died three times.

@@ -78,6 +78,8 @@ function ctx(over: Partial<SuppressionContext> = {}): SuppressionContext {
     now: NOW,
     thresholds: DEFAULT_LOOKAHEAD.thresholds,
     certainWithin: DEFAULT_LOOKAHEAD.certainWithin,
+    moored: undefined,
+    depth: undefined,
     ...over
   };
 }
@@ -245,6 +247,48 @@ describe("acknowledged passages", () => {
     expect(r).toMatchObject({
       state: "alert",
       reason: "in mooring zone home berth: shoal ahead in 40 s"
+    });
+  });
+
+  test("a zone does not count for a boat said to be under way; where nothing says so it does", () => {
+    const zones = [{ name: "home berth", polygon: PASSAGE, holes: [] }];
+    const state = (moored?: boolean) => suppress(WARN, ctx({ acks: [], zones, moored })).state;
+    expect([state(true), state(false), state(undefined)]).toEqual(["alert", "warn", "alert"]);
+  });
+
+  describe("at a berth charted as land", () => {
+    const HULL = box(22.001, 60.002, 22.0012, 60.0021);
+    const ASHORE = result("alarm", [fp(0, HULL, 1, -Infinity)]);
+    const BERTH = { name: "home berth", polygon: PASSAGE, holes: [] };
+    const there = { zones: [BERTH], moored: true };
+
+    test("a boat moored in its zone is alert, and the reason says whether the depth is known", () => {
+      const reason = (over: Partial<SuppressionContext>) => suppress(ASHORE, ctx(over));
+      expect(reason(there)).toMatchObject({
+        state: "alert",
+        reason: "in mooring zone home berth, depth not measured: shoal ahead in 40 s"
+      });
+      // The result needs 2.5 m at a level of 0.2 m.
+      expect(reason({ ...there, depth: 2.8 })).toMatchObject({
+        state: "alert",
+        reason: "in mooring zone home berth, afloat by the sounder: shoal ahead in 40 s"
+      });
+    });
+
+    test.each<[string, Partial<SuppressionContext>, LookaheadResult]>([
+      ["no zone is marked there", { ...there, zones: [] }, ASHORE],
+      ["the boat is under way", { ...there, moored: false }, ASHORE],
+      ["nothing says it is moored", { ...there, moored: undefined }, ASHORE],
+      ["the sounder shows too little water", { ...there, depth: 2.6 }, ASHORE],
+      ["the position is not to be trusted", there, { ...ASHORE, capped: true }],
+      [
+        "part of the risk is outside the zone",
+        there,
+        result("alarm", [fp(0, HULL, 1, -Infinity), fp(20, box(22.02, 60, 22.021, 60.001), 1, -1)])
+      ]
+    ])("it stays an alarm when %s", (_what, over, r) => {
+      // The acknowledgement of the same place, which `ctx` holds, never covers it.
+      expect(suppress(r, ctx(over)).state).toBe("alarm");
     });
   });
 

@@ -27,7 +27,7 @@ import { planningApi, registerPlanningApi } from "./planning-api";
 import { RequestThread, spawnRequestThread } from "./request-thread";
 import { RequestQueue } from "./route-service";
 import { stoppedNotification } from "./notifications";
-import { loadZones } from "./zones";
+import { watchZones } from "./zones";
 import { keepBlocksNearVessel } from "./block-keeper";
 import { startLivechart } from "./livechart-service";
 import type { IndexBuilder } from "./wfs-service";
@@ -343,16 +343,18 @@ function begin(
       s.abort()
     );
   }
-  void loadZones(config.mooringZones, (id) => app.resourcesApi.getResource("regions", id)).then(
-    ({ zones, errors }) => {
-      // A slow load from an earlier start must not report into this one.
-      if (state.monitor !== monitor) {
-        return;
+  state.zones = own.own(
+    watchZones(
+      () => config.mooringZones,
+      (id) => app.resourcesApi.getResource("regions", id),
+      clock,
+      ({ zones, errors }) => {
+        monitor.setZones(zones);
+        errors.filter((e) => !state.zoneErrors.includes(e)).forEach((e) => app.error(e));
+        state.zoneErrors = errors;
       }
-      monitor.setZones(zones);
-      state.zoneErrors = errors;
-      errors.forEach((e) => app.error(e));
-    }
+    ),
+    (z) => z.stop()
   );
   own.own(watchAtStart(app, clock, state, plan, restart && (() => restart(options))), (w) =>
     w.stop()

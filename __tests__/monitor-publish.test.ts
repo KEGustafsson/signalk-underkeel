@@ -14,7 +14,7 @@ import {
 import { NOTIFY_REFRESH_MS } from "../src/engine/notify";
 import { BUILDING_REASON, LOADING_REASON, WFS_WAITING_REASON } from "../src/index-loader";
 import type { ChartIndex } from "../src/spatial/chart-index";
-import { fixtureIndex, M_PER_DEG_LON, ROCK } from "./helpers/fixture-index";
+import { fixtureIndex, LAND, M_PER_DEG_LON, ROCK } from "./helpers/fixture-index";
 import { lastValue, navDelta, T0, values } from "./helpers/plugin-harness";
 
 /**
@@ -168,6 +168,40 @@ describe("tick publishing", () => {
     }
     expect(published.length).toBeGreaterThanOrEqual(2);
     expect(published.filter((p) => p.sent !== p.state)).toEqual([]);
+  });
+
+  test("a boat moored in its zone on charted land is seen, not heard, until something changes", () => {
+    const r = rig(false);
+    const [x, y] = LAND;
+    const d = 0.0005;
+    const polygon: [number, number][] = [
+      [x - d, y - d],
+      [x + d, y - d],
+      [x + d, y + d],
+      [x - d, y + d]
+    ];
+    const heard = (state: string, depth: number | null = null, sog = 0): unknown => {
+      const nav = navDelta(x, y, sog, 0);
+      const values = [
+        ...(nav.updates[0]?.values ?? []),
+        { path: "navigation.state", value: state },
+        { path: "environment.depth.belowTransducer", value: depth }
+      ];
+      r.tick({ ...nav, updates: [{ values }] } as never);
+      const n = lastValue(r.deltas, NOTIFICATION) as { state: string; method: string[] };
+      return [n.state, ...n.method];
+    };
+    const alarm = ["alarm", "visual", "sound"];
+    expect(heard("moored")).toEqual(alarm);
+    r.monitor.setZones([{ name: "home berth", polygon, holes: [] }]);
+    expect(heard("moored")).toEqual(["alert", "visual"]);
+    expect(r.monitor.last.reason).toMatch(/^in mooring zone home berth, depth not measured:/);
+    // The harness boat draws 3.2 m.
+    expect(heard("moored", 4)).toEqual(["alert", "visual"]);
+    expect(heard("moored", 3)).toEqual(alarm);
+    expect(heard("moored", 0)).toEqual(["alert", "visual"]);
+    expect(heard("motoring")).toEqual(alarm);
+    expect(heard("moored", null, 1)).toEqual(alarm);
   });
 
   test("each value's keep-alive counts from when that value was last sent", () => {

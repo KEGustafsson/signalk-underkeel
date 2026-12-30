@@ -14,6 +14,9 @@ export function asNumber(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
+/** A sounder without a bottom may give 0. */
+const asDepth = (v: unknown): number | undefined => asNumber(v) || undefined;
+
 function asPosition(v: unknown): LonLat | undefined {
   const p = v as { latitude?: unknown; longitude?: unknown } | null;
   const lat = asNumber(p?.latitude);
@@ -33,7 +36,10 @@ const INPUTS: Record<string, { key: keyof NavState; read: (v: unknown) => unknow
   "navigation.speedThroughWater": { key: "stw", read: (v) => asNumber(v) },
   "navigation.gnss.horizontalDilution": { key: "hdop", read: (v) => asNumber(v) },
   "navigation.gnss.methodQuality": { key: "methodQuality", read: asString },
-  "environment.water.waves.significantHeight": { key: "waveHeight", read: (v) => asNumber(v) }
+  "environment.water.waves.significantHeight": { key: "waveHeight", read: (v) => asNumber(v) },
+  "navigation.state": { key: "state", read: asString },
+  "environment.depth.belowSurface": { key: "depth", read: asDepth },
+  "environment.depth.belowTransducer": { key: "depth", read: asDepth }
 };
 
 export const INPUT_PATHS = Object.keys(INPUTS);

@@ -558,9 +558,16 @@ next add or delete. An acknowledgement saved before 0.15.0 records neither depth
 dropped when the plugin starts: acknowledge the passage again.
 
 Mooring zones work the same way without a heading or water-level condition. They are Signal K
-regions named in the settings, for example the home berth; inside one, `warn` and `alarm` are
-published as `alert` with the zone's name. A hole in the region, such as water cut out around a
-rock, is not part of the zone: a footprint reaching into a hole is not suppressed.
+regions, for example around the home berth: **This is my berth: silence it here** in the under-keel
+details draws one around the boat, and the setup page lists every region drawn on the server to
+choose from. Inside one, `warn` and `alarm` are published as `alert` with the zone's name, unless
+`navigation.state` says anything but `moored`. A hole in the region, such as water cut out around a
+rock, is not part of the zone: a footprint reaching into a hole is not suppressed. Unlike an
+acknowledgement, a zone also covers charted land and a negative mean UKC within 30 s, since many
+charts draw a berth as land, but only while the boat is moored there: `navigation.state` says
+`moored`, and the echo sounder, where there is one, shows no less water than the draft, the waves
+and the margin take. The reason says whether the depth is measured. The regions are read every
+minute.
 
 ### Grounding detector
 

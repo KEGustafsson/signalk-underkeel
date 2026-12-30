@@ -279,7 +279,9 @@ describe("plugin lifecycle", () => {
       "POST /v1/acks": "readwrite",
       // The boat's own time-stamped track and identifier.
       "GET /v1/livechart/csb.geojson": "readwrite",
-      "DELETE /v1/acks/:id": "readwrite"
+      "DELETE /v1/acks/:id": "readwrite",
+      // It silences an alarm, as an acknowledgement does.
+      "POST /v1/berth": "readwrite"
     });
   });
 

@@ -7,7 +7,7 @@ import { AckStore } from "../src/ack-store";
 import type { Ack } from "../src/engine/acks";
 import type { LookaheadResult } from "../src/engine/lookahead";
 import type { WaterLevel } from "../src/model/uncertainty";
-import { loadZones, zonesFromRegion } from "../src/zones";
+import { loadZones, READ_ZONES_MS, watchZones, zonesFromRegion } from "../src/zones";
 
 const NOW = Date.parse("2026-10-18T07:00:00Z");
 const ACK: Ack = {
@@ -231,5 +231,42 @@ describe("mooring zones from Signal K regions", () => {
       "mooring zone bad: region bad has no valid Polygon or MultiPolygon geometry",
       "mooring zone missing: not found"
     ]);
+  });
+
+  test("a region chosen or moved later counts at the next read, and none after the stop", async () => {
+    const region = (name: string) => ({
+      name,
+      feature: { geometry: { type: "Polygon", coordinates: [square] } }
+    });
+    const regions: Record<string, unknown> = { a: region("home"), b: region("Nauvo") };
+    const chosen = ["a"];
+    const seen: string[][] = [];
+    let tick: () => void = () => undefined;
+    const clock = {
+      setInterval: (fn: () => void, ms: number) => {
+        expect(ms).toBe(READ_ZONES_MS);
+        tick = fn;
+        return 1;
+      },
+      clearInterval: jest.fn()
+    };
+    const flush = () => new Promise((r) => setImmediate(r));
+    const watch = watchZones(
+      () => chosen,
+      (id) => Promise.resolve(regions[id]),
+      clock,
+      ({ zones }) => seen.push(zones.map((z) => z.name))
+    );
+    await flush();
+    chosen.push("b");
+    await watch.read();
+    regions.a = region("home, moved");
+    tick();
+    await flush();
+    tick();
+    watch.stop();
+    await flush();
+    expect(seen).toEqual([["home"], ["home", "Nauvo"], ["home, moved", "Nauvo"]]);
+    expect(clock.clearInterval).toHaveBeenCalledWith(1);
   });
 });

@@ -336,7 +336,7 @@ const EXPERT = {
     type: "array",
     title: "Mooring zones",
     description:
-      "Signal K region ids. Inside one, warn and alarm are published as alert with the reason.",
+      "Signal K region ids, as chosen under Silent areas while moored in the setup page. Inside one, warn and alarm are published as alert with the reason.",
     items: { type: "string" }
   },
   routeCheck: {

@@ -1,11 +1,13 @@
 import { append } from "./foundation/arrays";
+import type { Clock } from "./clock";
 import type { Zone } from "./engine/acks";
 import type { LonLat } from "./foundation/geo";
 
 /**
- * Mooring zones (plan §4.8) are Signal K `regions` resources named in the
- * configuration, so they are drawn on the plotter like any region. A region
- * that cannot be read is reported, never silently skipped.
+ * Mooring zones (plan §4.8) are Signal K `regions` resources, drawn on the
+ * plotter like any region or around the boat by `POST /berth`, and chosen in
+ * the configuration. A region that cannot be read is reported, never silently
+ * skipped.
  */
 
 function ringOf(coords: unknown): LonLat[] | undefined {
@@ -69,4 +71,39 @@ export async function loadZones(
     }
   }
   return { zones, errors };
+}
+
+/** How often the zones are read, so a region moved or deleted on the plotter counts without a restart. */
+export const READ_ZONES_MS = 60_000;
+
+export interface ZoneWatch {
+  /** Reads the zones now. */
+  read(): Promise<void>;
+  stop(): void;
+}
+
+/** Gives the zones of the regions `ids` names to `use`, now and every READ_ZONES_MS. */
+export function watchZones(
+  ids: () => readonly string[],
+  getRegion: (id: string) => Promise<unknown>,
+  clock: Pick<Clock, "setInterval" | "clearInterval">,
+  use: (found: { zones: Zone[]; errors: string[] }) => void
+): ZoneWatch {
+  let stopped = false;
+  const read = async (): Promise<void> => {
+    const found = await loadZones(ids(), getRegion);
+    // A slow read of an earlier start must not reach a later one.
+    if (!stopped) {
+      use(found);
+    }
+  };
+  void read();
+  const timer = clock.setInterval(() => void read(), READ_ZONES_MS);
+  return {
+    read,
+    stop() {
+      stopped = true;
+      clock.clearInterval(timer);
+    }
+  };
 }

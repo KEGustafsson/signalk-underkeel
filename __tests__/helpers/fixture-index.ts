@@ -29,6 +29,7 @@ export function fixtureIndex(): ChartIndex {
 /** Fixture landmarks (lon, lat). */
 export const ROCK: [number, number] = [22.02, 60.01]; // UWTROC VALSOU 3.5 in the 8 m swept fairway
 export const BANK: [number, number] = [22.012, 59.9895]; // CATZOC C bank, shoal sounding 1.8 m
+export const LAND: [number, number] = [22.0275, 60.0145]; // the middle of the LNDARE
 export const FAIRWAY_LAT = 60.01;
 
 /** Metres per degree of longitude at the fixture latitude. */

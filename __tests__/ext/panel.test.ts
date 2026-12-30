@@ -24,7 +24,9 @@ const element = () => ({
   textContent: "",
   dataset: {},
   hidden: false,
-  addEventListener: () => undefined,
+  addEventListener(_type, click) {
+    this.click = click;
+  },
   replaceChildren: () => undefined
 });
 const listeners = [];
@@ -38,13 +40,19 @@ globalThis.setInterval = () => 0;
 
 // "up" answers normal, "unknown" answers with the engine unknown, "down" answers 503 after 50 ms.
 let plugin = "up";
-globalThis.fetch = async () => {
+let offer = false;
+/** What \`POST /berth\` answers. */
+let berthStatus = 201;
+globalThis.fetch = async (_url, init) => {
+  if (init.method === "POST") {
+    return { status: berthStatus, json: async () => ({ name: "Berth 2026-12-30" }) };
+  }
   if (plugin === "down") {
     await wait(50);
     return { ok: false, status: 503, json: async () => ({}) };
   }
   const state = plugin === "up" ? "normal" : "unknown";
-  return { ok: true, status: 200, json: async () => ({ engine: { state } }) };
+  return { ok: true, status: 200, json: async () => ({ engine: { state }, mooringZones: { offer } }) };
 };
 
 let notice = "Under-keel clearance normal";
@@ -92,6 +100,19 @@ notice = "Under-keel warning";
 changed();
 await wait(20);
 out.refreshed = [message(), chip()];
+const berth = document.getElementById("berth");
+const button = () => [berth.hidden ? "hidden" : "offered", document.getElementById("berth-note").textContent];
+out.notOffered = button();
+offer = true;
+listeners.forEach((f) => f());
+await wait(20);
+out.offered = button();
+berthStatus = 401;
+await berth.click();
+out.loggedOut = button();
+berthStatus = 201;
+await berth.click();
+out.marked = button();
 console.log(JSON.stringify(out));
 process.exit(0);
 `;
@@ -99,7 +120,9 @@ process.exit(0);
 let dir: string;
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-panel-"));
-  fs.copyFileSync(path.join(PUBLIC, "panel.js"), path.join(dir, "panel.js"));
+  for (const file of ["panel.js", "berth.js"]) {
+    fs.copyFileSync(path.join(PUBLIC, file), path.join(dir, file));
+  }
   fs.mkdirSync(path.join(dir, "vendor", "plotterext-bus"), { recursive: true });
   fs.writeFileSync(
     path.join(dir, "vendor", "plotterext-bus", "extension.js"),
@@ -110,7 +133,7 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("details panel", () => {
-  test("the notification's message is shown beside a current status, never beside unknown", () => {
+  test("shows the notification's message only beside a current status, and marks the berth", () => {
     const stdout = execFileSync(
       process.execPath,
       [path.join(dir, "driver.mjs"), path.join(PUBLIC, "ukc-shared.js")],
@@ -123,7 +146,11 @@ describe("details panel", () => {
       unknown: ["", "unknown"],
       noticeWhileUnknown: ["", "unknown"],
       back: ["Under-keel clearance normal", "normal"],
-      refreshed: ["Under-keel warning", "normal"]
+      refreshed: ["Under-keel warning", "normal"],
+      notOffered: ["hidden", ""],
+      offered: ["offered", ""],
+      loggedOut: ["offered", "Log in to Signal K to mark your berth."],
+      marked: ["hidden", expect.stringMatching(/^Marked as “Berth 2026-12-30”/)]
     });
   });
 });

@@ -330,6 +330,17 @@
     return parts;
   }
 
+  /** What to tell the user after `POST /berth` answered `status`. */
+  function berthReply(status, body) {
+    if (status === 201) {
+      return { ok: true, text: "Marked as “" + body.name + "”. The alarm is silent here while the boat is moored. Untick it in Open setup to undo it." };
+    }
+    if (status === 401 || status === 403) {
+      return { ok: false, text: "Log in to Signal K to mark your berth." };
+    }
+    return { ok: false, text: "Not marked: " + (body && Array.isArray(body.errors) ? body.errors.join("; ") : "HTTP " + status) };
+  }
+
   /**
    * The route results the panel lists: one per visible route, a route the
    * runtime has not answered for yet marked pending. Without the visible set
@@ -438,7 +449,8 @@
     levelMoved: levelMoved,
     tileRefresh: tileRefresh,
     waterSourceKey: waterSourceKey,
-    statusLines: statusLines
+    statusLines: statusLines,
+    berthReply: berthReply
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

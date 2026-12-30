@@ -373,3 +373,16 @@ describe("extension display logic", () => {
     ]);
   });
 });
+
+test("the berth button says what came of it", () => {
+  expect(UKC.berthReply(201, { name: "Berth 2026-12-30" })).toMatchObject({ ok: true });
+  expect(UKC.berthReply(201, { name: "Berth 2026-12-30" }).text).toMatch(
+    /Berth 2026-12-30.*silent/
+  );
+  expect(UKC.berthReply(403, null)).toEqual({
+    ok: false,
+    text: "Log in to Signal K to mark your berth."
+  });
+  expect(UKC.berthReply(409, { errors: ["no position"] }).text).toBe("Not marked: no position");
+  expect(UKC.berthReply(500, null).text).toBe("Not marked: HTTP 500");
+});
