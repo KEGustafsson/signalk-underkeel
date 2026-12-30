@@ -1,9 +1,10 @@
-import type { SpatialRef } from "@dirkwa/s-100/s101";
+import type { Feature, SpatialRef } from "@dirkwa/s-100/s101";
 import { readCellLayers } from "../../src/ingest/cell-reader";
 import { usageBandFromScale } from "../../src/ingest/cells";
 import { ODC_SOURCE } from "../../src/ingest/odc";
 import { POSITION_LAYER } from "../../src/ingest/s57-geojson";
 import { geometryOf, isOdcS101Cell, isS101File, s101Layers } from "../../src/ingest/s101-cell";
+import type { Attrs } from "../helpers/s101-dataset";
 import { DatasetBuilder, square } from "../helpers/s101-dataset";
 
 /**
@@ -109,15 +110,43 @@ describe("s101Layers", () => {
     expect(props(b, "M_QUAL")).toEqual([{ CATZOC: 3, POSACC: 20, SOUACC: 1 }]);
   });
 
-  it("reads unassessed bathymetry without a zone of confidence as zone U", () => {
+  it("reads unassessed bathymetry as zone U, whatever zone of confidence it states", () => {
     const b = new DatasetBuilder().meta(BOX);
-    b.feature("QualityOfBathymetricData", { dataAssessment: "3" }, [
-      b.surface(square(10, 50, 0.1))
+    const area = b.surface(square(10, 50, 0.1));
+    const zone = { categoryOfZoneOfConfidenceInData: "3" };
+    b.feature("QualityOfBathymetricData", { dataAssessment: "3", zoneOfConfidence: zone }, [area]);
+    b.feature("QualityOfBathymetricData", { dataAssessment: "3" }, [area]);
+    b.feature("QualityOfBathymetricData", { dataAssessment: "1", zoneOfConfidence: zone }, [area]);
+    b.feature("QualityOfBathymetricData", { dataAssessment: "1" }, [area]);
+    expect(props(b, "M_QUAL")).toEqual([{ CATZOC: 6 }, { CATZOC: 6 }, { CATZOC: 3 }, {}]);
+  });
+
+  it("takes the worst of a quality area's dated zones of confidence", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    const area = b.surface(square(10, 50, 0.1));
+    const zone = (category: string, position: string, depth: string, dates: Attrs): Attrs => ({
+      categoryOfZoneOfConfidenceInData: category,
+      fixedDateRange: dates,
+      horizontalPositionUncertainty: { uncertaintyFixed: position },
+      verticalUncertainty: { uncertaintyFixed: depth }
+    });
+    const first = zone("1", "5", "3", { dateEnd: "20201231" });
+    const then = zone("5", "600", "0.5", { dateStart: "20210101" });
+    const unstated = zone("", "5", "0.5", { dateStart: "20210101" });
+    for (const zones of [
+      [first, then],
+      [then, first],
+      [first, unstated]
+    ]) {
+      b.feature("QualityOfBathymetricData", { dataAssessment: "1", zoneOfConfidence: zones }, [
+        area
+      ]);
+    }
+    expect(props(b, "M_QUAL")).toEqual([
+      { CATZOC: 5, POSACC: 600, SOUACC: 3 },
+      { CATZOC: 5, POSACC: 600, SOUACC: 3 },
+      { CATZOC: 6, POSACC: 5, SOUACC: 3 }
     ]);
-    b.feature("QualityOfBathymetricData", { dataAssessment: "1" }, [
-      b.surface(square(10, 50, 0.1))
-    ]);
-    expect(props(b, "M_QUAL")).toEqual([{ CATZOC: 6 }, {}]);
   });
 
   it("reads routeing and the rules' objects with their S-57 attributes and names", () => {
@@ -302,6 +331,73 @@ describe("an S-101 cell parsed as a chart cell", () => {
     expect(odc.info.source).toBe(ODC_SOURCE);
     expect(area(odc)).toMatchObject({ advisory: true });
     expect(area(enc)).not.toMatchObject({ advisory: true });
+  });
+
+  it("reads foul ground as an obstruction at its sounding, at chart datum without one", () => {
+    const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX);
+    b.feature("FoulGround", { valueOfSounding: "1.5" }, [b.point(10.05, 50.05)]);
+    b.feature("FoulGround", {}, [b.surface(square(10.02, 50.02, 0.01))]);
+    const foul = parsed(b).features.filter((f) => f.objectClass === "OBSTRN");
+    expect(foul).toMatchObject([
+      { role: "depth", depth: 1.5, hazard: true },
+      { role: "depth", depth: 0 }
+    ]);
+  });
+
+  it("reads a high confidence depth area as a swept area at its depth", () => {
+    const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX);
+    b.feature("HighConfidenceDepthArea", { depthRangeMinimumValue: "9.5" }, [
+      b.surface(square(10, 50, 0.01))
+    ]);
+    const swept = parsed(b).features.filter((f) => f.objectClass === "SWPARE");
+    expect(swept).toMatchObject([{ role: "swept", depth: 9.5 }]);
+  });
+
+  describe("a bridge", () => {
+    const deck = square(10.02, 50, 0.01);
+    const span = (b: DatasetBuilder, spas: SpatialRef[]): Feature =>
+      b.feature("SpanFixed", { verticalClearanceFixed: { verticalClearanceValue: "18.5" } }, spas);
+    const belongs = (from: Feature, to: Feature): void => {
+      from.fasc.push({ rrid: to.id, association: "BridgeAggregation", role: "" });
+    };
+    const clearances = (b: DatasetBuilder): (number | undefined)[] =>
+      parsed(b)
+        .rules.filter((r) => r.objectClass === "BRIDGE")
+        .map((r) => r.clearance);
+
+    it("without spans is a bridge with no clearance", () => {
+      const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX);
+      b.feature("Bridge", {}, [b.surface(deck)]);
+      b.feature("Bridge", {}, []);
+      const other = b.feature("Pontoon", {}, [b.surface(square(10.05, 50, 0.001))]);
+      belongs(
+        b.feature("Bridge", {}, [
+          b.curve([
+            [10.05, 50],
+            [10.05, 50.01]
+          ])
+        ]),
+        other
+      );
+      expect(clearances(b)).toStrictEqual([undefined, undefined]);
+    });
+
+    it("is checked at its spans, whichever of them states the association", () => {
+      for (const from of ["bridge", "span"]) {
+        const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX);
+        const bridge = b.feature("Bridge", {}, [b.surface(deck)]);
+        const fixed = span(b, [b.surface(deck)]);
+        belongs(from === "bridge" ? bridge : fixed, from === "bridge" ? fixed : bridge);
+        expect(clearances(b)).toStrictEqual([18.5]);
+      }
+    });
+
+    it("whose spans have no geometry, or are another bridge's, is read itself", () => {
+      const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX);
+      belongs(b.feature("Bridge", {}, [b.surface(deck)]), span(b, []));
+      span(b, [b.surface(square(10.05, 50, 0.001))]);
+      expect(clearances(b)).toStrictEqual([undefined, 18.5]);
+    });
   });
 
   it("keeps an unsurveyed area unsurveyed", () => {
