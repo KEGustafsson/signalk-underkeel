@@ -149,6 +149,26 @@ describe("s101Layers", () => {
     ]);
   });
 
+  it("takes the largest uncertainties of a SpatialQuality record's dated accuracies", () => {
+    const b = new DatasetBuilder().meta(BOX);
+    const accuracy = (position: string, depth: string): Attrs => ({
+      horizontalPositionUncertainty: { uncertaintyFixed: position },
+      verticalUncertainty: { uncertaintyFixed: depth }
+    });
+    const quality = b.info("SpatialQuality", {
+      spatialAccuracy: [accuracy("5", "3"), accuracy("600", "0.5")]
+    });
+    const area = b.feature(
+      "QualityOfBathymetricData",
+      { dataAssessment: "1", zoneOfConfidence: { categoryOfZoneOfConfidenceInData: "2" } },
+      [b.surface(square(10, 50, 0.1))]
+    );
+    area.inas.push(quality);
+    b.feature("Hulk", {}, [b.point(10.02, 50.02, [quality])]);
+    expect(props(b, "M_QUAL")).toEqual([{ CATZOC: 2, POSACC: 600, SOUACC: 3 }]);
+    expect(props(b, POSITION_LAYER)).toEqual([{ PRIM: "vector", POSACC: 600 }]);
+  });
+
   it("reads routeing and the rules' objects with their S-57 attributes and names", () => {
     const b = new DatasetBuilder().meta(BOX);
     const line: [number, number][] = [

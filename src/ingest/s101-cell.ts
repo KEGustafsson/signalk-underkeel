@@ -1,11 +1,11 @@
 import { append, minOf } from "../foundation/arrays";
 import path from "path";
-import type { Feature, InfoAssoc, S101Dataset, SpatialRef } from "@dirkwa/s-100/s101";
+import type { AttrNode, Feature, InfoAssoc, S101Dataset, SpatialRef } from "@dirkwa/s-100/s101";
 import type { ReadCell } from "./cell-reader";
 import { cellLayers, readCellLayers } from "./cell-reader";
 import { usageBandFromScale } from "./cells";
 import { ODC_SOURCE } from "./odc";
-import { numberOf, propertiesOf, S101_CLASSES, valuesAt } from "./s101-classes";
+import { numberOf, propertiesOf, S101_CLASSES, SPATIAL_QUALITY, valuesAt } from "./s101-classes";
 import type { GeometryModule, S101Capture } from "./s101-files";
 import { captureS101, readS101Dataset, s100Lib, s101Dataset } from "./s101-files";
 import type { GeoJsonFeature, GeoJsonFeatureCollection, GeoJsonGeometry } from "./s57-geojson";
@@ -163,6 +163,12 @@ function spannedBridges(ds: S101Dataset): Set<number> {
   return out;
 }
 
+/** The attributes of the SpatialQuality records `inas` refers to. */
+const qualityAttrs = (ds: S101Dataset, inas: readonly InfoAssoc[]): AttrNode[] =>
+  inas
+    .map((a) => (a.rrnm === RCNM.information ? ds.information.get(a.rrid) : undefined))
+    .flatMap((info) => (info?.code === "SpatialQuality" ? info.attrs : []));
+
 /** The S-57 layers of `ds`'s features, by object class. */
 function featureLayers(ds: S101Dataset): Map<string, GeoJsonFeature[]> {
   const layers = new Map<string, GeoJsonFeature[]>();
@@ -177,32 +183,11 @@ function featureLayers(ds: S101Dataset): Map<string, GeoJsonFeature[]> {
       continue;
     }
     const list = layers.get(map.objectClass) ?? [];
-    list.push({ type: "Feature", geometry, properties: propertiesOf(f, map) });
+    const attrs = [...f.attrs, ...qualityAttrs(ds, f.inas)];
+    list.push({ type: "Feature", geometry, properties: propertiesOf({ attrs }, map) });
     layers.set(map.objectClass, list);
   }
   return layers;
-}
-
-/** The S-57 QUAPOS code and the positional accuracy a spatial record's SpatialQuality states. */
-function spatialQuality(ds: S101Dataset, inas: readonly InfoAssoc[]): Record<string, unknown> {
-  const props: Record<string, unknown> = {};
-  for (const a of inas) {
-    const info = a.rrnm === RCNM.information ? ds.information.get(a.rrid) : undefined;
-    if (info?.code !== "SpatialQuality") {
-      continue;
-    }
-    const quapos = numberOf(valuesAt(info.attrs, "qualityOfHorizontalMeasurement")[0]);
-    const posacc = numberOf(
-      valuesAt(info.attrs, "spatialAccuracy.horizontalPositionUncertainty.uncertaintyFixed")[0]
-    );
-    if (quapos !== undefined) {
-      props.QUAPOS = quapos;
-    }
-    if (posacc !== undefined) {
-      props.POSACC = posacc;
-    }
-  }
-  return props;
 }
 
 /**
@@ -226,7 +211,8 @@ function positionLayer(ds: S101Dataset): GeoJsonFeature[] {
   ];
   for (const [rrnm, byId] of records) {
     for (const [rrid, r] of byId) {
-      push(geometryOf(ds, [{ rrnm, rrid, ornt: 1 }]), spatialQuality(ds, r.inas));
+      const props = propertiesOf({ attrs: qualityAttrs(ds, r.inas) }, SPATIAL_QUALITY);
+      push(geometryOf(ds, [{ rrnm, rrid, ornt: 1 }]), props);
     }
   }
   return out;

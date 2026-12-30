@@ -1,5 +1,6 @@
 import { maxOf } from "../foundation/arrays";
 import type { AttrNode } from "@dirkwa/s-100/s101";
+import { POSITION_LAYER } from "./s57-geojson";
 
 /**
  * The S-101 feature types an S-101 cell is read by (`s101-cell.ts`), each under its S-57 object
@@ -14,8 +15,8 @@ interface ClassMap {
   objectClass: string;
   /** S-57 attribute → the S-101 attribute path it is read from. */
   attrs?: Readonly<Record<string, AttrPath>>;
-  /** S-57 attributes read as the largest value of the path, over every instance of it. */
-  largest?: Readonly<Record<string, AttrPath>>;
+  /** S-57 attributes read as the largest value of the paths, over every instance of them. */
+  largest?: Readonly<Record<string, readonly AttrPath[]>>;
   /** S-57 attributes read as the list of every value of the path (RESTRN). */
   lists?: Readonly<Record<string, AttrPath>>;
   /** Attributes the S-57 class always carries here. */
@@ -32,6 +33,8 @@ const HAZARD = { VALSOU: "valueOfSounding", WATLEV: "waterLevelEffect" };
 const CLEARANCE = { VERCLR: "verticalClearanceFixed.verticalClearanceValue" };
 const FIXED = ["verticalClearanceFixed"];
 const RESTRICTIONS = { RESTRN: "restriction" };
+const HORIZONTAL = "horizontalPositionUncertainty.uncertaintyFixed";
+const VERTICAL = "verticalUncertainty.uncertaintyFixed";
 
 /**
  * The S-101 feature types read, by code. Their S-57 equivalents are the aliases the IHO's feature
@@ -40,6 +43,7 @@ const RESTRICTIONS = { RESTRN: "restriction" };
  *
  * A quality area states a zone of confidence per date range as its survey ages. The index keeps
  * no dates, so the worst of them holds: CATZOC runs from 1 (A1) to 6 (U), the largest the worst.
+ * Its uncertainties are in its zones or in the SpatialQuality record it refers to.
  */
 export const S101_CLASSES: ReadonlyMap<string, ClassMap> = new Map<string, ClassMap>([
   ["DataCoverage", { objectClass: "M_COVR", fixed: { CATCOV: 1 } }],
@@ -48,9 +52,9 @@ export const S101_CLASSES: ReadonlyMap<string, ClassMap> = new Map<string, Class
     {
       objectClass: "M_QUAL",
       largest: {
-        CATZOC: "zoneOfConfidence.categoryOfZoneOfConfidenceInData",
-        POSACC: "zoneOfConfidence.horizontalPositionUncertainty.uncertaintyFixed",
-        SOUACC: "zoneOfConfidence.verticalUncertainty.uncertaintyFixed"
+        CATZOC: ["zoneOfConfidence.categoryOfZoneOfConfidenceInData"],
+        POSACC: [`zoneOfConfidence.${HORIZONTAL}`, `spatialAccuracy.${HORIZONTAL}`],
+        SOUACC: [`zoneOfConfidence.${VERTICAL}`, `spatialAccuracy.${VERTICAL}`]
       }
     }
   ],
@@ -113,6 +117,13 @@ export const S101_CLASSES: ReadonlyMap<string, ClassMap> = new Map<string, Class
   ["Conveyor", { objectClass: "CONVYR", attrs: CLEARANCE, clearances: FIXED }]
 ]);
 
+/** A spatial record's SpatialQuality, read as the QUAPOS layer. */
+export const SPATIAL_QUALITY: ClassMap = {
+  objectClass: POSITION_LAYER,
+  attrs: { QUAPOS: "qualityOfHorizontalMeasurement" },
+  largest: { POSACC: [`spatialAccuracy.${HORIZONTAL}`] }
+};
+
 /** S-101 `dataAssessment` 3: the bathymetry is not assessed. */
 const DATA_UNASSESSED = 3;
 /** S-57 CATZOC 6, zone of confidence U: data not assessed. */
@@ -167,8 +178,8 @@ export function propertiesOf(f: { attrs: AttrNode[] }, map: ClassMap): Record<st
       props[acronym] = n;
     }
   }
-  for (const [acronym, p] of Object.entries(map.largest ?? {})) {
-    const all = numbersAt(f.attrs, p);
+  for (const [acronym, paths] of Object.entries(map.largest ?? {})) {
+    const all = paths.flatMap((p) => numbersAt(f.attrs, p));
     if (all.length > 0) {
       props[acronym] = maxOf(all);
     }
