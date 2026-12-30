@@ -4,6 +4,7 @@ import { usageBandFromScale } from "../../src/ingest/cells";
 import { ODC_SOURCE } from "../../src/ingest/odc";
 import { POSITION_LAYER } from "../../src/ingest/s57-geojson";
 import { geometryOf, isOdcS101Cell, isS101File, s101Layers } from "../../src/ingest/s101-cell";
+import { sigmaFor } from "../../src/spatial/quality";
 import type { Attrs } from "../helpers/s101-dataset";
 import { DatasetBuilder, square } from "../helpers/s101-dataset";
 
@@ -351,6 +352,24 @@ describe("an S-101 cell parsed as a chart cell", () => {
     expect(odc.info.source).toBe(ODC_SOURCE);
     expect(area(odc)).toMatchObject({ advisory: true });
     expect(area(enc)).not.toMatchObject({ advisory: true });
+  });
+
+  it("widens the depth σ by the factor of depth a quality area states", () => {
+    const b = new DatasetBuilder("101FR00ABCDEF").meta(BOX);
+    const uncertainty = { uncertaintyFixed: "0.5", uncertaintyVariableFactor: "0.05" };
+    b.feature(
+      "QualityOfBathymetricData",
+      {
+        dataAssessment: "1",
+        zoneOfConfidence: {
+          categoryOfZoneOfConfidenceInData: "1",
+          verticalUncertainty: uncertainty
+        }
+      },
+      [b.surface(square(10, 50, 0.1))]
+    );
+    const [zone] = parsed(b).features.filter((f) => f.role === "quality");
+    expect(sigmaFor(zone?.catzoc, 20, zone).sigmaD).toBeCloseTo((0.5 + 0.05 * 20) / 2);
   });
 
   it("reads foul ground as an obstruction at its sounding, at chart datum without one", () => {

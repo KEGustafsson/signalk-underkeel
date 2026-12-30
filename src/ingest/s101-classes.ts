@@ -35,6 +35,7 @@ const FIXED = ["verticalClearanceFixed"];
 const RESTRICTIONS = { RESTRN: "restriction" };
 const HORIZONTAL = "horizontalPositionUncertainty.uncertaintyFixed";
 const VERTICAL = "verticalUncertainty.uncertaintyFixed";
+const VERTICAL_FACTOR = "verticalUncertainty.uncertaintyVariableFactor";
 
 /**
  * The S-101 feature types read, by code. Their S-57 equivalents are the aliases the IHO's feature
@@ -54,7 +55,11 @@ export const S101_CLASSES: ReadonlyMap<string, ClassMap> = new Map<string, Class
       largest: {
         CATZOC: ["zoneOfConfidence.categoryOfZoneOfConfidenceInData"],
         POSACC: [`zoneOfConfidence.${HORIZONTAL}`, `spatialAccuracy.${HORIZONTAL}`],
-        SOUACC: [`zoneOfConfidence.${VERTICAL}`, `spatialAccuracy.${VERTICAL}`]
+        SOUACC: [`zoneOfConfidence.${VERTICAL}`, `spatialAccuracy.${VERTICAL}`],
+        UK_SOUACC_FACTOR: [
+          `zoneOfConfidence.${VERTICAL_FACTOR}`,
+          `spatialAccuracy.${VERTICAL_FACTOR}`
+        ]
       }
     }
   ],

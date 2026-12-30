@@ -66,6 +66,8 @@ export interface QualityFeature extends FeatureBase {
   posacc?: number;
   /** Sounding accuracy in metres, when the cell states it. */
   souacc?: number;
+  /** What the sounding accuracy grows by per metre of depth, when an S-101 cell states it. */
+  souaccFactor?: number;
 }
 
 /** SWPARE: a guaranteed minimum depth over the whole area. */

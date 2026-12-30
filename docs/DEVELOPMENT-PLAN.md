@@ -571,7 +571,8 @@ span with geometry associated with it is a `BRIDGE` with no clearance, so a leg 
 `QualityOfBathymetricData` `M_QUAL` (unassessed data reads as CATZOC 6 whatever zone it states; of
 several zones of confidence, each for its dates, the worst category and the largest `POSACC` and
 `SOUACC` hold, stated in the zones or in the `SpatialQuality` record the area refers to, and one
-without a category is CATZOC 6), and `SoundingDatum` and
+without a category is CATZOC 6; a vertical uncertainty's variable factor times the depth adds to
+`SOUACC`), and `SoundingDatum` and
 `VerticalDatumOfData` are `M_SDAT` and `M_VDAT`: the datum most of them state is the cell's, and an
 area on another is a datum area, as in S-57. A spatial record whose `SpatialQuality` states a
 horizontal measurement quality or an uncertainty is in the `QUAPOS` layer with `QUAPOS` and

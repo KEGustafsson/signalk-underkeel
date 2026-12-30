@@ -57,12 +57,13 @@ export function accuracyFor(catzoc: Catzoc | undefined, opts = DEFAULT_QUALITY):
 export function sigmaFor(
   catzoc: Catzoc | undefined,
   depth: number,
-  stated: { posacc?: number; souacc?: number } = {},
+  stated: { posacc?: number; souacc?: number; souaccFactor?: number } = {},
   opts = DEFAULT_QUALITY
 ): Sigma {
   const acc = accuracyFor(catzoc, opts);
   const d = Number.isFinite(depth) ? Math.max(0, depth) : 0;
   const position = Math.max(acc.position, stated.posacc ?? 0);
-  const depthBound = Math.max(acc.depthFixed + acc.depthFraction * d, stated.souacc ?? 0);
+  const statedDepth = (stated.souacc ?? 0) + (stated.souaccFactor ?? 0) * d;
+  const depthBound = Math.max(acc.depthFixed + acc.depthFraction * d, statedDepth);
   return { sigmaP: position / 2, sigmaD: depthBound / 2 };
 }
