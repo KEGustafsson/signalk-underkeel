@@ -33,8 +33,8 @@ const QUOTED_PATH = new RegExp(
   "g"
 );
 
-/** An S-57 cell file name, base or update, kept from a path so the cell stays named. */
-const CELL_FILE = /[\\/]([A-Za-z0-9]{8}\.\d{3})$/;
+/** A cell file name, S-57 or S-101, base or update, kept from a path so the cell stays named. */
+const CELL_FILE = /[\\/]((?:[A-Za-z0-9]{8}|101[A-Za-z0-9]{4}[\w-]{2,})\.\d{3})$/;
 
 function hidePath(path: string): string {
   const cell = CELL_FILE.exec(path)?.[1];
@@ -44,7 +44,7 @@ function hidePath(path: string): string {
 /**
  * `reason` with the text of a nested failure, which may name anything,
  * given way to "see the server log", and each absolute file path shown as
- * `<path>` (an S-57 cell file keeps its name). The failure is also the
+ * `<path>` (a cell file keeps its name). The failure is also the
  * plugin error. Why a saved index could not be read is kept, its paths
  * hidden: the index reason is the only place it is reported. URLs, cell
  * names and numbers are kept.

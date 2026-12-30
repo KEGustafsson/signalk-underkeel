@@ -2,7 +2,7 @@
 
 All notable changes to signalk-underkeel are documented here.
 
-## [Unreleased]
+## [0.18.0] - 2026-12-30
 
 ### Added
 
@@ -12,7 +12,10 @@ All notable changes to signalk-underkeel are documented here.
   updates applied, and ranks by its band as an S-57 cell does. Open Data Charts S-101 cells are
   read only with **Open Data Charts depths** on, and are advisory. The plugin restarts and
   rebuilds the index when the served cells change. S-101 cells need Node.js 22.18 or newer; on an
-  older one they are left out, with the reason, and S-57 cells are read as before (#134).
+  older one they are left out, with the reason, and S-57 cells are read as before (#134). A cell
+  file that cannot be read fails the index build and is named, as an S-57 one is. To go back to
+  0.17.0 from an index of S-101 cells alone, delete the index directory: 0.17.0 would keep it and
+  build no other.
 
 ### Changed
 
