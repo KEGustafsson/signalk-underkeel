@@ -2630,7 +2630,7 @@ heading or COG, as at a berth; acknowledgements hold for a heading sector, so wi
 matches. A region whose ring is not closed is reported and not loaded: reading its last point as the
 closing repeat would drop a vertex and could enlarge the zone.
 
-**Decision (moored in its zone, 2026-12-30, issue #137; proposed).** A mooring zone also covers a
+**Decision (moored in its zone, 2026-12-30, issue #137).** A mooring zone also covers a
 negative mean UKC within `certainWithin`, charted land included, while `navigation.state` is
 `moored`. It is published as `alert`, never `normal`. At a berth the chart draws as land the alarm
 sounded for as long as the boat lay there, and an alarm that never ends hides the next one. Neither
