@@ -368,8 +368,8 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
   an area around the boat (20 m past the hull): inside it `warn` and `alarm` are published as
   `alert`, seen but not heard, with the zone named. Any region drawn on the plotter can be such an
   area: choose it under **Silent areas while moored** in the setup page. To drop one, untick it
-  there or delete it on the plotter. Keep an area to the berth, since real shoals in it are silent
-  as well. `navigation.state` has to be `moored`, as
+  there and save, or delete it on the plotter. Keep an area to the berth, since real shoals in it
+  are silent as well. `navigation.state` has to be `moored`, as
   [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate) sets it; where nothing
   sets it, a zone covers no charted land and no water too shallow for the keel. The alarm sounds
   again when the state is anything else, when some of the risk is outside the area, and when an
