@@ -1,7 +1,6 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { parseAckRequest } from "../../src/api/ack-request";
 import { buildManifest } from "../../src/api/manifest";
 import { parseQueryRequest } from "../../src/api/query-request";
 import { parseRouteRequest } from "../../src/api/route-request";
@@ -98,7 +97,7 @@ describe("signalk-underkeel satisfies the contract", () => {
   });
   afterAll(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
-  test("query and acknowledgement requests the schemas allow are accepted", () => {
+  test("query requests the schemas allow are accepted", () => {
     const square = {
       type: "Polygon",
       coordinates: [
@@ -123,12 +122,6 @@ describe("signalk-underkeel satisfies the contract", () => {
     }
     expect(v.validate("query-request.json", {})).toEqual(["$: missing geometry"]);
     expect(v.validate("query-request.json", { geometry: ROUTE })).toHaveLength(1);
-    const ack = { polygon: square, sector: 20, ttl: 600, notificationId: "n1" };
-    for (const body of [ack, {}]) {
-      expectValid("ack-request.json", body);
-      expect(parseAckRequest(body).ok).toBe(true);
-    }
-    expect(v.validate("ack-request.json", { ttl: 0 })).toEqual(["$.ttl: 0 < 1"]);
   });
 
   test("a request field the schemas allow is one the parsers accept, edge to edge", () => {
@@ -140,15 +133,6 @@ describe("signalk-underkeel satisfies the contract", () => {
       unknown[],
       unknown[]
     ][] = [
-      ["ack-request.json", parseAckRequest, { sector: 1 }, [1, 90], [0.5, 91]],
-      ["ack-request.json", parseAckRequest, { ttl: 1 }, [1, 30 * 86400], [0.5, 30 * 86400 + 1]],
-      [
-        "ack-request.json",
-        parseAckRequest,
-        { notificationId: "" },
-        ["x".repeat(200)],
-        ["x".repeat(201), 123]
-      ],
       ["query-request.json", parseQueryRequest, { bufferMetres: 0 }, [0, 2000], [-1, 2001]],
       ["query-request.json", parseQueryRequest, { draft: 0.1 }, [0.1, 30], [0.05, 31]],
       ["route-check-request.json", parseRouteRequest, { xteLimit: 0 }, [0, 2000], [-1, 2001]],
@@ -224,9 +208,6 @@ describe("signalk-underkeel satisfies the contract", () => {
       (await post("/v1/query", { geometry: { type: "Point", coordinates: ROCK } })).body
     );
     expectValid("envelope-response.json", call("/v1/envelope").body);
-    const ack = await post("/v1/acks", { ttl: 600 });
-    expect(ack.code).toBe(201);
-    expectValid("ack.json", ack.body);
     expectValid("notification.json", lastValue(f.deltas, "notifications.navigation.underKeel"));
     const bad = await post("/v1/route-check", { route: { type: "Point" } });
     expect(bad.code).toBe(400);

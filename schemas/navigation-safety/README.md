@@ -14,8 +14,6 @@ Plotter Extensions manifest. `signalk-underkeel` is the first provider.
 | `query-request.json`             | body of `POST /query`                                             |
 | `query-response.json`            | `POST /query`                                                     |
 | `envelope-response.json`         | `GET /envelope`                                                   |
-| `ack-request.json`               | body of `POST /acks`                                              |
-| `ack.json`                       | one entry of `GET /acks`, and the `POST /acks` response           |
 | `notification.json`              | the value of `notifications.navigation.underKeel`                 |
 | `defs.json`                      | shared definitions                                                |
 | `csb-cell.json`                  | one cell of aggregated crowdsourced depth soundings (proposal)    |
@@ -32,7 +30,7 @@ provider names both.
 Errors are `{ "errors": [string, …] }` with a 4xx or 5xx status (`defs.json#/$defs/errors`).
 
 The request schemas bound each field by what it means: speeds, drafts, buffers, the
-cross-track limit, the acceptance probability, the acknowledgement sector and lifetime. A
+cross-track limit and the acceptance probability. A
 provider may still answer a request that validates with a 400 when it is too large to serve.
 signalk-underkeel's limits of that kind:
 
@@ -47,8 +45,6 @@ signalk-underkeel's limits of that kind:
 | `geometry` of `POST /query`                 | a ring that does not cross, touch or run back along itself        |
 | `geometry` of `POST /query`                 | bounding box widened by the buffer ≤ 25 km²                       |
 | `geometry` of `POST /query`                 | vertices × that widened box ≤ 150 km² (a Point counts as 1)       |
-| `polygon` of `POST /acks`                   | 4..65 positions (64 vertices), closed, no holes, ≤ 50 km across   |
-| `polygon` of `POST /acks`                   | a ring that does not cross, touch or run back along itself        |
 | every position                              | longitude within ±180°, latitude within ±85°                      |
 
 The package is private until the contract is accepted upstream (plan §8, M6).

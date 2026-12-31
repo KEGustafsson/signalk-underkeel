@@ -3,9 +3,8 @@ import type { PluginConfig } from "./config";
 import { type ChartBoxView, withBoxReason } from "./engine/chart-box";
 import { buildEnvelope, ENVELOPE_DEADBAND, EnvelopeTracker } from "./engine/envelope";
 import type { LookaheadInputs, LookaheadResult, NavState, Sample } from "./engine/lookahead";
-import type { AckStore } from "./ack-store";
-import type { Zone } from "./engine/acks";
-import { suppress } from "./engine/acks";
+import type { Zone } from "./engine/mooring";
+import { suppress } from "./engine/mooring";
 import { GroundingDetector } from "./engine/grounding-detect";
 import { Hysteresis } from "./engine/hysteresis";
 import { degraded, escapeFor, evaluateLookahead, freshValue } from "./engine/lookahead";
@@ -78,7 +77,6 @@ export class Monitor {
   private readonly notifier: ChangeNotifier;
   /** notifications.grounding is first written when the detector fires, never before. */
   private everGrounded = false;
-  private acks?: AckStore;
   private readonly grounding?: GroundingDetector;
   zones: Zone[] = [];
   private readonly watchers: {
@@ -132,7 +130,7 @@ export class Monitor {
     this.since = clock.now();
   }
 
-  /** Swaps in a rebuilt index; hysteresis, acks and subscriptions carry over. */
+  /** Swaps in a rebuilt index; hysteresis and subscriptions carry over. */
   setIndex(index: ChartIndex): void {
     // The levels first: an index they cannot take is not used.
     this.levels.setIndex(index);
@@ -210,35 +208,18 @@ export class Monitor {
   }
 
   /**
-   * Acknowledged passages and mooring zones act on the published state,
-   * after hysteresis: they change the state, not P, so hysteresis would
-   * otherwise never let an acknowledged warn go. Only acknowledgements hold
-   * for a heading; a boat at rest with no heading or COG is still in a zone.
+   * Mooring zones act on the published state, after hysteresis: they change
+   * the state, not P, so hysteresis would otherwise never let a warn go.
    */
   private suppressed(r: LookaheadResult): LookaheadResult {
-    const vessel = this.vessel();
-    const heading = this.heading();
-    if (!vessel) {
-      return r;
-    }
     return suppress(r, {
-      acks: heading === undefined ? [] : (this.acks?.list(this.clock.now()) ?? []),
       zones: this.zones,
-      // With no acknowledgements to match, the heading is never read.
-      heading: heading ?? 0,
       waterLevel: this.waterLevel(),
-      draft: vessel.draft,
-      now: this.clock.now(),
       thresholds: this.config.lookahead.thresholds,
       certainWithin: this.config.lookahead.certainWithin,
       moored: this.nav.state && this.nav.state.value === "moored",
       depth: soundedDepth(this.nav, (s) => this.freshValue(s))
     });
-  }
-
-  /** Fresh true heading, else COG; undefined when neither is fresh. */
-  heading(): number | undefined {
-    return this.freshValue(this.nav.heading) ?? this.freshValue(this.nav.cog);
   }
 
   /** Also subscribes `paths` and hands their values to `fn`, before or after start(). */
@@ -287,11 +268,6 @@ export class Monitor {
   /** A navigation input's value while fresh now, as the look-ahead takes it (`freshValue`). */
   private freshValue<T>(x: Sample<T> | undefined, now = this.clock.now()): T | undefined {
     return freshValue(x, now, this.config.lookahead.staleAfter * 1000);
-  }
-
-  /** Acknowledged passages to honour from now on. */
-  useAcks(store: AckStore): void {
-    this.acks = store;
   }
 
   /** Mooring zones to suppress warnings in. */

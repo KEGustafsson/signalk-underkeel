@@ -1,44 +1,16 @@
-import { append, minOf } from "../foundation/arrays";
+import { append } from "../foundation/arrays";
 import type { LonLat } from "../foundation/geo";
 import { reaches } from "../foundation/stats";
 import type { WaterLevel } from "../model/uncertainty";
 import type { LookaheadResult, Thresholds } from "./lookahead";
 
 /**
- * Acknowledged passages and mooring zones (plan §4.8, §4.12). Inside one,
- * warn and alarm are published as `alert` with the reason; they are never
- * `normal`. A negative mean UKC within `certainWithin` is suppressed only for
- * a boat moored in its zone, as at a berth the chart draws as land: an
- * acknowledgement covers an uncertain chart, not a charted depth
- * shallower than the keel. Nor does it cover an untrusted position: while the
- * position buffer is capped no warn or alarm is suppressed (plan §4.8).
+ * Mooring zones (plan §4.8, §4.12): the areas the skipper chose. Inside one, warn and alarm are
+ * published as `alert` with the reason; they are never `normal`. A negative mean UKC within
+ * `certainWithin` is suppressed only for a boat moored in its zone, as at a berth the chart draws
+ * as land. While the position buffer is capped the boat may be outside the zone, so no warn or
+ * alarm is suppressed (plan §4.8).
  */
-
-export interface Ack {
-  id: string;
-  /** ISO time it was made. */
-  created: string;
-  /** ISO time it lapses; none when permanent. */
-  expires?: string;
-  /** Polygon ring in WGS84 without the repeated first point. */
-  polygon: LonLat[];
-  /** True heading when acknowledged, radians, and the half-width of the sector. */
-  heading: number;
-  sector: number;
-  /** The notification acknowledged, when the client named it. */
-  notificationId?: string;
-  /** Water level above chart datum and draft when acknowledged, metres. */
-  waterLevel: number;
-  draft: number;
-  /**
-   * What was acknowledged: the depth the mean UKC was zero at (`LookaheadResult.threshold`:
-   * draft, wave allowance and margin less the level), and the shallowest finite charted depth the
-   * look-ahead read, null when it read none. The acknowledgement covers only while neither is
-   * worse (`ACK_DEPTH_TOLERANCE`).
-   */
-  threshold: number;
-  charted: number | null;
-}
 
 export interface Zone {
   name: string;
@@ -48,14 +20,8 @@ export interface Zone {
 }
 
 export interface SuppressionContext {
-  acks: readonly Ack[];
   zones: readonly Zone[];
-  /** Current true heading, radians. */
-  heading: number;
-  /** A degraded (fallback) level covers no acknowledgement: it is not a measured level. */
   waterLevel: WaterLevel;
-  draft: number;
-  now: number;
   thresholds: Thresholds;
   certainWithin: number;
   /**
@@ -65,46 +31,6 @@ export interface SuppressionContext {
   moored: boolean | undefined;
   /** Depth by the echo sounder now, metres; Infinity without one. */
   depth: number;
-}
-
-/** The water level may fall this far below the acknowledged one (plan §4.12). */
-export const ACK_LEVEL_TOLERANCE = 0.05;
-/**
- * The threshold depth may rise, and the shallowest charted depth in the risky footprints fall,
- * this far past the acknowledged ones, metres.
- */
-export const ACK_DEPTH_TOLERANCE = 0.05;
-
-/** The shallowest finite charted depth of `footprints`, or null when none has one. */
-export function acknowledgedDepth(footprints: LookaheadResult["footprints"]): number | null {
-  let out: number | null = null;
-  for (const f of footprints) {
-    if (f.charted !== null && Number.isFinite(f.charted) && (out === null || f.charted < out)) {
-      out = f.charted;
-    }
-  }
-  return out;
-}
-
-/**
- * The risky footprints are no worse than what `ack` acknowledged: the threshold depth has not
- * risen, and no charted depth in them (land included) lies below the acknowledged one. With
- * nothing charted acknowledged, any charted depth is worse.
- */
-function noWorse(ack: Ack, result: LookaheadResult, ctx: SuppressionContext): boolean {
-  if (
-    result.threshold === undefined ||
-    !(result.threshold <= ack.threshold + ACK_DEPTH_TOLERANCE)
-  ) {
-    return false;
-  }
-  const charted = result.footprints
-    .filter((f) => risky(f, ctx.thresholds) && f.charted !== null)
-    .map((f) => f.charted as number);
-  if (charted.length === 0) {
-    return true;
-  }
-  return ack.charted !== null && minOf(charted) >= ack.charted - ACK_DEPTH_TOLERANCE;
 }
 
 /** Even-odd test in the lon/lat plane, which is enough at passage scale. */
@@ -252,40 +178,14 @@ function within(rings: LonLat[][], polygon: readonly LonLat[]): boolean {
   return rings.length > 0 && rings.every((ring) => ringWithin(ring, polygon));
 }
 
-function angleBetween(a: number, b: number): number {
-  const d = Math.abs(a - b) % (2 * Math.PI);
-  return d > Math.PI ? 2 * Math.PI - d : d;
-}
-
-/**
- * Whether `ack` covers `result`, whose risky footprints' rings are `rings`, under the current
- * heading, level and draft, while the water is no worse than acknowledged.
- */
-export function ackCovers(
-  ack: Ack,
-  result: LookaheadResult,
-  rings: LonLat[][],
-  ctx: SuppressionContext
-): boolean {
-  return (
-    (ack.expires === undefined || Date.parse(ack.expires) > ctx.now) &&
-    angleBetween(ctx.heading, ack.heading) <= ack.sector &&
-    ctx.waterLevel.degraded === undefined &&
-    ctx.waterLevel.h >= ack.waterLevel - ACK_LEVEL_TOLERANCE &&
-    ctx.draft <= ack.draft &&
-    noWorse(ack, result, ctx) &&
-    within(rings, ack.polygon)
-  );
-}
-
 function certain(result: LookaheadResult, certainWithin: number): boolean {
   return result.footprints.some((f) => f.t <= certainWithin && f.mean !== null && f.mean < 0);
 }
 
 /**
  * A tick whose position buffer is capped: its footprints understate where
- * the vessel can be, so the rings an acknowledgement or zone is tested on do
- * too, and plan §4.8 keeps such a tick at warn or above. The flag is the
+ * the vessel can be, so the rings a zone is tested on do too, and plan §4.8
+ * keeps such a tick at warn or above. The flag is the
  * tick's own, so a state hysteresis holds with an earlier reason is read by
  * the current position, whatever that reason says.
  */
@@ -303,24 +203,25 @@ const lowered = (r: LookaheadResult, why: string): LookaheadResult => ({
   reason: `${why}: ${r.reason}`
 });
 
-/** The result to publish once acknowledgements and mooring zones are applied. */
+/** The result to publish once the mooring zones are applied. */
 export function suppress(result: LookaheadResult, ctx: SuppressionContext): LookaheadResult {
   if ((result.state !== "warn" && result.state !== "alarm") || positionCapped(result)) {
     return result;
   }
-  const rings = riskyRings(result, ctx.thresholds);
-  const counts = ctx.moored !== false && !tooShallow(result, ctx);
-  const zone = counts ? ctx.zones.find((z) => inZone(rings, z)) : undefined;
-  const within = `in mooring zone ${zone?.name}`;
-  if (certain(result, ctx.certainWithin)) {
-    // The skipper marked the place and `navigation.state` says the boat is moored there: neither
-    // is enough alone.
-    const sounder = ctx.depth === Infinity ? "depth not measured" : "afloat by the sounder";
-    return zone && ctx.moored ? lowered(result, `${within}, ${sounder}`) : result;
+  if (ctx.moored === false || tooShallow(result, ctx)) {
+    return result;
   }
-  if (zone) {
+  const rings = riskyRings(result, ctx.thresholds);
+  const zone = ctx.zones.find((z) => inZone(rings, z));
+  if (!zone) {
+    return result;
+  }
+  const within = `in mooring zone ${zone.name}`;
+  if (!certain(result, ctx.certainWithin)) {
     return lowered(result, within);
   }
-  const ack = ctx.acks.find((a) => ackCovers(a, result, rings, ctx));
-  return ack ? lowered(result, "acknowledged passage") : result;
+  // The skipper marked the place and `navigation.state` says the boat is moored there: neither
+  // is enough alone.
+  const sounder = ctx.depth === Infinity ? "depth not measured" : "afloat by the sounder";
+  return ctx.moored ? lowered(result, `${within}, ${sounder}`) : result;
 }

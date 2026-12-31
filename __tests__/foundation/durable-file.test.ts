@@ -1,7 +1,6 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { AckStore } from "../../src/ack-store";
 import {
   appendFileDurable,
   syncDirectory,
@@ -76,24 +75,9 @@ describe("durable writes", () => {
     expect(fs.readFileSync(file, "utf8")).toBe("a\nb\n");
   });
 
-  test("acks.json and livechart.json are written durably", () => {
+  test("livechart.json is written durably", () => {
     const r = recordSyncs();
     try {
-      new AckStore(path.join(dir, "acks.json")).add({
-        id: "a1",
-        created: "2026-10-18T07:00:00Z",
-        polygon: [
-          [22, 60],
-          [22.01, 60],
-          [22.01, 60.01]
-        ],
-        heading: 1,
-        sector: 0.3,
-        waterLevel: 0.1,
-        draft: 1.8,
-        threshold: 2,
-        charted: 3
-      });
       const lc = new LivechartService(
         buildPyramid(basin([22.0, 60.0, 22.1, 60.1], 8), { minZoom: 12, leafZoom: 18 }),
         {
@@ -122,12 +106,10 @@ describe("durable writes", () => {
     } finally {
       r.restore();
     }
-    for (const name of ["acks.json", "livechart.json"]) {
-      const tmp = `${name}.tmp-${process.pid}`;
-      const i = r.events.indexOf(`rename ${tmp} ${name}`);
-      expect(r.events[i - 1]).toBe(`fsync ${tmp}`);
-      expect(r.events[i + 1]).toBe(`fsync ${path.basename(dir)}`);
-    }
+    const tmp = `livechart.json.tmp-${process.pid}`;
+    const i = r.events.indexOf(`rename ${tmp} livechart.json`);
+    expect(r.events[i - 1]).toBe(`fsync ${tmp}`);
+    expect(r.events[i + 1]).toBe(`fsync ${path.basename(dir)}`);
   });
 });
 

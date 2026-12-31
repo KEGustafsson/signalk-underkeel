@@ -398,7 +398,7 @@ describe("clock", () => {
     r.skew = -3600_000;
     r.tick();
     expect(state(r)).toBe("unknown");
-    expect(r.monitor.heading()).toBeUndefined();
+    expect(r.monitor.fresh().heading).toBeUndefined();
     // Unchanged, the state still goes out at its keep-alive.
     r.deltas.length = 0;
     for (let i = 0; i < LIVENESS_KEEP_ALIVE_MS / 1000; i++) {
@@ -771,7 +771,7 @@ describe("mooring zones", () => {
   test("suppress a warning without a heading or COG", () => {
     const outside = rig(false);
     outside.tick(berth(T0 + 1000));
-    expect(outside.monitor.heading()).toBeUndefined();
+    expect(outside.monitor.fresh().heading).toBeUndefined();
     expect(["warn", "alarm"]).toContain(outside.monitor.last.state);
     const inside = rig(false);
     inside.monitor.setZones([zone]);

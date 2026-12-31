@@ -28,7 +28,7 @@ describe("every route is guarded", () => {
     const handlers = new Map<string, RequestHandler>();
     const add = (method: string) => (p: string, h: RequestHandler) =>
       handlers.set(`${method} ${p}`, h);
-    const plain = { get: add("GET"), post: add("POST"), delete: add("DELETE") };
+    const plain = { get: add("GET"), post: add("POST") };
     const router = { ...plain, access: () => plain };
     const api = new Proxy(
       {},
@@ -64,7 +64,7 @@ describe("every route is guarded", () => {
           })
       )
     );
-    expect(handlers.size).toBeGreaterThanOrEqual(15);
+    expect(handlers.size).toBeGreaterThanOrEqual(14);
     const wrong = replies.filter(
       ([, code, body]) => code !== 500 || JSON.stringify(body) !== '{"errors":["internal error"]}'
     );
@@ -74,14 +74,14 @@ describe("every route is guarded", () => {
   });
 });
 
-describe("acknowledgement content type", () => {
-  // express.json() leaves `{}` for any other type: the request would become a default ack.
+describe("content type of a route that writes", () => {
+  // express.json() leaves `{}` for any other type: the settings sent would be lost.
   const setup = () => {
     const bodies: unknown[] = [];
     const api = {
-      addAck: (body: unknown) => {
+      saveSettings: (body: unknown) => {
         bodies.push(body);
-        return { status: 201, body: { id: "a" } };
+        return { status: 202, body: {} };
       }
     } as unknown as ApiProvider;
     const { router, post } = fakeRouter();
@@ -93,9 +93,9 @@ describe("acknowledgement content type", () => {
     [{}],
     [{ "content-type": "text/plain" }],
     [{ "content-type": "multipart/form-data" }]
-  ])("POST /acks with headers %p is refused 415 and adds nothing", async (headers) => {
+  ])("POST /settings with headers %p is refused 415 and saves nothing", async (headers) => {
     const { bodies, post } = setup();
-    expect(await post("/v1/acks", {}, headers)).toEqual({
+    expect(await post("/v1/settings", {}, headers)).toEqual({
       code: 415,
       body: { errors: ["Content-Type must be application/json"] }
     });
@@ -103,33 +103,34 @@ describe("acknowledgement content type", () => {
   });
 
   test.each([["application/json"], ["Application/JSON; charset=utf-8"], ["application/geo+json"]])(
-    "POST /acks with Content-Type %s is taken",
+    "POST /settings with Content-Type %s is taken",
     async (type) => {
       const { bodies, post } = setup();
-      expect((await post("/v1/acks", { ttl: 600 }, { "content-type": type })).code).toBe(201);
-      expect(bodies).toEqual([{ ttl: 600 }]);
+      expect((await post("/v1/settings", { leafZoom: 18 }, { "content-type": type })).code).toBe(
+        202
+      );
+      expect(bodies).toEqual([{ leafZoom: 18 }]);
     }
   );
 
-  test("a +json body the server's parser left as {} is read from the stream, ttl and all", async () => {
+  test("a +json body the server's parser left as {} is read from the stream", async () => {
     // Signal K's express.json() parses only application/json: for application/geo+json it
-    // sets `req.body = {}` and leaves the stream unread. Taking that `{}` would store a
-    // default acknowledgement that never expires.
+    // sets `req.body = {}` and leaves the stream unread. Taking that `{}` would save nothing.
     const bodies: unknown[] = [];
     const api = {
-      addAck: (body: unknown) => {
+      saveSettings: (body: unknown) => {
         bodies.push(body);
-        return { status: 201, body: { id: "a" } };
+        return { status: 202, body: {} };
       }
     } as unknown as ApiProvider;
     let handler: RequestHandler | undefined;
     const add = (p: string, h: RequestHandler) => {
-      if (p === "/v1/acks") {
+      if (p === "/v1/settings") {
         handler = h;
       }
     };
-    registerRoutes({ get: add, post: add, delete: add }, api);
-    const req = Object.assign(Readable.from([Buffer.from('{"ttl":600}')]), {
+    registerRoutes({ get: add, post: add }, api);
+    const req = Object.assign(Readable.from([Buffer.from('{"leafZoom":18}')]), {
       body: {},
       headers: { "content-type": "application/geo+json" }
     });
@@ -140,8 +141,8 @@ describe("acknowledgement content type", () => {
       };
       handler?.(req as unknown as Request, res as unknown as Response, () => undefined);
     });
-    expect(code).toBe(201);
-    expect(bodies).toEqual([{ ttl: 600 }]);
+    expect(code).toBe(202);
+    expect(bodies).toEqual([{ leafZoom: 18 }]);
   });
 });
 
@@ -206,7 +207,7 @@ describe("UKC tile compression", () => {
         handler = h;
       }
     };
-    registerRoutes({ get: add, post: add, delete: add }, api);
+    registerRoutes({ get: add, post: add }, api);
     return new Promise<{ headers: Record<string, string>; type?: string; body: Buffer }>(
       (resolve) => {
         const headers: Record<string, string> = {};

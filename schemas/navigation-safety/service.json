@@ -10,15 +10,7 @@
     "provides": {
       "type": "array",
       "items": {
-        "enum": [
-          "lookahead",
-          "routeCheck",
-          "routeRepair",
-          "departureWindow",
-          "query",
-          "acks",
-          "routePlan"
-        ]
+        "enum": ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query", "routePlan"]
       }
     },
     "statePath": { "type": "string" },

@@ -17,7 +17,6 @@ import type { Clock } from "./clock";
 import { SYSTEM_CLOCK } from "./clock";
 import { Monitor } from "./monitor";
 import type { FetchLike } from "./model/fmi";
-import { AckStore } from "./ack-store";
 import type { PluginConfig } from "./config";
 import type { ChartIndex } from "./spatial/chart-index";
 import { PilotageService } from "./pilotage-watch";
@@ -115,7 +114,6 @@ function stopPlugin(
     monitor: undefined,
     load: undefined,
     config: undefined,
-    acks: undefined,
     options: undefined,
     restart: undefined,
     replaced: undefined
@@ -325,11 +323,6 @@ function begin(
     new Monitor(app, PLUGIN_ID, config, load.index, load.reason, clock, fetch),
     (m) => m.stop()
   );
-  const acks = new AckStore(path.join(app.getDataDirPath(), "acks.json"));
-  if (acks.error) {
-    app.error(acks.error);
-  }
-  monitor.useAcks(acks);
   const pilotage = own.own(
     pilotageFor({ app, clock, config, monitor }, () => state.load?.index),
     (p) => p.stop()
@@ -338,7 +331,7 @@ function begin(
   keepBlocksNearVessel(monitor, () => state.load?.index, clock, config.lookahead);
   const livechart = startLivechart(own, app, clock, config, load.index, monitor);
   monitor.start();
-  Object.assign(state, { config, load, monitor, acks, livechart, wfs, zoneErrors: [] });
+  Object.assign(state, { config, load, monitor, livechart, wfs, zoneErrors: [] });
   Object.assign(state, { planning, pilotage, options, restart });
   state.thread = own.own(requestThreadFor(app, config), (t) => t.stop());
   if ("load" in plan) {

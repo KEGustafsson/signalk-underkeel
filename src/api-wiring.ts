@@ -1,8 +1,5 @@
 import type { PilotageService } from "./pilotage-watch";
 import type { ServerAPI } from "@signalk/server-api";
-import type { AckStore } from "./ack-store";
-import type { AckServiceDeps } from "./ack-service";
-import { addAck, deleteAck, listAcks } from "./ack-service";
 import { ukcStyle } from "./api/manifest";
 import type { ApiProvider, ApiReply } from "./api/routes";
 import { UkcTileChanges } from "./api/ukc-tile-changes";
@@ -41,7 +38,6 @@ export interface PluginState {
   monitor?: Monitor;
   load?: IndexLoad;
   config?: PluginConfig;
-  acks?: AckStore;
   /** Keeps the monitor's mooring zones as they are drawn. */
   zones?: ZoneWatch;
   zoneErrors: string[];
@@ -183,21 +179,6 @@ export function apiFor(
     ...routeDepsFor(app, clock, s),
     queue: s.requests.for(REST, client)
   });
-  const withAcks = (fn: (deps: AckServiceDeps) => ApiReply): ApiReply => {
-    const m = s.monitor;
-    if (!s.acks || !m) {
-      return NOT_STARTED;
-    }
-    return fn({
-      store: s.acks,
-      current: () => m.last,
-      heading: () => m.heading(),
-      waterLevel: () => m.waterLevel(),
-      draft: () => m.vessel()?.draft,
-      now: () => clock.now(),
-      error: (message) => app.error(message)
-    });
-  };
   return {
     status: (summary) =>
       statusReport({
@@ -223,9 +204,6 @@ export function apiFor(
     ukcTile: (z, x, y) => ukcTileReply(z, x, y, queryDeps()),
     ukcTileChanges: (q) => ukcTileChangesReply(q, queryDeps()),
     ukcStyle,
-    acks: () => withAcks(listAcks),
-    addAck: (body) => withAcks((deps) => addAck(body, deps)),
-    deleteAck: (id) => withAcks((deps) => deleteAck(id, deps)),
     markBerth: () => berthReply(app, clock, s),
     discrepancies: () => livechartReply(s, (l) => l.discrepancies()),
     csb: () =>

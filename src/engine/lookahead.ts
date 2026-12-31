@@ -57,7 +57,7 @@ export interface NavState {
   methodQuality?: Sample<string>;
   /** Significant wave height, metres. */
   waveHeight?: Sample<number>;
-  /** `navigation.state`, for a boat moored in its zone (`acks.ts`). */
+  /** `navigation.state`, for a boat moored in its zone (`mooring.ts`). */
   state?: Sample<string>;
   /** Depth by the echo sounder, metres. */
   belowTransducer?: Sample<number>;
@@ -190,8 +190,8 @@ export interface LookaheadResult {
   escapable?: boolean;
   /**
    * k_p · σ_pos exceeded the buffer cap this tick, so the footprints
-   * understate where the vessel can be: no acknowledgement or zone may lower
-   * the state (plan §4.8). Absent when no tick was scored.
+   * understate where the vessel can be: no zone may lower the
+   * state (plan §4.8). Absent when no tick was scored.
    */
   capped?: boolean;
   horizon: number;

@@ -99,10 +99,9 @@ depth**. This design differs in eight ways.
    estimate. Where repeated soundings are shallower than charted, it creates a **Signal K
    note** ("suspected shoal") and optionally exports IHO CSB GeoJSON for contribution to the
    IHO DCDB crowdsourced bathymetry archive.
-8. **Water-level-conditioned acknowledgements.** When the skipper acknowledges a warning on a
-   known passage, the system remembers the geofence, the water level, the draft and the
-   heading. The same passage stays quiet next time, unless the water level is lower than when
-   it was acknowledged. Alarms learn local knowledge without losing their safety meaning.
+8. **Silence by place.** A berth the chart draws as land would sound the alarm for as long as the
+   boat lies there. The skipper marks the berth, or an area of their own, and the alarm is shown
+   without sound while the boat is moored in it.
 
 Planning features follow from the same model.
 
@@ -183,7 +182,7 @@ signalk-underkeel/
 │   │   ├── route-check.ts        # corridor check per leg
 │   │   ├── route-repair.ts       # Theta* on cost grid, constrained simplify
 │   │   ├── departure-window.ts   # sweep departure times vs WL forecast
-│   │   ├── acks.ts               # water-level-conditioned acknowledgements
+│   │   ├── mooring.ts            # mooring zones: where an alarm is shown without sound
 │   │   └── grounding-detect.ts   # optional: actual grounding → notifications.grounding
 │   ├── livechart/
 │   │   ├── soundings.ts          # subscribe depth sources, reduce to datum
@@ -207,7 +206,7 @@ signalk-underkeel/
 - `flatbush` for the static R-tree.
 - `@turf/*`, only for buffers and planning-time geometry. The hot path uses its own
   local-tangent-plane math.
-- `better-sqlite3` for soundings and acknowledgements.
+- `better-sqlite3` for soundings.
 - A child process (`child_process.fork`) for the index build, with `MALLOC_ARENA_MAX=2`
   (`src/foundation/child-process.ts`). Built in a worker thread, the server kept 1.1–1.6 GB
   RSS after a whole 20-cell Waddenzee build, though about 146 MB of its JS data was live:
@@ -718,8 +717,8 @@ part of a ring that is wound twice (a ring traced twice, a lasso whose inner loo
 same way) read as outside: `POST /query` with such a ring over a 1 m shoal in a 30 m basin
 answered 30 m and P 0. For a simple ring the two rules give the same answer from the same
 crossings. The chart's own areas stay even-odd at build (`inRing`, `polygon-index.ts`,
-`geomRectDistance`), so the pyramid is unchanged. `POST /query` and acknowledged polygons
-refuse a ring that crosses, touches or runs back along itself (`ringSelfIntersects`, tested in
+`geomRectDistance`), so the pyramid is unchanged. `POST /query`
+refuses a ring that crosses, touches or runs back along itself (`ringSelfIntersects`, tested in
 Mercator, where the footprint's edges are straight). The look-ahead and the route check build
 convex rings and are not affected. Test: `__tests__/spatial/footprint-winding.property.test.ts`
 (a ring wound twice is never deeper or less risky than once).
@@ -1157,7 +1156,7 @@ and `h = 0` would then assume more water than was last observed.
   seldom leaves less water than charted.
   Where one is not (mean water 3, 19 and 26, high water, local), the level is degraded, since the
   Baltic is often 0.3–0.8 m below mean water; the look-ahead is then at best `alert`, legs,
-  queries and tiles never `ok` or `clear`, and neither acknowledgements nor own soundings are
+  queries and tiles never `ok` or `clear`, and own soundings are not
   taken. The reason names the datums that are not low water and the source to set: `fmi`
   (Finnish waters) when one of those datums is mapped to an FMI series, otherwise
   `signalk-tide` or `manual`; it never suggests adding a datum mapping. A cell that states no
@@ -1550,18 +1549,17 @@ in water without land. The buffer stops at `MAX_POSITION_BUFFER` (500 m). A tick
 k_p · σ_pos exceeds it is at least `warn`, with the reason "position uncertainty N m" and the
 integrity monitor's reasons, never `normal` or `alert`, since a shoal beyond 500 m may be under
 the boat; `alarm` from the capped footprints stays `alarm`. The escape fan is not searched. The
-result carries `capped`, which hysteresis carries from the raw tick, so acknowledgements and
-mooring zones (§4.12) never lower a capped tick, warn or alarm alike, whatever reason a held
+result carries `capped`, which hysteresis carries from the raw tick, so a
+mooring zone (§4.12) never lowers a capped tick, warn or alarm alike, whatever reason a held
 state keeps.
 
 **Suppression rules.** None of these is ever silent; each publishes the reason it is
 suppressing.
 
-| Rule                  | Behaviour                                                      |
-| --------------------- | -------------------------------------------------------------- |
-| SOG < 0.5 kn          | Suppressed, unless already at P ≥ 20 % (drifting onto a rock). |
-| Mooring zones         | User-drawn regions, for example the home berth.                |
-| Acknowledged passages | §4.12.                                                         |
+| Rule          | Behaviour                                                      |
+| ------------- | -------------------------------------------------------------- |
+| SOG < 0.5 kn  | Suppressed, unless already at P ≥ 20 % (drifting onto a rock). |
+| Mooring zones | Regions the skipper chose, for example the home berth (§4.12). |
 
 **As built (M4).**
 
@@ -1627,7 +1625,7 @@ raises a `notifications.navigation.underKeel` alert with the message "UKC monito
 degraded: position stale". It never reports `normal` on stale input.
 
 **Decision (tick containment, 2026-12-07, invariant 3).** A throw while a tick decides its state
-(evaluation, hysteresis, acknowledgements, the chart box's reason) publishes `unknown` with the
+(evaluation, hysteresis, mooring zones, the chart box's reason) publishes `unknown` with the
 reason "internal error: <message>", the notification as `alert`, and `app.error` once per
 distinct message; the 1 Hz interval keeps running. The state values and the notification are
 sent first; the integrity and grounding notifications, the envelope and its `rev`, the escape
@@ -1721,21 +1719,21 @@ pulled only on change.
 
 **REST, base `/plugins/signalk-underkeel/v1`:**
 
-| Method          | Path                         | Purpose                                                                                             |
-| --------------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| GET             | `/status`                    | index coverage, cell editions, water-level health, engine state                                     |
-| GET             | `/envelope?rev=`             | look-ahead FeatureCollection (fan, footprints coloured by P, hazards, escape arrow)                 |
-| POST            | `/route-check`               | per-leg result (§4.11)                                                                              |
-| POST            | `/route-repair`              | suggested geometry for failing legs                                                                 |
-| POST            | `/departure-window`          | safe departure intervals over a horizon                                                             |
-| POST            | `/query`                     | point or polygon UKC with explanation (cursor readout, popovers)                                    |
-| GET             | `/tiles/ukc/{z}/{x}/{y}.pbf` | vector tiles: cells classed by P at the water level valid at each tile (§4.5) and the current draft |
-| GET             | `/tiles/ukc/changes`         | the served tiles to fetch again since a cursor (§4.14)                                              |
-| GET             | `/ukc-style.json`            | MapLibre style for the UKC tiles                                                                    |
-| GET/POST/DELETE | `/acks`                      | acknowledged passages                                                                               |
-| GET/POST        | `/settings`                  | admin only: configuration, what the plugin sees and setup checks; `POST` a patch, then a restart    |
-| GET             | `/livechart/discrepancies`   | suspected shoals                                                                                    |
-| GET             | `/livechart/csb.geojson`     | IHO CSB export                                                                                      |
+| Method   | Path                         | Purpose                                                                                             |
+| -------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| GET      | `/status`                    | index coverage, cell editions, water-level health, engine state                                     |
+| GET      | `/envelope?rev=`             | look-ahead FeatureCollection (fan, footprints coloured by P, hazards, escape arrow)                 |
+| POST     | `/route-check`               | per-leg result (§4.11)                                                                              |
+| POST     | `/route-repair`              | suggested geometry for failing legs                                                                 |
+| POST     | `/departure-window`          | safe departure intervals over a horizon                                                             |
+| POST     | `/query`                     | point or polygon UKC with explanation (cursor readout, popovers)                                    |
+| GET      | `/tiles/ukc/{z}/{x}/{y}.pbf` | vector tiles: cells classed by P at the water level valid at each tile (§4.5) and the current draft |
+| GET      | `/tiles/ukc/changes`         | the served tiles to fetch again since a cursor (§4.14)                                              |
+| GET      | `/ukc-style.json`            | MapLibre style for the UKC tiles                                                                    |
+| POST     | `/berth`                     | a mooring zone around the moored boat (§4.12)                                                       |
+| GET/POST | `/settings`                  | admin only: configuration, what the plugin sees and setup checks; `POST` a patch, then a restart    |
+| GET      | `/livechart/discrepancies`   | suspected shoals                                                                                    |
+| GET      | `/livechart/csb.geojson`     | IHO CSB export                                                                                      |
 
 All writes go through Signal K's normal authentication: the security strategy and an
 admin or readwrite token.
@@ -2496,7 +2494,7 @@ allowance is the request's `waveHeight` or the configured **Planned significant 
 never `environment.water.waves.significantHeight`, which the look-ahead and the UKC tiles of now
 keep. Its water level is the forecast over the hours the boat is on each leg, its departure the
 request's; the boat's own tracks only lower a route's cost and the living chart only adds
-caution (invariant 6); acknowledged passages and mooring zones act on the look-ahead alone.
+caution (invariant 6); mooring zones act on the look-ahead alone.
 
 The FTIA leaves a fairway's areas off under a bridge: at Lillholmen its boat route 3530 is swept
 to 2.7 m (MW2020) both sides and nothing is published for the 70 m between, where the Traficom WFS
@@ -2563,72 +2561,19 @@ generalised band over the channel the FTIA swept. Every other source feature, so
 land and other cells' areas, still bounds the depth (`spatial/give-way.ts`, tested in
 `__tests__/spatial/swept-fairway.test.ts`).
 
-### 4.12 Acknowledged passages
+### 4.12 Mooring zones
 
-On acknowledge, Freeboard POSTs to `/acks` with:
+A mooring zone is a Signal K `regions` resource the skipper chose: named in the configuration
+from the setup page's list, or drawn around the boat by `POST /berth`. In one, `warn` and `alarm`
+are published as `alert` with the zone's name in the reason, never as `normal`.
 
-- the notification id;
-- the current footprint polygon;
-- the heading sector (±20°);
-- the water level `h_ack` and draft `T_ack`;
-- an optional expiry.
-
-**Later warnings are suppressed when all of these hold:**
-
-- the footprint lies inside the acknowledged polygon;
-- the heading is inside the sector;
-- the current water level is at least `h_ack − 0.05` and is not a fallback (a fallback level
-  neither honours nor records an acknowledgement);
-- the current draft is no deeper than `T_ack`;
-- the water is no worse than acknowledged (below).
-
-**Decision (acknowledged risk, 2026-12-07, invariant 3).** An acknowledgement covers only the
-risk it acknowledged. An
-acknowledgement also records the tick's threshold depth (the depth at which the mean UKC is
-zero: draft, wave allowance and margin less the level) and the shallowest finite charted depth
-of its footprints, null when none had one. It covers a later tick only while that tick's
-threshold depth is at most 0.05 m higher and no risky footprint (at the alert level, or
-uncovered) has a charted depth more than 0.05 m shallower; land is always shallower, and with
-no charted depth recorded any charted depth is. A tick without a threshold depth is covered by
-none, and `POST /acks` answers 409 when the current tick has none. Reason: the level and draft
-conditions alone let an acknowledgement of a 3 m spot cover a 1 m spot, a living-chart sounding
-shallower than the chart, or a wave allowance that arrived later. An acknowledgement saved
-before this change records neither value; it is dropped on read and counted, the cautious
-choice, rather than read under the old rule.
-
-Suppression is published as `state: alert` with the message "acknowledged passage". It is
-never `normal`.
-
-Acknowledgements are kept per vessel and exported as Signal K **notes**, so they appear on
-the chart and can be deleted there.
-
-**As built (M4).** `POST /acks` takes an optional GeoJSON Polygon (default: the hull of the
-current look-ahead footprints), checked like a `/query` polygon: a closed ring, no holes, at
-most 50 km across and not across ±180°; `sector` in degrees (default 20), `ttl` in seconds and
-`notificationId`; heading, water level and draft are taken from the plugin's current state.
-A ring given in the request has at most 64 vertices, and at most 100 unexpired
-acknowledgements are kept (`POST` answers 409 beyond that), since every warn and alarm tick
-tests the footprint against each one's polygon. `GET /acks` is readonly; `POST` and
-`DELETE /acks/:id` need readwrite, and `POST` a `Content-Type` of `application/json` or another
-`+json` type, answering 415 otherwise. Signal K's `express.json()` turns a body of any other
-type into `{}`, a valid request for the default acknowledgement, so a cross-site form could
-otherwise store one with no expiry; an empty JSON body still asks for the default. They are
-stored in `acks.json` in the plugin data directory, so no database dependency is added; each
-write goes to a temporary file that is fsynced before the rename, with the directory fsynced
-after it, so a power cut leaves the old list or the new one. A write keeps only the unexpired
-acknowledgements. Export as Signal K notes is a follow-up. Suppression applies to the published
-state after hysteresis, because it changes the state, not P. It never suppresses a negative mean
-UKC within `certainWithin`: an acknowledgement covers an uncertain chart, not a charted depth
-shallower than the keel. Nor does it suppress a warn or alarm on a tick whose position buffer is
-capped (`capped` on the result, §4.8), whether the chart or the cap raised it: the capped
-footprints understate where the vessel can be, so the rings an acknowledgement or zone is
-tested on do too, and an acknowledgement covers an uncertain chart, not an untrusted position.
-On other ticks a warn or alarm the chart raises is suppressed by the rules above. Mooring zones
-are Signal K `regions` resources named in the configuration and suppress the same way, with the
-zone's name in the reason. A zone matches the footprint rings alone, so it applies without a fresh
-heading or COG, as at a berth; acknowledgements hold for a heading sector, so without a heading none
-matches. A region whose ring is not closed is reported and not loaded: reading its last point as the
-closing repeat would drop a vertex and could enlarge the zone.
+**As built (M4).** Suppression applies to the published state after hysteresis, because it changes
+the state, not P. It never lowers a warn or alarm on a tick whose position buffer is capped
+(`capped` on the result, §4.8), whether the chart or the cap raised it: the capped footprints
+understate where the vessel can be, so the rings a zone is tested on do too. A zone matches the
+footprint rings alone, so it applies without a fresh heading or COG, as at a berth. A region whose
+ring is not closed is reported and not loaded: reading its last point as the closing repeat would
+drop a vertex and could enlarge the zone.
 
 **Decision (moored in its zone, 2026-12-30, issue #137).** A mooring zone also covers a
 negative mean UKC within `certainWithin`, charted land included, while `navigation.state` is
@@ -2639,11 +2584,17 @@ signalk-autostate also says `moored` of a boat that drifts less than 100 m in 10
 the boat lies still is that plugin's to tell and is not worked out here. No zone counts while the
 state is anything but `moored`, nor while a fresh echo sounder depth is less than the draft, the
 wave allowance and the margin take; with no state a zone counts as it did before, without this
-rule. Every risky footprint must lie in the zone, so a boat that leaves it sounds at once. An
-acknowledgement still never covers a negative mean UKC, and a capped tick (§4.8) is never lowered.
+rule. Every risky footprint must lie in the zone, so a boat that leaves it sounds at once. A
+capped tick (§4.8) is never lowered.
 `POST /berth` (readwrite) draws the zone: a region 20 m past the hull around a moored boat, saved
 in the settings without the restart that would sound the alarm again. The panel offers it only
 while it would silence what sounds (`mooringZones.offer` in `GET /status`).
+
+**Decision (two ways to silence, 2026-12-31).** Only an area the skipper chose silences a warning:
+one the berth button draws, or a region of their own. Acknowledged passages are removed. They kept
+a known shallow spot quiet while the heading, the level and the draft were as when acknowledged,
+but only through `POST /acks`: no page had a button for it, and a third way made it hard to say
+what silences the alarm. An `acks.json` left in the plugin data directory is not read.
 
 ### 4.13 Living chart
 
@@ -2822,7 +2773,7 @@ The plugin also declares the **new `services` section** described in §5.1.
       "navigationSafety": {
         "apiVersion": "1",
         "base": "/plugins/signalk-underkeel/v1",
-        "provides": ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query", "acks"],
+        "provides": ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query"],
         "statePath": "navigation.underKeel",
         "notificationPath": "notifications.navigation.underKeel"
       }
@@ -3057,7 +3008,7 @@ src/app/modules/map/ol/lib/navsafety/
 
 | Existing file / area                                          | Change                                                                                                                                                                               |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `alarms/notification-manager.ts`                              | add `notifications.navigation.underKeel` and `…positionIntegrity` beside `closestApproach`; route to new popover; ack → `POST /acks`                                                 |
+| `alarms/notification-manager.ts`                              | add `notifications.navigation.underKeel` and `…positionIntegrity` beside `closestApproach`; route to new popover                                                                     |
 | `skstream/stream-api.ts`                                      | subscribe `navigation.underKeel.*` when provider present                                                                                                                             |
 | `map/fb-map.component.*`                                      | add envelope layer; layer order: envelope `aboveCharts` under resources; alarm hazard highlight above AIS, same band as collision alarm display; extend `fb-map.layer-order.spec.ts` |
 | `map/route-modify-leg.ts`, `route-extend.ts`, Modify flow     | on geometry change → `route-check.service` (debounced 250 ms, abort previous); colour legs via `leg-style.ts` while editing                                                          |
@@ -3087,8 +3038,7 @@ src/app/modules/map/ol/lib/navsafety/
 
 1. A headline, for example "Shoal ahead in 84 s".
 2. The breakdown sentence (§2.1), with a horizontal stacked bar showing which term dominates.
-3. Buttons: **Acknowledge passage**, **Dodge to 075°** (only if an autopilot is present),
-   **Show on chart**.
+3. Buttons: **Dodge to 075°** (only if an autopilot is present), **Show on chart**.
 
 **Route editor.**
 
@@ -3490,7 +3440,7 @@ alarms but raises no notifications. Promote to active alerts after the false-pos
 | **M1 Deterministic MVP**       | plugin: straight-line cone, deterministic UKC (draft + fixed margin), `notifications.navigation.underKeel`, `/status`, `/envelope`; Freeboard: notification path, envelope layer, status chip, behind Experiments | replay passes zero-miss on fixtures                                        |
 | **M2 Route check**             | corridor check, `/route-check`, Freeboard leg colouring live in editor, route-activation check                                                                                                                    | interactive p95 < 80 ms                                                    |
 | **M3 Probabilistic**           | CATZOC/SWPARE σ, water level (manual/tide/FMI), squat/heel/wave, explanation object + popover breakdown, UKC heat data overlay                                                                                    | explanation renders for every alarm; monotonicity tests green              |
-| **M4 Dynamics**                | CTRV fan, TTS, escape fan + dodge action, integrity monitor, hysteresis, acknowledged passages                                                                                                                    | false positives < 1/h in swept fairways on replay                          |
+| **M4 Dynamics**                | CTRV fan, TTS, escape fan + dodge action, integrity monitor, hysteresis, mooring zones                                                                                                                            | false positives < 1/h in swept fairways on replay                          |
 | **M5 Living chart + planning** | soundings ingest (incl. Wi-Fish), posterior, suspected-shoal notes, CSB export, `/route-repair`, `/departure-window`                                                                                              | discrepancy detected on synthetic shoal after 2 passes                     |
 | **M6 Upstream**                | propose `navigation.underKeel.*` + notification to Signal K spec; propose `services` section for Plotter Extensions API v2; publish schema package                                                                | RFCs opened; second provider prototype (even a stub) passes contract tests |
 

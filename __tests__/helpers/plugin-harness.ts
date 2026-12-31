@@ -168,13 +168,13 @@ export function fakeRouter(withAccess = true) {
   const routes = new Map<string, Handler>();
   const levels = new Map<string, string>();
   const add = (method: string) => (p: string, h: Handler) => routes.set(`${method} ${p}`, h);
-  const plain = { get: add("GET"), post: add("POST"), delete: add("DELETE") };
+  const plain = { get: add("GET"), post: add("POST") };
   const scoped = (level: string) => {
     const reg = (method: string) => (p: string, h: Handler) => {
       levels.set(`${method} ${p}`, level);
       return add(method)(p, h);
     };
-    return { get: reg("GET"), post: reg("POST"), delete: reg("DELETE") };
+    return { get: reg("GET"), post: reg("POST") };
   };
   const router = withAccess ? { ...plain, access: scoped } : plain;
   const call = (
@@ -203,21 +203,6 @@ export function fakeRouter(withAccess = true) {
     routes.get(`GET ${p}`)?.({ query, params, headers: reqHeaders }, res);
     return { code, body, type, headers };
   };
-  const del = (p: string, params: Record<string, string>) =>
-    new Promise<{ code: number; body: unknown }>((resolve) => {
-      let code = 200;
-      const res: FakeRes = {
-        json: (b) => resolve({ code, body: b }),
-        send: (b) => resolve({ code, body: b }),
-        type: () => res,
-        setHeader: () => undefined,
-        status: (c) => {
-          code = c;
-          return { ...res, end: () => resolve({ code, body: undefined }) };
-        }
-      };
-      routes.get(`DELETE ${p}`)?.({ params }, res);
-    });
   /** A POST whose client can go away before the reply, as `close` does. JSON unless told. */
   const open = (p: string, reqBody: unknown, reqHeaders: Record<string, string> = JSON_TYPE) => {
     const closed: (() => void)[] = [];
@@ -243,7 +228,7 @@ export function fakeRouter(withAccess = true) {
   };
   const post = (p: string, reqBody: unknown, reqHeaders?: Record<string, string>) =>
     open(p, reqBody, reqHeaders).reply.then(({ code, body }) => ({ code, body }));
-  return { router, call, post, open, del, levels };
+  return { router, call, post, open, levels };
 }
 
 export function values(deltas: Partial<Delta>[]) {

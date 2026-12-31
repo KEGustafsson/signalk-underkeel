@@ -1,6 +1,6 @@
 import { append } from "./foundation/arrays";
 import type { Clock } from "./clock";
-import type { Zone } from "./engine/acks";
+import type { Zone } from "./engine/mooring";
 import type { LonLat } from "./foundation/geo";
 
 /**

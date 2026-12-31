@@ -43,7 +43,7 @@ this with `no-restricted-imports` in `eslint.config.js`.
 | ingest       | `src/ingest/`     | S-57, S-101 and open data, coverage mosaic, vertical datum   |
 | spatial      | `src/spatial/`    | min-depth pyramid, hazard R-tree, survey-quality uncertainty |
 | model        | `src/model/`      | vessel model, water level providers, uncertainty, integrity  |
-| engine       | `src/engine/`     | look-ahead, route check/repair, departure window, acks       |
+| engine       | `src/engine/`     | look-ahead, route check/repair, departure window, zones      |
 | livechart    | `src/livechart/`  | own soundings, posterior, discrepancy notes, CSB export      |
 | api          | `src/api/`        | REST routes, tiles, plotterExtensions manifest               |
 | plugin entry | `src/index.ts`    | lifecycle, config schema, wiring                             |

@@ -23,6 +23,13 @@ All notable changes to signalk-underkeel are documented here.
 - The regions of the mooring zones are read every minute, so one moved on the plotter counts
   without a restart.
 
+### Removed
+
+- Acknowledged passages: `GET /acks`, `POST /acks`, `DELETE /acks/:id`, the `acks` capability of
+  `services.navigationSafety` and its two schemas. Only an area chosen for it silences a warning
+  now: the berth button's, or a region of your own. A passage acknowledged before sounds again, and
+  its `acks.json` in the plugin data directory is not read and can be deleted.
+
 ## [0.18.0] - 2026-12-30
 
 ### Added

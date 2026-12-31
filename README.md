@@ -261,7 +261,7 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   Waddenzee cells). On a chart whose datum is not a
   low-water datum, such as the Finnish mean-water ENCs (VERDAT 3, 19 and 26), this is a degraded
   level: the state is at best `alert`, route legs at best `unverified`, nothing `clear`, and
-  acknowledgements and own soundings are not used until a source is configured. The reason names
+  own soundings are not used until a source is configured. The reason names
   the source to set: `fmi` in Finnish waters, otherwise `signalk-tide` or `manual`.
 - `manual`: a fixed height above chart datum with its σ.
 - `signalk-tide`: for 5 minutes after each reading, `environment.tide.heightNow` alone, for
@@ -358,11 +358,6 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 
 ## Optional features
 
-- **Acknowledged passages.** A known shallow but passable spot can be acknowledged with
-  `POST /acks`. Inside its polygon, heading within ±20°, water level at most 5 cm lower and draft
-  no deeper than when acknowledged, and no shallower depth or larger wave and margin allowance
-  than acknowledged, `warn` and `alarm` are published as `alert` with the reason "acknowledged
-  passage". A fallback water level honours none.
 - **Mooring zones.** Many charts draw a berth as land, and the alarm sounds for as long as the boat
   lies there. While it does, **This is my berth: silence it here** in the under-keel details marks
   an area around the boat (20 m past the hull): inside it `warn` and `alarm` are published as
@@ -423,7 +418,7 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
   `ok`.
 - The plugin never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`.
-- An acknowledged passage or a mooring zone never turns a warning into `normal`.
+- A mooring zone never turns a warning into `normal`.
 - A suggested route repair never moves an existing route point and never routes through
   unchecked water.
 
@@ -550,31 +545,29 @@ Rebuild and restart the server after each change.
 ## REST API
 
 Base path `/plugins/signalk-underkeel/v1`. Reads are open to readonly users but the CSB export,
-the boat's own time-stamped track, which needs a readwrite user, as marking a berth and adding
-and deleting acknowledgements do; the settings routes need an admin. Errors are `{ "errors":
-[string, …] }`; a 5xx error names no file path and no nested error text, which the server log
-keeps. One route check, repair, departure window or query runs at a time. REST callers wait in
-three places of their own, at most two of them per client address, beside the four of
-in-process callers (the planning API); a request past them is refused with 503 `busy` and
-`Retry-After: 2`.
+the boat's own time-stamped track, which needs a readwrite user, as marking a berth does; the
+settings routes need an admin. Errors are `{ "errors": [string, …] }`; a 5xx error names no
+file path and no nested error text, which the server log keeps. One route check, repair,
+departure window or query runs at a time. REST callers wait in three places of their own, at
+most two of them per client address, beside the four of in-process callers (the planning API);
+a request past them is refused with 503 `busy` and `Retry-After: 2`.
 
-| Route                                         | Purpose                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /status`                                 | engine state, index and cell editions, look-ahead summary, water-level health, datum mapping                                                                                                                                                                                                                                                      |
-| `GET /status?summary`                         | the same without the per-cell lists (`index.cells`, `waterLevel.datums`), for frequent polls                                                                                                                                                                                                                                                      |
-| `GET /envelope?rev=`                          | the look-ahead as GeoJSON; 304 when the client already has that revision                                                                                                                                                                                                                                                                          |
-| `POST /route-check`                           | each leg `ok`, `marginal`, `fail` or `unverified`, with P(UKC < 0), explanation and cell editions                                                                                                                                                                                                                                                 |
-| `POST /route-repair`                          | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                                                                 |
-| `POST /departure-window`                      | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                                                                   |
-| `POST /query`                                 | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon; a ring that crosses, touches or runs back along itself is refused (400)                                                                                                                                                                                                |
-| `POST /berth`                                 | marks the place the boat is moored at: draws a Signal K region around it and makes it a mooring zone; needs `Content-Type: application/json` or another `+json` type (415 otherwise); 201 with its `id` and `name`, 409 with no position, while `navigation.state` is not `moored`, or in a mooring zone already                                  |
-| `GET /acks`, `POST /acks`, `DELETE /acks/:id` | acknowledged passages; `POST` needs `Content-Type: application/json` or another `+json` type (415 otherwise) and a polygon of at most 64 vertices that does not cross, touch or run back along itself, and answers 409 while the water level is a fallback, the look-ahead has no scored tick or 100 acknowledgements are live                    |
-| `GET /livechart/discrepancies`                | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                                                                   |
-| `GET /livechart/csb.geojson`                  | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                                                               |
-| `GET /tiles/ukc/{z}/{x}/{y}.pbf`              | Mapbox vector tiles from zoom 11, one `ukc` layer, `Cache-Control: no-cache`, gzipped on request                                                                                                                                                                                                                                                  |
-| `GET /settings`, `POST /settings`             | admin only: the configuration, what the plugin sees (`design.*`, depth paths, chart datums) and the setup check; `POST` takes a patch (`null` removes a field) with `Content-Type: application/json`, checks it against the schema (400 naming each bad field) and restarts the plugin with it (202); both answer 503 while the plugin is stopped |
-| `GET /tiles/ukc/changes?epoch=&rev=`          | the tiles served since that cursor whose classes changed, or `all`; a new cursor                                                                                                                                                                                                                                                                  |
-| `GET /ukc-style.json`                         | a MapLibre style for the tiles                                                                                                                                                                                                                                                                                                                    |
+| Route                                | Purpose                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /status`                        | engine state, index and cell editions, look-ahead summary, water-level health, datum mapping                                                                                                                                                                                                                                                      |
+| `GET /status?summary`                | the same without the per-cell lists (`index.cells`, `waterLevel.datums`), for frequent polls                                                                                                                                                                                                                                                      |
+| `GET /envelope?rev=`                 | the look-ahead as GeoJSON; 304 when the client already has that revision                                                                                                                                                                                                                                                                          |
+| `POST /route-check`                  | each leg `ok`, `marginal`, `fail` or `unverified`, with P(UKC < 0), explanation and cell editions                                                                                                                                                                                                                                                 |
+| `POST /route-repair`                 | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                                                                 |
+| `POST /departure-window`             | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                                                                   |
+| `POST /query`                        | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon; a ring that crosses, touches or runs back along itself is refused (400)                                                                                                                                                                                                |
+| `POST /berth`                        | marks the place the boat is moored at: draws a Signal K region around it and makes it a mooring zone; needs `Content-Type: application/json` or another `+json` type (415 otherwise); 201 with its `id` and `name`, 409 with no position, while `navigation.state` is not `moored`, or in a mooring zone already                                  |
+| `GET /livechart/discrepancies`       | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                                                                   |
+| `GET /livechart/csb.geojson`         | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                                                               |
+| `GET /tiles/ukc/{z}/{x}/{y}.pbf`     | Mapbox vector tiles from zoom 11, one `ukc` layer, `Cache-Control: no-cache`, gzipped on request                                                                                                                                                                                                                                                  |
+| `GET /settings`, `POST /settings`    | admin only: the configuration, what the plugin sees (`design.*`, depth paths, chart datums) and the setup check; `POST` takes a patch (`null` removes a field) with `Content-Type: application/json`, checks it against the schema (400 naming each bad field) and restarts the plugin with it (202); both answer 503 while the plugin is stopped |
+| `GET /tiles/ukc/changes?epoch=&rev=` | the tiles served since that cursor whose classes changed, or `all`; a new cursor                                                                                                                                                                                                                                                                  |
+| `GET /ukc-style.json`                | a MapLibre style for the tiles                                                                                                                                                                                                                                                                                                                    |
 
 A route-check body carries `route` (a GeoJSON LineString) or `routeRef`
 (`/resources/routes/<id>`), and optionally `departure` (ISO 8601), `speed` (m/s: one value,

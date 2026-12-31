@@ -35,9 +35,6 @@ export interface ApiProvider {
   ukcTile(z: number, x: number, y: number): TileReply;
   ukcTileChanges(query: Record<string, unknown>): ApiReply;
   ukcStyle(): unknown;
-  acks(): ApiReply;
-  addAck(body: unknown): ApiReply;
-  deleteAck(id: string): ApiReply;
   /** Marks the place the boat is moored at (`berth-service.ts`). */
   markBerth(): Promise<ApiReply>;
   discrepancies(): ApiReply;
@@ -51,7 +48,6 @@ export interface ApiProvider {
 type Registrar = {
   get(path: string, ...handlers: RequestHandler[]): unknown;
   post(path: string, ...handlers: RequestHandler[]): unknown;
-  delete(path: string, ...handlers: RequestHandler[]): unknown;
 };
 
 /** Request bodies above this size are refused before parsing. */
@@ -136,9 +132,7 @@ function guarded(registrar: Registrar, log: (message: string) => void): Registra
     };
   return {
     get: (path, ...handlers) => registrar.get(path, ...handlers.map((h) => guard(h as Handler))),
-    post: (path, ...handlers) => registrar.post(path, ...handlers.map((h) => guard(h as Handler))),
-    delete: (path, ...handlers) =>
-      registrar.delete(path, ...handlers.map((h) => guard(h as Handler)))
+    post: (path, ...handlers) => registrar.post(path, ...handlers.map((h) => guard(h as Handler)))
   };
 }
 
@@ -203,11 +197,11 @@ function send(res: Response, reply: ApiReply): void {
 /**
  * REST routes, base `/plugins/signalk-underkeel/v1` (plan §4.10). Reads
  * are open to readonly users but the CSB export, the boat's own time-stamped
- * track; adding or deleting an acknowledgement needs readwrite, and adding one
- * a JSON body, so a cross-site form cannot. The settings routes are admin-only
- * and saving needs a JSON body too. Every handler is `guarded`. `GET
- * /envelope?rev=N` answers 304 when the client already holds rev N, so
- * clients can poll on the `envelopeRev` delta without refetching.
+ * track; marking a berth needs readwrite and a JSON body, so a cross-site form
+ * cannot. The settings routes are admin-only and saving needs a JSON body too.
+ * Every handler is `guarded`. `GET /envelope?rev=N` answers 304 when the client
+ * already holds rev N, so clients can poll on the `envelopeRev` delta without
+ * refetching.
  */
 export function registerRoutes(
   router: RouterLike,
@@ -261,7 +255,6 @@ export function registerRoutes(
   r.get(`${API_BASE}/ukc-style.json`, (_req: Request, res: Response) => {
     res.json(api.ukcStyle());
   });
-  r.get(`${API_BASE}/acks`, (_req: Request, res: Response) => send(res, api.acks()));
   r.get(`${API_BASE}/livechart/discrepancies`, (_req: Request, res: Response) =>
     send(res, api.discrepancies())
   );
@@ -269,13 +262,6 @@ export function registerRoutes(
   w.get(`${API_BASE}/livechart/csb.geojson`, (_req: Request, res: Response) =>
     send(res, api.csb())
   );
-  w.post(
-    `${API_BASE}/acks`,
-    jsonOnly((req, res) => readJsonBody(req).then((body) => send(res, api.addAck(body))))
-  );
-  w.delete(`${API_BASE}/acks/:id`, (req: Request, res: Response) => {
-    send(res, api.deleteAck(String((req.params as Record<string, unknown> | undefined)?.id ?? "")));
-  });
   w.post(
     `${API_BASE}/berth`,
     jsonOnly((_req, res) => api.markBerth().then((reply) => send(res, reply)))
