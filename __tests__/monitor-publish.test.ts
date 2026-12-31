@@ -220,7 +220,7 @@ describe("tick publishing", () => {
     const lose = (r: Rig) => Array.from({ length: 12 }, () => r.tick());
     const alarmed = (): Rig => {
       const r = rig(false);
-      [21, 20, 19].forEach((s, i) => r.tick(approach(s, T0 + (i + 1) * 1000)));
+      [42, 41, 40].forEach((s, i) => r.tick(approach(s, T0 + (i + 1) * 1000)));
       expect(notice(r)).toMatchObject({ state: "alarm", method: ["visual", "sound"] });
       return r;
     };
@@ -267,11 +267,15 @@ describe("tick publishing", () => {
       expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
     });
 
-    test("an alarm ends for a boat stopped in clear water whose GPS then sends no course", () => {
+    test("an alarm ends for a boat stopped short of the shoal whose GPS then sends no course", () => {
       const r = alarmed();
-      const [lon, lat] = [22.003, 60.0125];
-      const fix = { path: "navigation.position", value: { latitude: lat, longitude: lon } };
-      Array.from({ length: 12 }, () => r.tick({ updates: [{ values: [fix] }] } as never));
+      // 120 m short of the rock, where the last approach left it: clear where the boat lies.
+      const at = { latitude: ROCK[1], longitude: ROCK[0] - 120 / M_PER_DEG_LON };
+      const fix = { path: "navigation.position", value: at };
+      const tick = () => r.tick({ updates: [{ values: [fix] }] } as never);
+      Array.from({ length: 5 }, tick);
+      expect(notice(r)).toMatchObject({ state: "alarm", method: ["visual", "sound"] });
+      Array.from({ length: 7 }, tick);
       expect(r.monitor.last).toMatchObject({
         state: "unknown",
         reason: "course or speed stale: only the current position is checked"
