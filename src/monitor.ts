@@ -357,10 +357,10 @@ export class Monitor {
 
   /**
    * One look-ahead tick. A throw while the state is decided publishes `unknown` with the reason
-   * "internal error: …" and the notification as `alert`, and the next tick runs as usual. The
-   * state and the notification go out before the envelope, the escape search and the watchers
-   * after the tick, each of which runs under its own guard, so none of them can hold an alarm
-   * back.
+   * "internal error: …" and the notification as the `warn` or `alarm` before it, or as `alert`
+   * when none stands; the next tick runs as usual. The state and the notification go out before
+   * the envelope, the escape search and the watchers after the tick, each of which runs under its
+   * own guard, so none of them can hold an alarm back.
    */
   tick(): void {
     const now = this.clock.now();
