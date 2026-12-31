@@ -366,10 +366,11 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 - **Mooring zones.** Many charts draw a berth as land, and the alarm sounds for as long as the boat
   lies there. While it does, **This is my berth: silence it here** in the under-keel details marks
   an area around the boat (20 m past the hull): inside it `warn` and `alarm` are published as
-  `alert`, seen but not heard, with the zone named. Any region drawn on the plotter can be such an
-  area: choose it under **Silent areas while moored** in the setup page. To drop one, untick it
-  there and save, or delete it on the plotter. Keep an area to the berth, since real shoals in it
-  are silent as well. `navigation.state` has to be `moored`, as
+  `alert`, seen but not heard, with the zone named. Freeboard draws the area once it is ticked in
+  its Regions list. Any region drawn on the plotter can be such an area: choose it under **Silent
+  areas while moored** in the setup page. To drop one, untick it there and save, or delete it on
+  the plotter. Keep an area to the berth, since real shoals in it are silent as well.
+  `navigation.state` has to be `moored`, as
   [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate) sets it; where nothing
   sets it, a zone covers no charted land and no water too shallow for the keel. The alarm sounds
   again when the state is anything else, when some of the risk is outside the area, and when an
@@ -549,12 +550,13 @@ Rebuild and restart the server after each change.
 ## REST API
 
 Base path `/plugins/signalk-underkeel/v1`. Reads are open to readonly users but the CSB export,
-the boat's own time-stamped track, which needs a readwrite user, as adding and deleting
-acknowledgements do; the settings routes need an admin. Errors are `{ "errors": [string, …] }`;
-a 5xx error names no file path and no nested error text, which the server log keeps. One route
-check, repair, departure window or query runs at a time. REST callers wait in three places of
-their own, at most two of them per client address, beside the four of in-process callers (the
-planning API); a request past them is refused with 503 `busy` and `Retry-After: 2`.
+the boat's own time-stamped track, which needs a readwrite user, as marking a berth and adding
+and deleting acknowledgements do; the settings routes need an admin. Errors are `{ "errors":
+[string, …] }`; a 5xx error names no file path and no nested error text, which the server log
+keeps. One route check, repair, departure window or query runs at a time. REST callers wait in
+three places of their own, at most two of them per client address, beside the four of
+in-process callers (the planning API); a request past them is refused with 503 `busy` and
+`Retry-After: 2`.
 
 | Route                                         | Purpose                                                                                                                                                                                                                                                                                                                                           |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -565,7 +567,7 @@ planning API); a request past them is refused with 503 `busy` and `Retry-After: 
 | `POST /route-repair`                          | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                                                                 |
 | `POST /departure-window`                      | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                                                                   |
 | `POST /query`                                 | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon; a ring that crosses, touches or runs back along itself is refused (400)                                                                                                                                                                                                |
-| `POST /berth`                                 | marks the place the boat is moored at: draws a Signal K region around it and makes it a mooring zone; 201 with its `id` and `name`, 409 with no position, while `navigation.state` is not `moored`, or in a mooring zone already                                                                                                                  |
+| `POST /berth`                                 | marks the place the boat is moored at: draws a Signal K region around it and makes it a mooring zone; needs `Content-Type: application/json` or another `+json` type (415 otherwise); 201 with its `id` and `name`, 409 with no position, while `navigation.state` is not `moored`, or in a mooring zone already                                  |
 | `GET /acks`, `POST /acks`, `DELETE /acks/:id` | acknowledged passages; `POST` needs `Content-Type: application/json` or another `+json` type (415 otherwise) and a polygon of at most 64 vertices that does not cross, touch or run back along itself, and answers 409 while the water level is a fallback, the look-ahead has no scored tick or 100 acknowledgements are live                    |
 | `GET /livechart/discrepancies`                | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                                                                   |
 | `GET /livechart/csb.geojson`                  | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                                                               |
