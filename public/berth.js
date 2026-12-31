@@ -19,8 +19,8 @@ async function markBerth() {
 }
 
 /**
- * Wires `button`, which says in `note` what came of it and then calls `done`. Returns the call that
- * offers the button or takes it away.
+ * Wires `button`, which says in `note` what came of it and then calls `done` with the id of the
+ * area it made, if any. Returns the call that offers the button or takes it away.
  */
 export function berthButton(button, note, done) {
   button.addEventListener("click", async () => {
@@ -31,7 +31,7 @@ export function berthButton(button, note, done) {
     if (reply.ok) {
       button.hidden = true;
     }
-    done();
+    done(reply.area);
   });
   return (offered) => {
     button.hidden = !offered;

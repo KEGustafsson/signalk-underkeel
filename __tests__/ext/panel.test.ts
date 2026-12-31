@@ -48,7 +48,7 @@ let meanwhile = async () => undefined;
 globalThis.fetch = async (_url, init) => {
   if (init.method === "POST") {
     await meanwhile();
-    return { status: berthStatus, json: async () => ({ name: "Berth 2026-12-30" }) };
+    return { status: berthStatus, json: async () => ({ id: "b1", name: "Berth 2026-12-30" }) };
   }
   if (plugin === "down") {
     await wait(50);
@@ -60,9 +60,16 @@ globalThis.fetch = async (_url, init) => {
 
 let notice = "Under-keel clearance normal";
 let changed = () => undefined;
+/** What the host can do, and what the panel asked of it. */
+let host = [];
+let asked = [];
+let answer = async () => ({});
 globalThis.__client = {
-  hasCapability: () => false,
-  call: async () => undefined,
+  hasCapability: (c) => host.includes(c),
+  call: (method, params) => {
+    asked.push([method, params]);
+    return answer();
+  },
   subscribe: async (_events, f) => {
     changed = () => f("state.changed", { scope: "extension", keys: ["ukcNotice"] });
   },
@@ -137,9 +144,25 @@ console.warn = () => undefined;
 await berth.click();
 out.unanswered = button();
 globalThis.fetch = answers;
+host = ["resources.display"];
+berthStatus = 409;
+await berth.click();
+out.refusedShows = [...asked];
 berthStatus = 201;
 await berth.click();
 out.marked = button();
+out.shown = [...asked];
+// A host that fails to show the area, and one that cannot: the berth is marked all the same.
+answer = async () => {
+  throw new Error("resources.typeNotSupported");
+};
+await berth.click();
+await wait(20);
+out.notShown = button()[1].slice(0, 6);
+host = [];
+asked = [];
+await berth.click();
+out.cannotShow = [button()[1].slice(0, 6), asked];
 console.log(JSON.stringify(out));
 process.exit(0);
 `;
@@ -160,7 +183,7 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("details panel", () => {
-  test("shows the notification's message only beside a current status, and marks the berth", () => {
+  test("shows the message only beside a current status, marks the berth and has it drawn", () => {
     const stdout = execFileSync(
       process.execPath,
       [path.join(dir, "driver.mjs"), path.join(PUBLIC, "ukc-shared.js")],
@@ -179,7 +202,11 @@ describe("details panel", () => {
       loggedOut: ["offered", "Log in to Signal K to mark your berth."],
       takenBack: "hidden",
       unanswered: ["offered", "The plugin did not answer: the berth may or may not be marked."],
-      marked: ["hidden", expect.stringMatching(/^Marked as “Berth 2026-12-30”/)]
+      refusedShows: [],
+      marked: ["hidden", expect.stringMatching(/^Marked as “Berth 2026-12-30”/)],
+      shown: [["resources.show", { type: "regions", ids: ["b1"] }]],
+      notShown: "Marked",
+      cannotShow: ["Marked", []]
     });
   });
 });

@@ -333,7 +333,7 @@
   /** What to tell the user after `POST /berth` answered `status`. */
   function berthReply(status, body) {
     if (status === 201) {
-      return { ok: true, text: "Marked as “" + body.name + "”. The alarm is silent here while the boat is moored, unless an echo sounder shows too little water. An administrator can undo it in Open setup." };
+      return { ok: true, area: body.id, text: "Marked as “" + body.name + "”. The alarm is silent here while the boat is moored, unless an echo sounder shows too little water. An administrator can undo it in Open setup." };
     }
     if (status === 401 || status === 403) {
       return { ok: false, text: "Log in to Signal K to mark your berth." };

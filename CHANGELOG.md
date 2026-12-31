@@ -8,8 +8,8 @@ All notable changes to signalk-underkeel are documented here.
 
 - **This is my berth: silence it here** in the under-keel details, while an alarm sounds over a boat
   that `navigation.state` says is moored, as at a berth the chart draws as land (#137). It draws an
-  area around the boat as a Signal K region and makes it a mooring zone, without a restart
-  (`POST /berth`).
+  area around the boat as a Signal K region, shown on the chart, and makes it a mooring zone,
+  without a restart (`POST /berth`).
 - **Silent areas while moored** in the setup page: the regions drawn on the server, nearest first,
   each with a switch that makes it a mooring zone. Its id is no longer to be found and typed.
 

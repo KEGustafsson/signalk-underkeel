@@ -206,6 +206,7 @@ export function buildManifest(version: string): Record<string, Manifest> {
         "buttons",
         "signalk.stream",
         "routes",
+        "resources.display",
         "units",
         "nightMode",
         "ui",

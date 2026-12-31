@@ -25,10 +25,18 @@ function text(id, value) {
   document.getElementById(id).textContent = value;
 }
 
+/** Has the chart draw the area: Freeboard hides a region it did not make until it is chosen. */
+function showArea(id) {
+  if (id && client.hasCapability("resources.display")) {
+    client.call("resources.show", { type: "regions", ids: [id] }).catch((err) => console.warn("under-keel area", err));
+  }
+}
+
 /** Offers the berth button while it would silence what sounds; the next tick publishes that. */
-const offerBerth = berthButton(document.getElementById("berth"), document.getElementById("berth-note"), () =>
-  setTimeout(refreshStatus, 1500)
-);
+const offerBerth = berthButton(document.getElementById("berth"), document.getElementById("berth-note"), (area) => {
+  showArea(area);
+  setTimeout(refreshStatus, 1500);
+});
 
 /** The state chip: its label, and its colours from theme.css for the state. */
 function showState(state) {
