@@ -1624,21 +1624,30 @@ suppressing.
 raises a `notifications.navigation.underKeel` alert with the message "UKC monitoring
 degraded: position stale". It never reports `normal` on stale input.
 
+**Decision (a lost position ends no warning, 2026-12-31, invariant 3).** A tick that checked
+nothing (no draft, no or stale position, non-finite input, an internal error) keeps the
+notification of the `warn` or `alarm` the last checked tick published, state and sound, with its
+own reason first. `navigation.underKeel.state` is `unknown` as before. Without this the sound
+stopped 10 s after the GPS did, with the boat still heading for the shoal. The next checked tick
+that gives less ends it, also one without course or speed, which checks the place the boat lies at:
+a boat that stopped, and whose GPS then sends no course, is not left with an alarm. An `alert` in a
+mooring zone (§4.12) stays an `alert`.
+
 **Decision (tick containment, 2026-12-07, invariant 3).** A throw while a tick decides its state
-(evaluation, hysteresis, mooring zones, the chart box's reason) publishes `unknown` with the
-reason "internal error: <message>", the notification as `alert`, and `app.error` once per
-distinct message; the 1 Hz interval keeps running. The state values and the notification are
-sent first; the integrity and grounding notifications, the envelope and its `rev`, the escape
-search, the plugin status and the after-tick watchers (pilotage) follow, each under its own
-guard, so display or advisory code cannot hold an alarm back. A watcher of a Signal K path
-that throws keeps no input from being recorded, and an FMI update never rejects (a throw is
-the source's error). Before, a throw left `navigation.underKeel.state` and the notification at
-their last values, possibly `normal`. A throw while the index found at start is handed over (the
-monitor, the living chart, the WFS box) leaves the engine `off` with the reason "chart index
-failed: …"; before, it was an unhandled rejection, which ends a Node server. Hysteresis and the
-escape search take a failed tick as published: hysteresis as an `unknown` gap, so a higher state
-on the next scored tick passes at once, and the escape search as idle, so its heading is cleared
-and a queued search dropped.
+(evaluation, hysteresis, mooring zones, the chart box's reason) publishes `unknown` with the reason
+"internal error: <message>", the notification as `alert` or as the warning before it (above), and
+`app.error` once per distinct message; the 1 Hz interval keeps running. The state values and the
+notification are sent first; the integrity and grounding notifications, the envelope and its `rev`,
+the escape search, the plugin status and the after-tick watchers (pilotage) follow, each under its
+own guard, so display or advisory code cannot hold an alarm back. A watcher of a Signal K path that
+throws keeps no input from being recorded, and an FMI update never rejects (a throw is the source's
+error). Before, a throw left `navigation.underKeel.state` and the notification at their last
+values, possibly `normal`. A throw while the index found at start is handed over (the monitor, the
+living chart, the WFS box) leaves the engine `off` with the reason "chart index failed: …"; before,
+it was an unhandled rejection, which ends a Node server. Hysteresis and the escape search take a
+failed tick as published: hysteresis as an `unknown` gap, so a higher state on the next scored tick
+passes at once, and the escape search as idle, so its heading is cleared and a queued search
+dropped.
 
 **Decision (clock, 2026-12-07, invariants 3 and 5).** Two clocks, `Clock.now` (wall) and
 `Clock.monotonic` (`foundation/time.ts`):

@@ -30,6 +30,11 @@ All notable changes to signalk-underkeel are documented here.
   now: the berth button's, or a region of your own. A passage acknowledged before sounds again, and
   its `acks.json` in the plugin data directory is not read and can be deleted.
 
+### Fixed
+
+- An alarm or warning no longer goes quiet when the position is lost. It sounds on, with the reason,
+  until the chart can be checked again. Before, the sound stopped 10 s after the GPS did.
+
 ## [0.18.0] - 2026-12-30
 
 ### Added

@@ -214,6 +214,72 @@ describe("tick publishing", () => {
     expect(heard("moored", null, 1)).toEqual(alarm);
   });
 
+  describe("when the look-ahead can no longer check the chart", () => {
+    const notice = (r: Rig) =>
+      lastValue(r.deltas, NOTIFICATION) as { state: string; method: string[]; message: string };
+    const lose = (r: Rig) => Array.from({ length: 12 }, () => r.tick());
+    const alarmed = (): Rig => {
+      const r = rig(false);
+      [21, 20, 19].forEach((s, i) => r.tick(approach(s, T0 + (i + 1) * 1000)));
+      expect(notice(r)).toMatchObject({ state: "alarm", method: ["visual", "sound"] });
+      return r;
+    };
+
+    test("an alarm sounds on while the position is lost, until a fix shows clear water", () => {
+      const r = alarmed();
+      lose(r);
+      expect(r.monitor.last).toMatchObject({ state: "unknown", reason: "position stale" });
+      expect(notice(r)).toMatchObject({
+        state: "alarm",
+        method: ["visual", "sound"],
+        message: expect.stringMatching(
+          /^UKC monitoring degraded: position stale; last alarm: shoal/
+        ) as string
+      });
+      const clear = navDelta(22.003, 60.0125, 0, T0);
+      const now = { updates: clear.updates.map((u) => ({ ...u, timestamp: undefined })) };
+      Array.from({ length: 6 }, () => r.tick({ ...clear, ...now }));
+      expect(notice(r)).toMatchObject({ state: "normal", method: [] });
+      lose(r);
+      expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+    });
+
+    test("a boat lying in its silent area stays silent", () => {
+      const r = rig(false);
+      const [x, y] = LAND;
+      const d = 0.0005;
+      const polygon: [number, number][] = [
+        [x - d, y - d],
+        [x + d, y - d],
+        [x + d, y + d],
+        [x - d, y + d]
+      ];
+      r.monitor.setZones([{ name: "home berth", polygon, holes: [] }]);
+      const nav = navDelta(x, y, 0, T0 + 1000);
+      const moored = [
+        ...(nav.updates[0]?.values ?? []),
+        { path: "navigation.state", value: "moored" }
+      ];
+      r.tick({ ...nav, updates: [{ values: moored }] } as never);
+      expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+      lose(r);
+      expect(r.monitor.last.state).toBe("unknown");
+      expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+    });
+
+    test("an alarm ends for a boat stopped in clear water whose GPS then sends no course", () => {
+      const r = alarmed();
+      const [lon, lat] = [22.003, 60.0125];
+      const fix = { path: "navigation.position", value: { latitude: lat, longitude: lon } };
+      Array.from({ length: 12 }, () => r.tick({ updates: [{ values: [fix] }] } as never));
+      expect(r.monitor.last).toMatchObject({
+        state: "unknown",
+        reason: "course or speed stale: only the current position is checked"
+      });
+      expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+    });
+  });
+
   test("each value's keep-alive counts from when that value was last sent", () => {
     const out: Partial<Delta>[] = [];
     const p = new ValuePublisher({ handleMessage: (_id, d) => out.push(d) }, "p");
@@ -500,12 +566,13 @@ describe("clock", () => {
 });
 
 describe("a tick that throws", () => {
-  test("publishes unknown with the reason and an alert, and the next tick runs", () => {
+  test("publishes unknown with the reason, ends no warning, and the next tick runs", () => {
     const r = rig(false);
     const errors: string[] = [];
     (r.monitor as unknown as { app: { error(m: string): void } }).app.error = (m) => errors.push(m);
     r.tick(approach(10, T0 + 1000));
-    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+    const before = r.monitor.last.state;
+    expect(["warn", "alarm"]).toContain(before);
     const vessel = r.monitor.vessel.bind(r.monitor);
     r.monitor.vessel = () => {
       throw new Error("boom");
@@ -514,7 +581,11 @@ describe("a tick that throws", () => {
     r.tick(approach(9, T0 + 2000));
     expect(r.monitor.last).toMatchObject({ state: "unknown", reason: "internal error: boom" });
     expect(lastValue(r.deltas, "navigation.underKeel.state")).toBe("unknown");
-    expect(lastValue(r.deltas, NOTIFICATION)).toMatchObject({ state: "alert" });
+    expect(lastValue(r.deltas, NOTIFICATION)).toMatchObject({
+      state: before,
+      method: ["visual", "sound"],
+      message: expect.stringContaining("internal error: boom") as string
+    });
     r.tick(approach(8, T0 + 3000));
     expect(errors).toEqual(["look-ahead failed: boom"]);
     r.monitor.vessel = vessel;

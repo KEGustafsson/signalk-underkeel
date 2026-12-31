@@ -413,7 +413,9 @@ seconds below 80 % of its threshold, so a footprint that touches a shoal edge no
 does not toggle the alarm. Only footprints inside the state's own window count for lowering:
 60 s for `alarm`, 120 s for `warn`. `unknown` and `off` apply at once: missing input is never
 held as an earlier state. The state before them is remembered, so when input returns it still
-takes 5 clear seconds to lower it, and a higher state is taken at once.
+takes 5 clear seconds to lower it, and a higher state is taken at once. A tick that checked nothing, as
+with the position lost, leaves the notification of a `warn` or `alarm` sounding, its own reason
+first, until a tick checks the chart again. An `alert` in a mooring zone stays silent.
 
 ### The approach, step by step
 

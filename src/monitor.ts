@@ -77,6 +77,8 @@ export class Monitor {
   private readonly notifier: ChangeNotifier;
   /** notifications.grounding is first written when the detector fires, never before. */
   private everGrounded = false;
+  /** The last tick that checked the chart, while that gave warn or alarm. */
+  private warned?: LookaheadResult;
   private readonly grounding?: GroundingDetector;
   zones: Zone[] = [];
   private readonly watchers: {
@@ -444,15 +446,19 @@ export class Monitor {
 
   /**
    * Publishes the look-ahead notification at once when its state, reason or
-   * hazard changes, and its countdown at most every NOTIFY_REFRESH_MS.
+   * hazard changes, and its countdown at most every NOTIFY_REFRESH_MS. A tick with no footprint
+   * checked nothing, as with the position lost, so it ends no warning.
    */
   notify(r: LookaheadResult): void {
+    if (r.footprints.length > 0) {
+      this.warned = r.state === "warn" || r.state === "alarm" ? r : undefined;
+    }
     const repeat = {
       key: notificationKey(r),
       refreshMs: NOTIFY_REFRESH_MS,
       now: this.clock.monotonic()
     };
-    this.notifier.send(PATHS.notification, notificationFor(r), repeat);
+    this.notifier.send(PATHS.notification, notificationFor(r, this.warned), repeat);
   }
 
   /** `notifications.grounding` from the optional detector (safety invariant 7). */

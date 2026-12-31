@@ -38,10 +38,11 @@ under-keel clearance (UKC) falls below zero, written P(UKC < 0), and sets a stat
 | `off`     | no chart index, or the plugin is stopped                                                      | `alert`, or `normal` when stopped  |
 
 The percentages and times in the table are the Balanced warning style; Early and Late use other
-values (Settings), and an expert value overrides its own. A state rises after 2 s at
-its level and falls after 5 s below 80 % of its threshold, so a footprint grazing a shoal edge does
-not toggle the alarm. Every notification carries the reason and the terms behind the number: the
-deciding depth, its uncertainty, the water level and waves.
+values (Settings), and an expert value overrides its own. A state rises after 2 s at its level and
+falls after 5 s below 80 % of its threshold, so a footprint grazing a shoal edge does not toggle
+the alarm. A `warn` or `alarm` sounds on while the position is lost, until the chart can be checked
+again. Every notification carries the reason and the terms behind the number: the deciding depth,
+its uncertainty, the water level and waves.
 
 Besides the look-ahead the plugin:
 
