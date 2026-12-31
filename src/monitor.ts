@@ -218,7 +218,6 @@ export class Monitor {
   private suppressed(r: LookaheadResult): LookaheadResult {
     return suppress(r, {
       zones: this.zones,
-      waterLevel: this.waterLevel(),
       thresholds: this.config.lookahead.thresholds,
       certainWithin: this.config.lookahead.certainWithin,
       moored: this.nav.state && this.nav.state.value === "moored",
@@ -388,6 +387,7 @@ export class Monitor {
       // Hysteresis and the escape search take the tick as published: a gap, with no heading.
       evaluated = UNDECIDED;
       this.guarded("hysteresis", () => this.hysteresis.next(next));
+      this.guarded("mooring zones", () => this.published(next));
     }
     if (next.state !== this.last.state) {
       this.since = this.clock.now();

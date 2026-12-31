@@ -244,39 +244,65 @@ describe("tick publishing", () => {
       expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
     });
 
-    test("a boat lying in its silent area stays silent", () => {
-      const r = rig(false);
-      const [x, y] = LAND;
+    /** Ticks on the values given, by path; true when the notification sounds. */
+    const heard = (r: Rig, values: Record<string, unknown>): boolean => {
+      const said = Object.entries(values).map(([path, value]) => ({ path, value }));
+      r.tick({ updates: [{ values: said }] } as never);
+      return notice(r).method.includes("sound");
+    };
+    /** A boat, 3.2 m deep, moored on charted land in its silent area. */
+    const berthed = (waterLevel?: object): Rig => {
+      const r = rig(false, fixtureIndex(), undefined, waterLevel);
+      const [longitude, latitude] = LAND;
       const d = 0.0005;
       const polygon: [number, number][] = [
-        [x - d, y - d],
-        [x + d, y - d],
-        [x + d, y + d],
-        [x - d, y + d]
+        [longitude - d, latitude - d],
+        [longitude + d, latitude - d],
+        [longitude + d, latitude + d],
+        [longitude - d, latitude + d]
       ];
       r.monitor.setZones([{ name: "home berth", polygon, holes: [] }]);
-      const nav = navDelta(x, y, 0, T0 + 1000);
-      const moored = [
-        ...(nav.updates[0]?.values ?? []),
-        { path: "navigation.state", value: "moored" }
-      ];
-      r.tick({ ...nav, updates: [{ values: moored }] } as never);
-      expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+      const moored = {
+        "navigation.position": { latitude, longitude },
+        "navigation.state": "moored"
+      };
+      expect(heard(r, moored)).toBe(false);
+      return r;
+    };
+
+    test("a boat lying in its silent area stays silent", () => {
+      const r = berthed();
       lose(r);
       expect(r.monitor.last.state).toBe("unknown");
       expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
-      // What brings the alarm back does so without a position too. The boat draws 3.2 m.
-      const heard = (path: string, value: unknown) => {
-        r.tick({ updates: [{ values: [{ path, value }] }] } as never);
-        return notice(r).method.includes("sound");
-      };
-      expect(heard("environment.depth.belowTransducer", 3)).toBe(true);
-      expect(heard("environment.depth.belowTransducer", 4)).toBe(false);
-      expect(heard("navigation.state", "motoring")).toBe(true);
-      expect(heard("navigation.state", "moored")).toBe(false);
+      // What brings the alarm back does so without a position too.
+      expect(heard(r, { "environment.depth.belowTransducer": 3 })).toBe(true);
+      expect(heard(r, { "environment.depth.belowTransducer": 4 })).toBe(false);
+      expect(heard(r, { "navigation.state": "motoring" })).toBe(true);
+      expect(heard(r, { "navigation.state": "moored" })).toBe(false);
       r.monitor.setZones([]);
-      r.tick();
-      expect(notice(r)).toMatchObject({ state: "alarm", method: ["visual", "sound"] });
+      expect(heard(r, {})).toBe(true);
+    });
+
+    test("a falling tide makes no shallow sounding pass for enough water", () => {
+      const r = berthed({ source: "signalk-tide" });
+      const depth = { "environment.depth.belowTransducer": 3 };
+      const [longitude, latitude] = LAND;
+      const fix = { "navigation.position": { latitude, longitude } };
+      expect(heard(r, { "environment.tide.heightNow": 1, ...depth, ...fix })).toBe(true);
+      lose(r);
+      expect(heard(r, { "environment.tide.heightNow": 0, ...depth })).toBe(true);
+    });
+
+    test("a deleted area brings the alarm back while each tick fails, too", () => {
+      const r = berthed();
+      r.monitor.vessel = () => {
+        throw new Error("boom");
+      };
+      expect(heard(r, {})).toBe(false);
+      r.monitor.setZones([]);
+      expect(heard(r, {})).toBe(true);
+      expect(r.monitor.last).toMatchObject({ state: "unknown", reason: "internal error: boom" });
     });
 
     test("an alarm ends for a boat stopped short of the shoal whose GPS then sends no course", () => {

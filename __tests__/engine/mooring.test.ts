@@ -29,6 +29,8 @@ function fp(t: number, ring: LonLat[], risk: number, mean = 1): FootprintResult 
   };
 }
 
+const LEVEL = { h: 0.2, sigma: 0.05, source: "manual" };
+
 function result(state: LookaheadResult["state"], fps: FootprintResult[]): LookaheadResult {
   return {
     state,
@@ -40,7 +42,8 @@ function result(state: LookaheadResult["state"], fps: FootprintResult[]): Lookah
     escapeHeading: 0.3,
     horizon: 60,
     footprints: fps,
-    threshold: 2.5
+    threshold: 2.5,
+    waterLevel: LEVEL
   };
 }
 
@@ -56,12 +59,9 @@ const WARN = result("warn", [
   fp(60, box(22.02, 60.002, 22.0202, 60.0021), 0)
 ]);
 
-const LEVEL = { h: 0.2, sigma: 0.05, source: "manual" };
-
 function ctx(over: Partial<SuppressionContext> = {}): SuppressionContext {
   return {
     zones: [berth(HOME)],
-    waterLevel: LEVEL,
     thresholds: DEFAULT_LOOKAHEAD.thresholds,
     certainWithin: DEFAULT_LOOKAHEAD.certainWithin,
     moored: undefined,

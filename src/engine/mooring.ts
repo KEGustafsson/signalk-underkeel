@@ -1,7 +1,6 @@
 import { append } from "../foundation/arrays";
 import type { LonLat } from "../foundation/geo";
 import { reaches } from "../foundation/stats";
-import type { WaterLevel } from "../model/uncertainty";
 import type { FootprintResult, LookaheadResult, Thresholds } from "./lookahead";
 
 /**
@@ -21,7 +20,6 @@ export interface Zone {
 
 export interface SuppressionContext {
   zones: readonly Zone[];
-  waterLevel: WaterLevel;
   thresholds: Thresholds;
   certainWithin: number;
   /**
@@ -188,9 +186,12 @@ function positionCapped(result: LookaheadResult): boolean {
   return result.capped === true;
 }
 
-/** Whether the echo sounder shows less water than the draft, the waves and the margin take. */
-const tooShallow = (result: LookaheadResult, { depth, waterLevel }: SuppressionContext): boolean =>
-  depth < (result.threshold ?? Infinity) + waterLevel.h;
+/**
+ * Whether the echo sounder shows less water than the draft, the waves and the margin take: the
+ * threshold is that need less the level the same tick was scored at.
+ */
+const tooShallow = ({ threshold, waterLevel }: LookaheadResult, depth: number): boolean =>
+  depth < (threshold ?? Infinity) + (waterLevel?.h ?? Infinity);
 
 const lowered = (r: LookaheadResult, why: string): LookaheadResult => ({
   ...r,
@@ -203,7 +204,7 @@ export function suppress(result: LookaheadResult, ctx: SuppressionContext): Look
   if ((result.state !== "warn" && result.state !== "alarm") || positionCapped(result)) {
     return result;
   }
-  if (ctx.moored === false || tooShallow(result, ctx)) {
+  if (ctx.moored === false || tooShallow(result, ctx.depth)) {
     return result;
   }
   const rings = result.footprints.filter((f) => risky(f, ctx)).map((f) => f.ring);
