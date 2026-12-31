@@ -367,12 +367,13 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
   lies there. While it does, **This is my berth: silence it here** in the under-keel details marks
   an area around the boat (20 m past the hull): inside it `warn` and `alarm` are published as
   `alert`, seen but not heard, with the zone named. Any region drawn on the plotter can be such an
-  area: choose it under **Silent areas while moored** in the setup page, where one is dropped too.
-  Keep an area to the berth, since real shoals in it are silent as well. `navigation.state` has to
-  be `moored`, as [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate) sets it;
-  where nothing sets it, a zone covers no charted land and no water too shallow for the keel. The
-  alarm sounds again when the state is anything else, when some of the risk is outside the area,
-  and when an echo sounder shows less water than the boat needs.
+  area: choose it under **Silent areas while moored** in the setup page. To drop one, untick it
+  there or delete it on the plotter. Keep an area to the berth, since real shoals in it are silent
+  as well. `navigation.state` has to be `moored`, as
+  [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate) sets it; where nothing
+  sets it, a zone covers no charted land and no water too shallow for the keel. The alarm sounds
+  again when the state is anything else, when some of the risk is outside the area, and when an
+  echo sounder shows less water than the boat needs.
 - **Living chart** (off by default). Depth readings that pass a quality gate (good fix, HDOP
   under 2, a real water level) are reduced to chart datum per ~76 m cell. After five
   readings on two passes 10 minutes apart put a cell more than 2σ shallower than charted, the

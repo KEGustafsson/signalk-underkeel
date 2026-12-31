@@ -198,18 +198,14 @@
   }
 
   /**
-   * The areas to choose from, the nearest first: each region drawn, and each chosen one drawn no
-   * more, so it can be dropped. One far from the boat is not `listed` at once unless it is chosen.
+   * The regions drawn, to choose from, the nearest first. One far from the boat is not `listed` at
+   * once unless it is chosen.
    */
   function areas(regions, position, chosen) {
     const ids = chosen || [];
-    const gone = ids.filter(function (id) {
-      return !regions[id];
-    });
     return Object.keys(regions)
-      .concat(gone)
       .map(function (id) {
-        const region = regions[id] || { name: "An area no longer drawn" };
+        const region = regions[id] || {};
         const km = position ? distanceKm(region, position) : Infinity;
         const on = ids.includes(id);
         return { id: id, name: String(region.name || id), where: away(km), km: km, on: on, listed: on || !position || km <= NEAR_KM };

@@ -530,7 +530,8 @@ function silentAreas() {
   const shown = s.allAreas ? all : all.filter((a) => a.listed);
   const toggle = (a) => {
     const onchange = (e) => {
-      const others = chosenAreas().filter((id) => id !== a.id);
+      // One deleted on the chart is dropped with the next choice.
+      const others = chosenAreas().filter((id) => id !== a.id && id in s.areas.regions);
       edit("mooringZones", e.target.checked ? [...others, a.id] : others, false);
     };
     return h("label", {}, h("span", {}, a.name, h("small", {}, a.where)), h("input", { type: "checkbox", checked: a.on, onchange }));

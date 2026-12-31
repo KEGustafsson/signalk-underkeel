@@ -212,13 +212,8 @@ describe("silent areas", () => {
     ]);
   });
 
-  test("a chosen area that is drawn no more is listed, so it can be dropped", () => {
-    expect(M.areas(regions, BOAT, ["lost"]).at(-1)).toMatchObject({
-      id: "lost",
-      name: "An area no longer drawn",
-      on: true,
-      listed: true
-    });
+  test("a chosen area that was deleted on the chart is not listed", () => {
+    expect(shown(["lost"])).toEqual(shown([]));
   });
 
   test("a region of several polygons is where any of them is; one with no shape is far", () => {
