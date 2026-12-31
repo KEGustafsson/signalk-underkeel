@@ -2,7 +2,7 @@ import { append } from "../foundation/arrays";
 import type { LonLat } from "../foundation/geo";
 import { reaches } from "../foundation/stats";
 import type { WaterLevel } from "../model/uncertainty";
-import type { LookaheadResult, Thresholds } from "./lookahead";
+import type { FootprintResult, LookaheadResult, Thresholds } from "./lookahead";
 
 /**
  * Mooring zones (plan §4.8, §4.12): the areas the skipper chose. Inside one, warn and alarm are
@@ -49,14 +49,13 @@ export function inside(p: LonLat, ring: readonly LonLat[]): boolean {
   return c;
 }
 
-/** The rings of every footprint at or above the alert level, the ones that set the state. */
-function riskyRings(result: LookaheadResult, th: Thresholds): LonLat[][] {
-  return result.footprints.filter((f) => risky(f, th)).map((f) => f.ring);
-}
+/** Whether the mean UKC there is negative within `certainWithin`, which alarms whatever P is. */
+const certain = (f: FootprintResult, { certainWithin }: SuppressionContext): boolean =>
+  f.t <= certainWithin && f.mean !== null && f.mean < 0;
 
-function risky(f: LookaheadResult["footprints"][number], th: Thresholds): boolean {
-  return reaches(f.risk, th.alert) || f.uncovered;
-}
+/** Whether the footprint can set the state: at the alert level or above, uncovered or certain. */
+const risky = (f: FootprintResult, ctx: SuppressionContext): boolean =>
+  reaches(f.risk, ctx.thresholds.alert) || f.uncovered || certain(f, ctx);
 
 function orient(p: LonLat, q: LonLat, r: LonLat): number {
   return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
@@ -178,10 +177,6 @@ function within(rings: LonLat[][], polygon: readonly LonLat[]): boolean {
   return rings.length > 0 && rings.every((ring) => ringWithin(ring, polygon));
 }
 
-function certain(result: LookaheadResult, certainWithin: number): boolean {
-  return result.footprints.some((f) => f.t <= certainWithin && f.mean !== null && f.mean < 0);
-}
-
 /**
  * A tick whose position buffer is capped: its footprints understate where
  * the vessel can be, so the rings a zone is tested on do too, and plan §4.8
@@ -211,13 +206,13 @@ export function suppress(result: LookaheadResult, ctx: SuppressionContext): Look
   if (ctx.moored === false || tooShallow(result, ctx)) {
     return result;
   }
-  const rings = riskyRings(result, ctx.thresholds);
+  const rings = result.footprints.filter((f) => risky(f, ctx)).map((f) => f.ring);
   const zone = ctx.zones.find((z) => inZone(rings, z));
   if (!zone) {
     return result;
   }
   const within = `in mooring zone ${zone.name}`;
-  if (!certain(result, ctx.certainWithin)) {
+  if (!result.footprints.some((f) => certain(f, ctx))) {
     return lowered(result, within);
   }
   // The skipper marked the place and `navigation.state` says the boat is moored there: neither

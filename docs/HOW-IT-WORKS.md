@@ -408,14 +408,14 @@ when it rests on less than full input:
 - course or speed stale: `unknown` ("only the current position is checked");
 - water level is a fallback: `alert` with the fallback's reason.
 
-A state is raised after 2 consecutive seconds at its level and lowered after 5 consecutive
-seconds below 80 % of its threshold, so a footprint that touches a shoal edge now and then
-does not toggle the alarm. Only footprints inside the state's own window count for lowering:
-60 s for `alarm`, 120 s for `warn`. `unknown` and `off` apply at once: missing input is never
-held as an earlier state. The state before them is remembered, so when input returns it still
-takes 5 clear seconds to lower it, and a higher state is taken at once. A tick that checked nothing, as
-with the position lost, leaves the notification of a `warn` or `alarm` sounding, its own reason
-first, until a tick checks the chart again. An `alert` in a mooring zone stays silent.
+A state is raised after 2 consecutive seconds at its level and lowered after 5 consecutive seconds
+below 80 % of its threshold, so a footprint that touches a shoal edge now and then does not toggle
+the alarm. Only footprints inside the state's own window count for lowering: 60 s for `alarm`, 120
+s for `warn`. `unknown` and `off` apply at once: missing input is never held as an earlier state.
+The state before them is remembered, so when input returns it still takes 5 clear seconds to lower
+it, and a higher state is taken at once. A tick that checked nothing, as with the position lost,
+leaves the notification of a `warn` or `alarm` sounding, its own reason first, until a tick checks
+the chart again. An `alert` in a mooring zone stays silent while the zone counts (below).
 
 ### The approach, step by step
 
@@ -546,8 +546,8 @@ are published as `alert` with its name, never as `normal`, while all of these ho
 - the position uncertainty does not outgrow the 500 m buffer (above).
 
 Where nothing sets `navigation.state`, a zone covers a likely shoal, but no charted land and no
-negative mean UKC within 30 s. The reason says whether the depth is measured. The regions are read
-every minute.
+negative mean UKC within 30 s. Over charted land or water too shallow for the keel, the reason says
+whether the depth is measured. The regions are read every minute.
 
 ### Grounding detector
 

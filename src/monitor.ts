@@ -77,7 +77,9 @@ export class Monitor {
   private readonly notifier: ChangeNotifier;
   /** notifications.grounding is first written when the detector fires, never before. */
   private everGrounded = false;
-  /** The last tick that checked the chart, while that gave warn or alarm. */
+  /** The last tick that checked the chart, before the mooring zones acted on it. */
+  private checked?: LookaheadResult;
+  /** The warn or alarm that stands: this tick's, or that of `checked` when this one checked nothing. */
   private warned?: LookaheadResult;
   private readonly grounding?: GroundingDetector;
   zones: Zone[] = [];
@@ -224,6 +226,18 @@ export class Monitor {
     });
   }
 
+  /**
+   * What to publish for `r`. A tick with no footprint checked nothing, as with the position lost,
+   * so it ends no warning; the zones go on acting on the one before it.
+   */
+  private published(r: LookaheadResult): LookaheadResult {
+    const checked = r.footprints.length > 0;
+    this.checked = checked ? r : this.checked;
+    const last = this.checked && this.suppressed(this.checked);
+    this.warned = last?.state === "warn" || last?.state === "alarm" ? last : undefined;
+    return checked && last ? last : r;
+  }
+
   /** Also subscribes `paths` and hands their values to `fn`, before or after start(). */
   watch(paths: readonly string[], fn: (path: string, value: unknown, at: number) => void): void {
     this.watchers.push({ paths: new Set(paths), fn });
@@ -366,7 +380,7 @@ export class Monitor {
         evaluated = { state: raw.state, escapable };
         // Hysteresis publishes this tick's heading, never a held one; headingFor gives null when
         // the tick is not escapable.
-        return this.suppressed(withBoxReason(held, this.chartBox?.()));
+        return this.published(withBoxReason(held, this.chartBox?.()));
       },
       () => (failed = true)
     );
@@ -446,15 +460,11 @@ export class Monitor {
 
   /**
    * Publishes the look-ahead notification at once when its state, reason or
-   * hazard changes, and its countdown at most every NOTIFY_REFRESH_MS. A tick with no footprint
-   * checked nothing, as with the position lost, so it ends no warning.
+   * hazard changes, and its countdown at most every NOTIFY_REFRESH_MS.
    */
   notify(r: LookaheadResult): void {
-    if (r.footprints.length > 0) {
-      this.warned = r.state === "warn" || r.state === "alarm" ? r : undefined;
-    }
     const repeat = {
-      key: notificationKey(r),
+      key: notificationKey(r, this.warned),
       refreshMs: NOTIFY_REFRESH_MS,
       now: this.clock.monotonic()
     };

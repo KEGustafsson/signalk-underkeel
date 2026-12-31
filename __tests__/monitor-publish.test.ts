@@ -265,6 +265,18 @@ describe("tick publishing", () => {
       lose(r);
       expect(r.monitor.last.state).toBe("unknown");
       expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+      // What brings the alarm back does so without a position too. The boat draws 3.2 m.
+      const heard = (path: string, value: unknown) => {
+        r.tick({ updates: [{ values: [{ path, value }] }] } as never);
+        return notice(r).method.includes("sound");
+      };
+      expect(heard("environment.depth.belowTransducer", 3)).toBe(true);
+      expect(heard("environment.depth.belowTransducer", 4)).toBe(false);
+      expect(heard("navigation.state", "motoring")).toBe(true);
+      expect(heard("navigation.state", "moored")).toBe(false);
+      r.monitor.setZones([]);
+      r.tick();
+      expect(notice(r)).toMatchObject({ state: "alarm", method: ["visual", "sound"] });
     });
 
     test("an alarm ends for a boat stopped short of the shoal whose GPS then sends no course", () => {

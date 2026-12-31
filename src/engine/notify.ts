@@ -91,10 +91,10 @@ export function notificationFor(
  * to shoal and the terms in the message change every tick and are sent
  * at most every NOTIFY_REFRESH_MS while these hold.
  */
-export function notificationKey(result: LookaheadResult): string {
+export function notificationKey(result: LookaheadResult, before?: LookaheadResult): string {
   const hazard = result.worst?.explanation.hazard;
   return [
-    notificationState(result.state),
+    notificationState((before ?? result).state),
     result.state,
     result.reason.replace(/\d+(\.\d+)?/g, "#"),
     hazard ? `${hazard.class} ${hazard.lnam ?? ""}` : ""

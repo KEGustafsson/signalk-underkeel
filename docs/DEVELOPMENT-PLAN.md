@@ -1630,8 +1630,9 @@ notification of the `warn` or `alarm` the last checked tick published, state and
 own reason first. `navigation.underKeel.state` is `unknown` as before. Without this the sound
 stopped 10 s after the GPS did, with the boat still heading for the shoal. The next checked tick
 that gives less ends it, also one without course or speed, which checks the place the boat lies at:
-a boat that stopped, and whose GPS then sends no course, is not left with an alarm. An `alert` in a
-mooring zone (§4.12) stays an `alert`.
+a boat that stopped, and whose GPS then sends no course, is not left with an alarm. The mooring
+zones (§4.12) go on acting on that last checked tick: a silent `alert` stays one until the echo
+sounder, `navigation.state` or the loss of the zone brings the alarm back.
 
 **Decision (tick containment, 2026-12-07, invariant 3).** A throw while a tick decides its state
 (evaluation, hysteresis, mooring zones, the chart box's reason) publishes `unknown` with the reason

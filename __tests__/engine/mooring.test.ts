@@ -211,6 +211,15 @@ describe("mooring zones", () => {
     });
   });
 
+  test("a grounding certain outside the zone keeps the alarm, however high the alert level", () => {
+    const ashore = fp(0, box(22.001, 60.002, 22.0012, 60.0021), 1, -Infinity);
+    const outside = fp(20, box(22.02, 60, 22.021, 60.001), 0.54, -0.1);
+    const thresholds = { alert: 0.8, warn: 0.9, alarm: 0.95 };
+    const state = (...fps: FootprintResult[]) =>
+      suppress(result("alarm", fps), ctx({ moored: true, thresholds })).state;
+    expect([state(ashore), state(ashore, outside)]).toEqual(["alert", "alarm"]);
+  });
+
   test("a footprint touching a hole cut out of a mooring zone is outside the zone", () => {
     // The risky footprint is box(22.004, 60.002, 22.0042, 60.0021).
     const state = (hole: LonLat[]) => suppress(WARN, ctx({ zones: [berth(HOME, [hole])] })).state;
