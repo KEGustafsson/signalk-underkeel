@@ -193,13 +193,14 @@ const drawnSigma = (f: ChartFeature): number | undefined =>
  * Whether a feature containing the whole tile gives every child all `f`
  * would: a depth no deeper, placed the same way (`chartPosition`), and when
  * drawn a σ no narrower. A sounding inside a shallower drawn area still
- * sets the depth its survey places, and spreads by the survey's σ.
+ * sets the depth its survey places, and spreads by the survey's σ. An area of
+ * assumed depth stands for no other: in a leaf it may give way (`asStated`).
  */
 function dominated(f: DepthFeature, full: Hit[]): boolean {
   const sigma = f.topoSigma;
   return full.some(({ item: { f: g } }) => {
     const d = depthOf(g);
-    if (d === undefined || d > f.depth) {
+    if (d === undefined || d > f.depth || (g.role === "depth" && g.assumed)) {
       return false;
     }
     const s = drawnSigma(g);

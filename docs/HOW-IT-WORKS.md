@@ -181,10 +181,11 @@ area exists.
 
 The 0 m of an object without a charted depth is the plugin's own assumption. Where the chart
 states a depth made for ships, that one counts instead: a pipeline across a dredged channel gives
-way to the dredged depth and marks the water there `DEPTH_UNKNOWN`. Such water is never clear: a
-route over it is `unverified`, and the look-ahead says "obstruction ahead, depth not charted". This
-holds for lines and areas on official charts; a rock or wreck charted as a point stays at 0 m, as a
-boat can go round it.
+way to the channel's dredged depth and marks the water there `DEPTH_UNKNOWN`. Such water is never
+clear: a route over it is at best `unverified`, and the look-ahead at best gives the notice
+"obstruction ahead, depth not charted". This holds for a line or an area that an official chart says
+is always under water, over dredged water of the same chart. Anything else stays at 0 m, a rock or
+wreck charted as a point too, as a boat can go round it.
 
 An S-101 cell is read as the same objects: each feature type under the S-57 object the IHO's
 S-101 feature catalogue names for it, such as `DepthArea` as `DEPARE` and `FoulGround` as
@@ -218,7 +219,7 @@ flowchart TD
   it by its survey's position uncertainty like a depth area (section 5). One in unassessed
   water, which spreads nothing, is burned into a disc of radius 2 × σP of the unassessed survey,
   1 km. Land and shoreline charted as a point, such as a boat hoist or a dock, is placed by the
-  chart's drawing like a shore (below).
+  chart's drawing like a shore (below), where the chart states how accurate that is.
 - Each tile also keeps what it spreads by its chart position: its survey's σP with the
   shallowest depth the survey places (soundings and point dangers), and the σ of the chart's
   drawing with the shallowest depth it places (land, shoreline and depth areas). The drawing
@@ -414,7 +415,7 @@ The rows are checked top to bottom; the first match wins. A clean `normal` is th
 when it rests on less than full input:
 
 - course or speed stale: `unknown` ("only the current position is checked");
-- something of unknown depth across a dredged channel (`DEPTH_UNKNOWN`, section 3): `alert` with the
+- something of unknown depth across a dredged channel (`DEPTH_UNKNOWN`, section 4): `alert` with the
   reason.
 - water level is a fallback: `alert` with the fallback's reason.
 
@@ -1029,7 +1030,7 @@ that. Setup opened from the panel keeps the panel's scheme.
   coverage or a fallback water level. Each gives `unknown`, `off`, `warn` or `alert` with a
   reason.
 - It never marks a route leg `ok` when the corridor lacks coverage or survey quality, or when
-  something of unknown depth crosses it in a dredged channel; such legs are `unverified`.
+  something of unknown depth crosses it in a dredged channel; such legs are at best `unverified`.
 - It never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`; look-ahead warnings
   use `notifications.navigation.underKeel`.

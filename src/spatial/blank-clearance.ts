@@ -1,7 +1,7 @@
 import type { Rect, XY } from "../foundation/geo";
 import { expandRect, groundToMercator, maxAbsLat } from "../foundation/geo";
 import type { Geom } from "../foundation/geometry";
-import { geomBounds, geomRectDistance } from "../foundation/geometry";
+import { geomBounds, geomRectDistance, pointInPolygon } from "../foundation/geometry";
 import { isAdvisorySource } from "../ingest/advisory";
 import type { CellInfo } from "../ingest/cells";
 import { compilationSigma } from "../ingest/cells";
@@ -23,12 +23,10 @@ import { RuleIndex } from "./rules";
  * from there without the cell it gave way to; each build marks anew.
  */
 
-/** The most one cell's drawing is taken to be off another's, ground metres. */
-const MAX_OFFSET_M = 100;
-/** The least, for objects both cells draw in one place: their points differ by rounding. */
-const MIN_OFFSET_M = 1;
-/** Ground metres between the points an object is looked at, about a leaf tile. */
-const SAMPLE_M = 20;
+/** The least and the most one cell's drawing is taken to be off another's, ground metres. */
+const OFFSET_M = { min: 5, max: 100 } as const;
+/** Points an object is looked at per offset: no part of it is over 1.25 steps from one. */
+const STEPS = 5;
 
 const OVERHEAD = new Set<string>(OVERHEAD_CLASSES);
 
@@ -36,31 +34,43 @@ const OVERHEAD = new Set<string>(OVERHEAD_CLASSES);
 const rank = (c: CellInfo | undefined): number =>
   isAdvisorySource(c?.source) ? 0 : (c?.band ?? 0);
 
-/** 1 mm at the cell's compilation scale, within the bounds above. */
+/** 1 mm at the cell's compilation scale, within `OFFSET_M`. */
 const offsetOf = (c: CellInfo | undefined): number =>
-  Math.min(MAX_OFFSET_M, Math.max(MIN_OFFSET_M, 2 * compilationSigma(c?.compilationScale ?? 0)));
+  Math.min(OFFSET_M.max, Math.max(OFFSET_M.min, 2 * compilationSigma(c?.compilationScale ?? 0)));
 
-const pathsOf = (geom: Geom): readonly (readonly XY[])[] => {
+/** The points of `geom`, `step` apart: along its lines and outlines, and over its areas. */
+function* pointsOf(geom: Geom, step: number): Generator<XY> {
   if (geom.type === "point") {
-    return [[geom.p]];
+    yield geom.p;
+    return;
   }
-  return geom.type === "line"
-    ? [geom.coords]
-    : geom.polygons.flatMap((p) => [p.outer, ...p.holes].map((r) => [...r, r[0] as XY]));
-};
+  if (geom.type === "line") {
+    yield* along(geom.coords, step);
+    return;
+  }
+  for (const poly of geom.polygons) {
+    for (const ring of [poly.outer, ...poly.holes]) {
+      yield* along([...ring, ring[0] as XY], step);
+    }
+    const b = geomBounds({ type: "polygon", polygons: [poly] });
+    for (let y = b.minY + step / 2; y < b.maxY; y += step) {
+      for (let x = b.minX + step / 2; x < b.maxX; x += step) {
+        if (pointInPolygon([x, y], poly)) {
+          yield [x, y];
+        }
+      }
+    }
+  }
+}
 
-/** The points along `geom`'s lines and outlines, at most `step` apart. */
-function pointsAlong(geom: Geom, step: number): XY[] {
-  return pathsOf(geom).flatMap((path) =>
-    path.flatMap((b, i): XY[] => {
-      const a = path[i - 1] ?? b;
-      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
-      return Array.from({ length: n }, (_, k): XY => {
-        const t = (k + 1) / n;
-        return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-      });
-    })
-  );
+function* along(path: readonly XY[], step: number): Generator<XY> {
+  for (const [i, b] of path.entries()) {
+    const a = path[i - 1] ?? b;
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let k = 1; k <= n; k++) {
+      yield [a[0] + (k / n) * (b[0] - a[0]), a[1] + (k / n) * (b[1] - a[1])];
+    }
+  }
 }
 
 /** The index's rules: the overhead objects held across their water, and the blanks that give way marked. */
@@ -85,15 +95,19 @@ export function blanksGivenWay(
     const finer = overhead
       .near(expandRect(bounds, offset))
       .filter((g) => g.objectClass === f.objectClass && rank(cells[g.cellRef]) > rank(cell));
-    if (finer.length === 0) {
-      return false;
+    const step = offset / STEPS;
+    const near = offset - 1.25 * step;
+    let wet = false;
+    for (const p of finer.length === 0 ? [] : pointsOf(f.geom, step)) {
+      if (inWater(store, p)) {
+        const at: Rect = { minX: p[0], minY: p[1], maxX: p[0], maxY: p[1] };
+        if (!finer.some((g) => geomRectDistance(g.geom, at, near) <= near)) {
+          return false;
+        }
+        wet = true;
+      }
     }
-    const wet = pointsAlong(f.geom, SAMPLE_M * metre).filter((p) => inWater(store, p));
-    const at = ([x, y]: XY): Rect => ({ minX: x, minY: y, maxX: x, maxY: y });
-    return (
-      wet.length > 0 &&
-      wet.every((p) => finer.some((g) => geomRectDistance(g.geom, at(p), offset) <= offset))
-    );
+    return wet;
   };
   return rules.map((f) => {
     if (!OVERHEAD.has(f.objectClass)) {

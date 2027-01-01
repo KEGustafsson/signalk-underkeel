@@ -77,11 +77,11 @@ describe("a blank clearance on a small-scale chart", () => {
 
   test("gives way within 1 mm of its own drawing, and no further", () => {
     const near = (m: number) => [bridge(SMALL), bridge(HARBOUR, 49.9, across(m))];
-    expect(gaveWay(near(80))).toBe(true);
+    expect(gaveWay(near(60))).toBe(true);
     expect(gaveWay(near(110))).toBe(false);
     // A 1:20 000 chart is drawn to 20 m.
     const finer = [info("US4RIVER", 4, 20_000), CELLS[1] as CellInfo];
-    expect(gaveWay(near(15), finer)).toBe(true);
+    expect(gaveWay(near(12), finer)).toBe(true);
     expect(gaveWay(near(30), finer)).toBe(false);
     // However small the scale, another bridge 200 m off is not the same one.
     expect(gaveWay(near(200), [info("US2RIVER", 2, 1_000_000), CELLS[1] as CellInfo])).toBe(false);
@@ -92,6 +92,40 @@ describe("a blank clearance on a small-scale chart", () => {
     // Two harbour cells each with their half draw all of it.
     const halves = [across(0, 22.039, 22.045), across(0, 22.045, 22.051)];
     expect(gaveWay([bridge(SMALL), ...halves.map((g) => bridge(HARBOUR, 49.9, g))])).toBe(true);
+  });
+
+  test("stays where the harbour chart leaves the middle of a wide one open", () => {
+    const lat = (m: number) => 60.02 + m / M_PER_DEG_LAT;
+    const corners: LonLat[] = [
+      [22.039, lat(-150)],
+      [22.051, lat(-150)],
+      [22.051, lat(150)],
+      [22.039, lat(150)]
+    ];
+    const wide: Geom = { type: "polygon", polygons: [{ outer: corners.map(merc), holes: [] }] };
+    // A line along each side and one down each end: all of its outline, none of its inside.
+    const end = (lon: number): Geom => ({
+      type: "line",
+      coords: [merc([lon, lat(-150)]), merc([lon, lat(150)])]
+    });
+    const outline = [across(-150), across(150), end(22.039), end(22.051)];
+    const edges = outline.map((g) => bridge(HARBOUR, 49.9, g));
+    expect(gaveWay([bridge(SMALL, undefined, wide), ...edges])).toBe(false);
+    expect(gaveWay([bridge(SMALL, undefined, wide), bridge(HARBOUR, 49.9, wide)])).toBe(true);
+  });
+
+  test("stays where the harbour chart's bridge leaves its line, however short the way", () => {
+    const cells = [info("US4RIVER", 4, 5000), CELLS[1] as CellInfo];
+    const [a, b] = [22.039, 22.051].map((lon) => merc([lon, 60.02])) as [XY, XY];
+    const mid = (a[0] + b[0]) / 2;
+    // The same line but for a detour of `m` metres, off it and back within 18 m; 2 Mercator m each.
+    const detour = (m: number): Geom => ({
+      type: "line",
+      coords: [a, [mid - 18, a[1]], [mid, a[1] + 2 * m], [mid + 18, a[1]], b]
+    });
+    const beside = (m: number) => [bridge(SMALL), bridge(HARBOUR, 49.9, detour(m))];
+    expect(gaveWay(beside(3), cells)).toBe(true);
+    expect(gaveWay(beside(40), cells)).toBe(false);
   });
 
   test("stays beside another kind of object, and beside one no more detailed chart draws", () => {

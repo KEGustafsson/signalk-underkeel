@@ -156,7 +156,8 @@ function chartsState(s: PluginState, facts: SetupFacts): SetupCheck {
       text: "Charts: choose the charts provider"
     };
   }
-  const reason = publicReason(s.load?.reason) ?? "no chart index loaded";
+  const reason =
+    publicReason(s.load?.reason) ?? overlayNote(chartCells(s)) ?? "no chart index loaded";
   return { id: "charts", level: "warn", text: `Charts: ${reason}` };
 }
 

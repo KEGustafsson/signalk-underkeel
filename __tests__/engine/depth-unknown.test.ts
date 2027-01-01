@@ -57,6 +57,10 @@ interface Chart {
   source?: string;
   /** Poorly surveyed 0.3 m water from here east. */
   poorFrom?: number;
+  /** A charted depth in the middle of the channel, by the pipeline. */
+  sounding?: number;
+  /** North of this latitude the survey is zone A2. */
+  surveyEdge?: number;
 }
 
 function chart(c: Chart = {}) {
@@ -67,7 +71,20 @@ function chart(c: Chart = {}) {
   const layers: Record<string, GeoJsonFeature[]> = {
     DSID: [f(null, { DSID_DSNM: "US5DET01.000", UK_SOURCE: c.source })],
     M_COVR: [f(box(W, S, E, N), { CATCOV: 1 })],
-    M_QUAL: [f(box(W, S, bank, N), { CATZOC: 3 }), ...poor.map((g) => f(g, { CATZOC: 5 }))],
+    M_QUAL: [
+      f(box(W, S, bank, c.surveyEdge ?? N), { CATZOC: 3 }),
+      ...(c.surveyEdge === undefined ? [] : [f(box(W, c.surveyEdge, bank, N), { CATZOC: 2 })]),
+      ...poor.map((g) => f(g, { CATZOC: 5 }))
+    ],
+    SOUNDG:
+      c.sounding === undefined
+        ? []
+        : [
+            f(
+              { type: "Point", coordinates: [MIDDLE, PIPELINE_LAT + 0.0001] },
+              { DEPTH: c.sounding }
+            )
+          ],
     DEPARE: [
       f(box(W, S, WEST_EDGE, N), { DRVAL1: 5 }),
       f(box(EAST_EDGE, S, bank, N), { DRVAL1: 5 }),
@@ -115,16 +132,15 @@ const leg = (index: Index, draft: number, lon = MIDDLE) =>
 const BANK = 22.007;
 const KEEL = { draft: 2, length: 12, beam: 4 };
 
-/** The look-ahead at 3 m/s north from `lat`. */
-function ahead(index: Index, lat: number, lon = MIDDLE) {
-  const nav = {
-    position: { value: [lon, lat] as LonLat, at: NOW },
-    cog: { value: 0, at: NOW },
-    sog: { value: 3, at: NOW },
-    heading: { value: 0, at: NOW }
-  };
-  return evaluateLookahead(nav, ctx(KEEL), index, NOW);
-}
+/** North at 3 m/s from `lat`. */
+const nav = (lat: number, lon = MIDDLE) => ({
+  position: { value: [lon, lat] as LonLat, at: NOW },
+  cog: { value: 0, at: NOW },
+  sog: { value: 3, at: NOW },
+  heading: { value: 0, at: NOW }
+});
+const ahead = (index: Index, lat: number, lon = MIDDLE) =>
+  evaluateLookahead(nav(lat, lon), ctx(KEEL), index, NOW);
 
 describe("an obstruction of unknown depth across a dredged channel", () => {
   const pipeline = chart({ geometry: LINE });
@@ -142,12 +158,17 @@ describe("an obstruction of unknown depth across a dredged channel", () => {
     expect(over.risk).toBeLessThan(0.01);
   });
 
-  test("charted as an area does the same", () => {
+  test("charted as an area does the same, and hides no depth the chart states in it", () => {
     expect(leg(chart({ geometry: AREA }), 2)).toMatchObject({
       status: "unverified",
       charted: 8.6,
       flags: ["DREDGED", "DEPTH_UNKNOWN"]
     });
+    // A foul area over the whole chart, a sounding of 1 m in the channel, and a survey edge that
+    // splits the tiles: the area gives way, the sounding does not.
+    const foul = chart({ geometry: box(W, S, E, N), sounding: 1, surveyEdge: PIPELINE_LAT });
+    expect(leg(foul, 2)).toMatchObject({ status: "fail", charted: 1 });
+    expect(leg(foul, 2).flags).toContain("DEPTH_UNKNOWN");
   });
 
   test("is never ok, however little the boat draws, and fails on the dredged depth itself", () => {
@@ -190,6 +211,15 @@ describe("an obstruction of unknown depth across a dredged channel", () => {
       reason: "obstruction under the vessel, depth not charted"
     });
     expect(ahead(pipeline, 60.0095, BANK).state).toBe("alarm");
+  });
+
+  test("is never the way out: the escape heading turns away from it", () => {
+    const out = evaluateLookahead(nav(60.0085), { ...ctx(KEEL), escape: true }, pipeline, NOW);
+    expect(out.state).toBe("alert");
+    // Held, the course crosses the pipeline 167 m ahead; the heading given keeps south of it.
+    expect(out.escapeHeading).not.toBeNull();
+    const north = Math.cos(out.escapeHeading as number) * 3 * out.horizon;
+    expect(north).toBeLessThan(167);
   });
 
   test("lets no poorly surveyed shoal beyond the channel's own survey into it", () => {
