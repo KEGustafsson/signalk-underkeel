@@ -547,7 +547,8 @@ are published as `alert` with its name, never as `normal`, while all of these ho
 
 Where nothing sets `navigation.state`, a zone covers a likely shoal, but no charted land and no
 negative mean UKC within 30 s. Over charted land or water too shallow for the keel, the reason says
-whether the depth is measured. The regions are read every minute.
+whether the depth is measured. The regions are read every minute. One deleted on the plotter brings
+the alarm back at the next read, and the plugin drops it from its settings at the one after.
 
 ### Grounding detector
 

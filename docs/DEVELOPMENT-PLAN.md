@@ -2583,7 +2583,10 @@ the state, not P. It never lowers a warn or alarm on a tick whose position buffe
 understate where the vessel can be, so the rings a zone is tested on do too. A zone matches the
 footprint rings alone, so it applies without a fresh heading or COG, as at a berth. A region whose
 ring is not closed is reported and not loaded: reading its last point as the closing repeat would
-drop a vertex and could enlarge the zone.
+drop a vertex and could enlarge the zone. The regions are listed every minute, and a chosen one
+that is not in the list at two reads in a row was deleted: its id leaves the settings, without a
+restart and without an error. One miss is not enough, since at a server start the regions' storage
+can come up after this plugin. A list that cannot be read is an error and drops nothing.
 
 **Decision (moored in its zone, 2026-12-30, issue #137).** A mooring zone also covers a
 negative mean UKC within `certainWithin`, charted land included, while `navigation.state` is

@@ -15,8 +15,18 @@ beforeAll(prepareFixtureIndex);
 
 interface Region {
   name: string;
-  feature: { geometry: { coordinates: LonLat[][] } };
+  feature: { geometry: { type: string; coordinates: LonLat[][] } };
 }
+
+const box = (half: number, lon = LAND[0]): LonLat[] =>
+  [-1, 1, 1, -1, -1].map((x, i): LonLat => [
+    lon + x * half,
+    LAND[1] + ([-1, -1, 1, 1, -1][i] ?? 0) * half
+  ]);
+const regionOf = (coordinates: LonLat[][]): Region => ({
+  name: "Harbour",
+  feature: { geometry: { type: "Polygon", coordinates } }
+});
 
 let dataDir: string;
 beforeEach(() => (dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-berth-"))));
@@ -31,16 +41,11 @@ function berthed(
     "design.draft": { value: { maximum: 2 } },
     "design.length": { value: { overall: 12 } }
   });
-  const regions = new Map<string, Region>();
+  /** A harbour the skipper chose before, a degree away. */
+  const regions = new Map<string, Region>([["elsewhere", regionOf([box(0.004, LAND[0] + 1)])]]);
   const app = f.app as unknown as Record<string, unknown>;
   app.resourcesApi = {
-    getResource: async (_type: string, id: string) => {
-      const region = regions.get(id);
-      if (!region) {
-        throw new Error("not found");
-      }
-      return region;
-    },
+    listResources: async () => Object.fromEntries(regions),
     setResource: async (_type: string, id: string, region: Region) => {
       if (broken.region) {
         throw new Error("no provider");
@@ -81,10 +86,16 @@ function berthed(
     const n = lastValue(f.deltas, "notifications.navigation.underKeel") as Record<string, unknown>;
     return [n.state, ...(n.method as string[])];
   };
-  const offer = (): unknown =>
-    (call("/v1/status").body as { mooringZones: { offer: boolean } }).mooringZones.offer;
-  const minute = (): void => clock.advance(60_000);
-  return { f, plugin, post, lie, offer, newCharts, minute, regions, levels };
+  const zones = () =>
+    (call("/v1/status").body as { mooringZones: { offer: boolean; errors: string[] } })
+      .mooringZones;
+  const offer = (): unknown => zones().offer;
+  /** A minute later, the regions read again. */
+  const minute = (): Promise<void> => {
+    clock.advance(60_000);
+    return new Promise((r) => setImmediate(r));
+  };
+  return { f, plugin, call, post, lie, offer, zones, newCharts, minute, regions, levels };
 }
 
 const ALARM = ["alarm", "visual", "sound"];
@@ -104,7 +115,7 @@ test("marking the berth silences the alarm at once, is saved and drawn, and ends
     code: 409,
     body: { errors: ["the boat is in a silent area already"] }
   });
-  expect(b.regions.size).toBe(1);
+  expect(b.regions.size).toBe(2);
   // A closed ring 20 m past the 12 m hull on every side.
   const ring = b.regions.get(id)?.feature.geometry.coordinates[0] ?? [];
   expect(ring[0]).toEqual(ring.at(-1));
@@ -122,20 +133,25 @@ test("a marked berth outlives the restart that new charts bring", async () => {
   b.plugin.stop();
 });
 
+test("an area deleted on the plotter brings the alarm back and is forgotten, with no error", async () => {
+  const b = berthed("moored");
+  b.lie();
+  const { id } = (await b.post("/v1/berth", {})).body as { id: string };
+  expect(b.lie()).toEqual(SILENT);
+  b.regions.delete(id);
+  await b.minute();
+  expect(b.lie()).toEqual(ALARM);
+  await b.minute();
+  expect(b.f.savedOptions.at(-1)).toMatchObject({ mooringZones: ["elsewhere"] });
+  expect([b.zones().errors, b.f.errors]).toEqual([[], []]);
+  expect(b.newCharts()).toMatchObject({ mooringZones: ["elsewhere"] });
+  b.plugin.stop();
+});
+
 test("a boat in a hole cut out of a silent area has a berth of its own to mark", async () => {
   const b = berthed("moored");
-  const box = (half: number): LonLat[] =>
-    [-1, 1, 1, -1, -1].map((x, i): LonLat => [
-      LAND[0] + x * half,
-      LAND[1] + ([-1, -1, 1, 1, -1][i] ?? 0) * half
-    ]);
-  b.regions.set("elsewhere", { name: "Harbour", feature: { geometry: { coordinates: [] } } });
-  Object.assign(b.regions.get("elsewhere")?.feature.geometry ?? {}, {
-    type: "Polygon",
-    coordinates: [box(0.004), box(0.002)]
-  });
-  b.minute();
-  await new Promise((r) => setImmediate(r));
+  b.regions.set("elsewhere", regionOf([box(0.004), box(0.002)]));
+  await b.minute();
   expect([b.lie(), b.offer()]).toEqual([ALARM, true]);
   expect((await b.post("/v1/berth", {})).code).toBe(201);
   b.plugin.stop();
@@ -151,7 +167,7 @@ test.each([
     code: 409,
     body: { errors: ["navigation.state is not moored"] }
   });
-  expect(b.regions.size).toBe(0);
+  expect(b.regions.size).toBe(1);
   expect(b.f.savedOptions.at(-1)).toMatchObject({ mooringZones: ["elsewhere"] });
   b.plugin.stop();
 });
@@ -187,6 +203,17 @@ test("a plugin stopped while a berth is marked leaves the saved settings alone",
   const before = b.f.savedOptions.length;
   expect(await b.post("/v1/berth", {})).toMatchObject({ code: 500 });
   expect(b.f.savedOptions).toHaveLength(before);
+});
+
+test("a plugin stopped while its settings are being saved does not get them back", async () => {
+  const b = berthed("moored");
+  b.lie();
+  (b.f.app as { savePluginOptions: unknown }).savePluginOptions = (_c: object, cb: () => void) => {
+    b.plugin.stop();
+    cb();
+  };
+  await b.post("/v1/berth", {});
+  expect(b.call("/v1/settings").code).toBe(503);
 });
 
 test("a plugin that is not started has nothing to mark", async () => {

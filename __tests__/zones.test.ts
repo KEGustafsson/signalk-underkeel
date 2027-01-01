@@ -56,36 +56,61 @@ describe("mooring zones from Signal K regions", () => {
     ).toThrow(/no valid Polygon/);
   });
 
-  test("a region that cannot be read is reported, not skipped", async () => {
-    const { zones, errors } = await loadZones(["ok", "bad", "missing"], (id) =>
-      id === "ok"
-        ? Promise.resolve({ feature: { geometry: { type: "Polygon", coordinates: [square] } } })
-        : id === "bad"
-          ? Promise.resolve({ feature: { geometry: { type: "Point", coordinates: [22, 60] } } })
-          : Promise.reject(new Error("not found"))
+  test("a region that cannot be read is reported, not skipped; one not there is no error", async () => {
+    const polygon = { feature: { geometry: { type: "Polygon", coordinates: [square] } } };
+    const point = { feature: { geometry: { type: "Point", coordinates: [22, 60] } } };
+    const { zones, errors, missing } = await loadZones(["ok", "bad", "gone"], () =>
+      Promise.resolve({ ok: polygon, bad: point, other: polygon })
     );
     expect(zones).toHaveLength(1);
     expect(errors).toEqual([
-      "mooring zone bad: region bad has no valid Polygon or MultiPolygon geometry",
-      "mooring zone missing: not found"
+      "mooring zone bad: region bad has no valid Polygon or MultiPolygon geometry"
     ]);
+    expect(missing).toEqual(["gone"]);
+  });
+
+  test("a server that gives no regions is an error, unless none is chosen", async () => {
+    const down = () => Promise.reject(new Error("No provider for regions"));
+    const nothing = { zones: [], missing: [] };
+    const errors = ["mooring zones not read: No provider for regions"];
+    expect(await loadZones(["home"], down)).toEqual({ ...nothing, errors });
+    expect(await loadZones([], down)).toEqual({ ...nothing, errors: [] });
+  });
+
+  test("a region missing at two reads in a row was deleted; at one, its storage may be late", async () => {
+    const home = { feature: { geometry: { type: "Polygon", coordinates: [square] } } };
+    let regions: Record<string, unknown> = {};
+    const seen: string[][] = [];
+    const watch = watchZones(
+      () => ["home"],
+      () => Promise.resolve(regions),
+      { setInterval: () => 1, clearInterval: () => undefined },
+      ({ deleted }) => seen.push(deleted)
+    );
+    await new Promise((r) => setImmediate(r));
+    for (regions of [{ home }, {}, {}]) {
+      await watch.read();
+    }
+    expect(seen).toEqual([[], [], [], ["home"]]);
+    watch.stop();
   });
 
   test("a slow read never brings back the zones of before a later one", async () => {
     const region = { feature: { geometry: { type: "Polygon", coordinates: [square] } } };
-    let answer: (region: unknown) => void = () => undefined;
-    const slow = new Promise((resolve) => (answer = resolve));
+    const regions = { home: region, Nauvo: region };
+    let answer: (regions: Record<string, unknown>) => void = () => undefined;
+    const slow = new Promise<Record<string, unknown>>((resolve) => (answer = resolve));
     const chosen = ["home"];
     const seen: number[] = [];
     const watch = watchZones(
       () => chosen,
-      () => (seen.length === 0 && chosen.length === 1 ? slow : Promise.resolve(region)),
+      () => (chosen.length === 1 ? slow : Promise.resolve(regions)),
       { setInterval: () => 1, clearInterval: () => undefined },
       ({ zones }) => seen.push(zones.length)
     );
     chosen.push("Nauvo");
     await watch.read();
-    answer(region);
+    answer(regions);
     await new Promise((r) => setImmediate(r));
     expect(seen).toEqual([2]);
     watch.stop();
@@ -111,7 +136,7 @@ describe("mooring zones from Signal K regions", () => {
     const flush = () => new Promise((r) => setImmediate(r));
     const watch = watchZones(
       () => chosen,
-      (id) => Promise.resolve(regions[id]),
+      () => Promise.resolve(regions),
       clock,
       ({ zones }) => seen.push(zones.map((z) => z.name))
     );

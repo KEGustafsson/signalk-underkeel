@@ -67,27 +67,41 @@ export function persistMigration(
   });
 }
 
+type Saver = Pick<ServerAPI, "savePluginOptions">;
+
 /**
- * Chooses the region `id` as a mooring zone from now on. Saved without a restart, which would sound
- * the alarm it is to silence while the charts are loaded again.
+ * Saves the regions chosen as mooring zones as `change` makes them. Without a restart, which would
+ * sound the alarm they silence while the charts are loaded again.
  */
-export async function chooseZone(
-  app: Pick<ServerAPI, "savePluginOptions">,
+async function saveZones(
+  app: Saver,
   s: PluginState,
-  id: string
+  change: (ids: string[]) => string[]
 ): Promise<void> {
-  if (!s.options) {
+  if (!s.options || !s.config) {
     throw new Error("the plugin stopped");
   }
-  const chosen = s.options.mooringZones;
-  const options = { ...s.options, mooringZones: [...(Array.isArray(chosen) ? chosen : []), id] };
+  const { options, config } = s;
+  const changed = { ...options, mooringZones: change(config.mooringZones) };
   await new Promise<void>((resolve, reject) =>
-    app.savePluginOptions(options, (err) => (err ? reject(err) : resolve()))
+    app.savePluginOptions(changed, (err) => (err ? reject(err) : resolve()))
   );
-  s.options = options;
-  s.config?.mooringZones.push(id);
+  // A stop or a start meanwhile has options of its own.
+  if (s.options === options) {
+    s.options = changed;
+    config.mooringZones = changed.mooringZones;
+  }
+}
+
+/** Chooses the region `id` as a mooring zone from now on. */
+export async function chooseZone(app: Saver, s: PluginState, id: string): Promise<void> {
+  await saveZones(app, s, (ids) => [...ids, id]);
   await s.zones?.read();
 }
+
+/** Drops the regions `deleted` on the plotter from the chosen ones. */
+export const forgetZones = (app: Saver, s: PluginState, deleted: string[]): Promise<void> =>
+  saveZones(app, s, (ids) => ids.filter((id) => !deleted.includes(id)));
 
 export function settingsReply(app: Pick<ServerAPI, "getSelfPath">, s: PluginState): ApiReply {
   if (!s.options) {

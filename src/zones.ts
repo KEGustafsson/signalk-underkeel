@@ -7,7 +7,7 @@ import type { LonLat } from "./foundation/geo";
  * Mooring zones (plan §4.8) are Signal K `regions` resources, drawn on the
  * plotter like any region or around the boat by `POST /berth`, and chosen in
  * the configuration. A region that cannot be read is reported, never silently
- * skipped.
+ * skipped; one deleted on the plotter is forgotten.
  */
 
 function ringOf(coords: unknown): LonLat[] | undefined {
@@ -57,20 +57,28 @@ export function zonesFromRegion(id: string, region: unknown): Zone[] {
   }));
 }
 
+/** The zones of the regions `ids` names, and those of `ids` the server has no region for. */
 export async function loadZones(
   ids: readonly string[],
-  getRegion: (id: string) => Promise<unknown>
-): Promise<{ zones: Zone[]; errors: string[] }> {
+  listRegions: () => Promise<Record<string, unknown>>
+): Promise<{ zones: Zone[]; errors: string[]; missing: string[] }> {
   const zones: Zone[] = [];
   const errors: string[] = [];
-  for (const id of ids) {
+  let regions: Record<string, unknown> = {};
+  try {
+    // With none chosen, a server that stores no regions is no error.
+    regions = ids.length > 0 ? await listRegions() : {};
+  } catch (err) {
+    return { zones, errors: [`mooring zones not read: ${(err as Error).message}`], missing: [] };
+  }
+  for (const id of ids.filter((id) => id in regions)) {
     try {
-      append(zones, zonesFromRegion(id, await getRegion(id)));
+      append(zones, zonesFromRegion(id, regions[id]));
     } catch (err) {
       errors.push(`mooring zone ${id}: ${(err as Error).message}`);
     }
   }
-  return { zones, errors };
+  return { zones, errors, missing: ids.filter((id) => !(id in regions)) };
 }
 
 /** How often the zones are read, so a region moved or deleted on the plotter counts without a restart. */
@@ -82,21 +90,27 @@ export interface ZoneWatch {
   stop(): void;
 }
 
-/** Gives the zones of the regions `ids` names to `use`, now and every READ_ZONES_MS. */
+/**
+ * Gives the zones of the regions `ids` names to `use`, now and every READ_ZONES_MS. `deleted` are
+ * those missing at two reads in a row: at one, as at a server start, their storage may be late.
+ */
 export function watchZones(
   ids: () => readonly string[],
-  getRegion: (id: string) => Promise<unknown>,
+  listRegions: () => Promise<Record<string, unknown>>,
   clock: Pick<Clock, "setInterval" | "clearInterval">,
-  use: (found: { zones: Zone[]; errors: string[] }) => void
+  use: (found: { zones: Zone[]; errors: string[]; deleted: string[] }) => void
 ): ZoneWatch {
   let stopped = false;
   let reads = 0;
+  let missed: readonly string[] = [];
   const read = async (): Promise<void> => {
     const turn = ++reads;
-    const found = await loadZones(ids(), getRegion);
+    const { missing, ...found } = await loadZones(ids(), listRegions);
     // A slow read must not undo a later one, nor reach a later start.
     if (!stopped && turn === reads) {
-      use(found);
+      const deleted = missing.filter((id) => missed.includes(id));
+      missed = missing;
+      use({ ...found, deleted });
     }
   };
   void read();

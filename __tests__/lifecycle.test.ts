@@ -299,13 +299,16 @@ describe("restart", () => {
         [0, 0]
       ]
     ];
+    let starts = 0;
     (f.app as unknown as { resourcesApi: unknown }).resourcesApi = {
-      getResource: async (_type: string, id: string) => {
-        if (id === "old") {
+      listResources: async () => {
+        if (++starts === 1) {
           await gate;
-          throw new Error("not found");
+          throw new Error("No provider for regions");
         }
-        return { name: id, feature: { geometry: { type: "Polygon", coordinates: square } } };
+        return {
+          new: { name: "new", feature: { geometry: { type: "Polygon", coordinates: square } } }
+        };
       }
     };
     const plugin = underkeel(f.app, fakeClock(T0));

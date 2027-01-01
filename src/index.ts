@@ -7,7 +7,7 @@ import { migrateConfig } from "./config-migrate";
 import { adminSchema, flatten, formsFollowDependencies, UI_SCHEMA } from "./config-schema";
 import type { SchemaHints } from "./config-schema";
 import { schemaHints } from "./setup-checks";
-import { persistMigration } from "./settings-service";
+import { forgetZones, persistMigration } from "./settings-service";
 import type { EngineStatus } from "./foundation/state";
 import { createStatus, PATHS } from "./foundation/state";
 import type { IndexPlan } from "./index-loader";
@@ -344,12 +344,17 @@ function begin(
   state.zones = own.own(
     watchZones(
       () => config.mooringZones,
-      (id) => app.resourcesApi.getResource("regions", id),
+      () => app.resourcesApi.listResources("regions", {}),
       clock,
-      ({ zones, errors }) => {
+      ({ zones, errors, deleted }) => {
         monitor.setZones(zones);
         errors.filter((e) => !state.zoneErrors.includes(e)).forEach((e) => app.error(e));
         state.zoneErrors = errors;
+        if (deleted.length > 0) {
+          forgetZones(app, state, deleted).catch((e: Error) =>
+            app.error(`deleted mooring zones not dropped from the settings: ${e.message}`)
+          );
+        }
       }
     ),
     (z) => z.stop()

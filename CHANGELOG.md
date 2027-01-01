@@ -21,7 +21,8 @@ All notable changes to signalk-underkeel are documented here.
 - A mooring zone does not count while `navigation.state` says anything but `moored`. Where nothing
   sets it, a zone counts as before.
 - The regions of the mooring zones are read every minute, so one moved on the plotter counts
-  without a restart.
+  without a restart. One deleted there leaves the settings by itself. It used to stay, and was
+  logged as an error at every start.
 
 ### Removed
 
