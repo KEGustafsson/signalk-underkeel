@@ -66,7 +66,7 @@ const bridge = (
 
 /** Whether the first of `rules` gives way. */
 const gaveWay = (rules: RuleFeature[], cells = CELLS): boolean =>
-  blanksGivenWay(rules, cells, STORE)[0]?.gaveWay === true;
+  blanksGivenWay(rules, cells)[0]?.gaveWay === true;
 
 describe("a blank clearance on a small-scale chart", () => {
   test("gives way where the harbour chart draws the same bridge", () => {
@@ -146,7 +146,7 @@ describe("a blank clearance on a small-scale chart", () => {
   });
 
   test("a mark saved with the index goes when the chart it gave way to does", () => {
-    const [marked] = blanksGivenWay([bridge(SMALL), bridge(HARBOUR, 49.9)], CELLS, STORE);
+    const [marked] = blanksGivenWay([bridge(SMALL), bridge(HARBOUR, 49.9)], CELLS);
     expect(marked?.gaveWay).toBe(true);
     expect(gaveWay([marked as RuleFeature])).toBe(false);
   });

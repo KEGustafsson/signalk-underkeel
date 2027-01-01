@@ -3,6 +3,7 @@ import { DEPTH_UNKNOWN_REASON } from "../../src/engine/leg-reason";
 import { DEFAULT_LOOKAHEAD, evaluateLookahead } from "../../src/engine/lookahead";
 import { queryUkc } from "../../src/engine/query";
 import { checkLeg, footprintStatus } from "../../src/engine/route-check";
+import { escapeTrack, trackAt } from "../../src/engine/trajectory";
 import { classify } from "../../src/engine/ukc-tiles";
 import type { LonLat } from "../../src/foundation/geo";
 import { cellLayers, readCellLayers } from "../../src/ingest/cell-reader";
@@ -57,6 +58,8 @@ interface Chart {
   source?: string;
   /** Poorly surveyed 0.3 m water from here east. */
   poorFrom?: number;
+  /** The channel's dredged depth; 8.6 m when absent. */
+  dredged?: number;
   /** A charted depth in the middle of the channel, by the pipeline. */
   sounding?: number;
   /** North of this latitude the survey is zone A2. */
@@ -90,7 +93,7 @@ function chart(c: Chart = {}) {
       f(box(EAST_EDGE, S, bank, N), { DRVAL1: 5 }),
       ...poor.map((g) => f(g, { DRVAL1: 0.3 }))
     ],
-    DRGARE: [f(box(WEST_EDGE, S, EAST_EDGE, N), { DRVAL1: 8.6 })],
+    DRGARE: [f(box(WEST_EDGE, S, EAST_EDGE, N), { DRVAL1: c.dredged ?? 8.6 })],
     OBSTRN: c.geometry ? [f(c.geometry, c.attributes ?? PIPELINE)] : []
   };
   const read = (layer: string) => {
@@ -108,7 +111,7 @@ function chart(c: Chart = {}) {
 type Index = ReturnType<typeof chart>;
 
 /** A leg north past the pipeline, down the channel or along the bank beside it. */
-const leg = (index: Index, draft: number, lon = MIDDLE) =>
+const leg = (index: Index, draft: number, lon = MIDDLE, tide = 0) =>
   checkLeg(
     index,
     {
@@ -122,7 +125,7 @@ const leg = (index: Index, draft: number, lon = MIDDLE) =>
       hullBuffer: 2,
       vessel: { draft, length: 12, beam: 4 },
       dynamics: DEFAULT_DYNAMICS,
-      waterLevel: () => CHART_DATUM,
+      waterLevel: () => ({ ...CHART_DATUM, h: tide }),
       probability: 0.01
     },
     0,
@@ -179,6 +182,17 @@ describe("an obstruction of unknown depth across a dredged channel", () => {
     expect(deep.reason).toBeUndefined();
   });
 
+  test("keeps its mark in a channel charted no deeper than the depth assumed", () => {
+    const tide = 4;
+    // The survey edge splits the tiles along the pipeline.
+    const at0 = { dredged: 0, surveyEdge: PIPELINE_LAT };
+    expect(leg(chart(at0), 2, MIDDLE, tide).status).toBe("ok");
+    expect(leg(chart({ ...at0, geometry: LINE }), 2, MIDDLE, tide)).toMatchObject({
+      status: "unverified",
+      flags: ["DREDGED", "DEPTH_UNKNOWN"]
+    });
+  });
+
   test("fails a leg beside the channel at 0 m, where the chart states no depth for ships", () => {
     expect(leg(clear, 2, BANK).status).toBe("ok");
     expect(leg(pipeline, 2, BANK)).toMatchObject({ status: "fail", charted: 0 });
@@ -213,13 +227,20 @@ describe("an obstruction of unknown depth across a dredged channel", () => {
     expect(ahead(pipeline, 60.0095, BANK).state).toBe("alarm");
   });
 
-  test("is never the way out: the escape heading turns away from it", () => {
+  test("is never the way out: the boat turning to the escape heading keeps clear of it", () => {
     const out = evaluateLookahead(nav(60.0085), { ...ctx(KEEL), escape: true }, pipeline, NOW);
     expect(out.state).toBe("alert");
-    // Held, the course crosses the pipeline 167 m ahead; the heading given keeps south of it.
+    // Held, the course crosses the pipeline 167 m ahead.
     expect(out.escapeHeading).not.toBeNull();
-    const north = Math.cos(out.escapeHeading as number) * 3 * out.horizon;
-    expect(north).toBeLessThan(167);
+    const heading = out.escapeHeading as number;
+    const change = heading > Math.PI ? heading - 2 * Math.PI : heading;
+    const track = escapeTrack(0, 3, change, DEFAULT_LOOKAHEAD.maxTurnRate);
+    const north = Array.from({ length: Math.ceil(out.horizon) }, (_, t) => {
+      const [, lat] = trackAt([MIDDLE, 60.0085], track, t).position;
+      return lat;
+    });
+    // The hull and its buffer keep off it too, half a boat and 10 m.
+    expect(Math.max(...north)).toBeLessThan(PIPELINE_LAT - 16 / 111_320);
   });
 
   test("lets no poorly surveyed shoal beyond the channel's own survey into it", () => {

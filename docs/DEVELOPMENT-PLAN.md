@@ -2111,14 +2111,14 @@ channel that the bridge does not cross; land between them stops it.
 **Decision (a blank clearance gives way, 2027-01-01, issue #141).** A leg is held to every overhead
 object over it, on any chart, so a bridge whose clearance only the harbour cell states left the leg
 `unverified` by the smaller-scale cell's blank. At index build a blank gives way where a cell of a
-larger band (an advisory cell ranks below all) draws the same class of object at every part of it
-over water, its area included, within 1 mm at the smaller cell's compilation scale, at most 100 m
+larger band (an advisory cell ranks below all) draws the same class of object at every part of it,
+its area included, within 1 mm at the smaller cell's compilation scale, at most 100 m
 (`src/spatial/blank-clearance.ts`, `RULES_VERSION` 6). A stated clearance never gives way, so no
 clearance is raised, and a blank that no more detailed cell draws stays. The object is kept in the
 index, marked, since a later build may take it from there after the detailed cell is gone; each build
-marks anew. Over NOAA's Detroit River cells, 52 of the 1:90 000 cells' blanks give way, all of those
-over water that the 1:12 000 cells draw too, the Gordie Howe bridge (49.9 m) and the cable beside it
-(50.2 m) among them; no smaller-scale cell states a clearance below the harbour cell's.
+marks anew. Over NOAA's Detroit River cells, 178 of the 282 blanks in the 1:90 000 cells give way, the
+Gordie Howe bridge (49.9 m) and the cable beside it (50.2 m) among them; 102 of the others no larger
+cell draws. No smaller-scale cell states a clearance below the harbour cell's.
 
 - **Clearance.** Only with an air height (the vessel's, or a request's or session's; the
   configured one holds when a request gives the draft of an otherwise unresolved vessel). A

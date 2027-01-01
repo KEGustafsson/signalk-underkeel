@@ -210,8 +210,9 @@ const areas = Array.from({ length: 100 }, (_, i) => ({
   ...AREA, properties: { ...AREA.properties, IDENTIFIER: "FI " + i, PAD: pad }
 }));
 const page = collection(areas, areas.length);
+const text = page.toString();
 const begun = performance.now();
-JSON.parse(page);
+JSON.parse(text);
 const parsing = performance.now() - begun;
 // The first page, and the pages after it paged from the same areas.
 const server = http.createServer((req, res) => {
