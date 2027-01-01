@@ -3,7 +3,8 @@ import os from "os";
 import path from "path";
 import { evaluateLookahead } from "../../src/engine/lookahead";
 import type { NavState } from "../../src/engine/lookahead";
-import { checkRoute, OVERHEAD_ADVISORY_REASON } from "../../src/engine/route-check";
+import { OVERHEAD_ADVISORY_REASON } from "../../src/engine/leg-reason";
+import { checkRoute } from "../../src/engine/route-check";
 import { classify } from "../../src/engine/ukc-tiles";
 import { readCellDirectory } from "../../src/ingest/cell-reader";
 import {

@@ -29,7 +29,8 @@ export {
   noFacts,
   surveyOnly,
   UNCHECKED,
-  UNINDEXED
+  UNINDEXED,
+  UNPLACED
 } from "./node-values";
 
 /** Zoom of living-chart cells (plan §4.13), capped at the leaf zoom. */

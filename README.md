@@ -419,8 +419,8 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 
 - Stale position, a missing draft, a missing index, missing chart coverage or a fallback water
   level never give `normal`; each gives `unknown`, `off`, `warn` or `alert` with a reason.
-- A route leg without chart coverage or with unassessed survey quality is `unverified`, never
-  `ok`.
+- A route leg without chart coverage, with unassessed survey quality or over something of unknown
+  depth in a dredged channel is `unverified`, never `ok`.
 - The plugin never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`.
 - A silent area never turns a warning into `normal`.
@@ -802,12 +802,13 @@ coding guidelines, validation per change area and pull-request expectations. Its
 invariants hold in every change; a change that weakens one needs a recorded decision in the
 development plan first:
 
-1. A spatial query never returns a depth deeper than any source feature under the polygon plus
+1. A spatial query never returns a depth deeper than any the charts state under the polygon plus
    its position-uncertainty buffer.
 2. A deeper draft, a lower water level or a larger position uncertainty never lowers
    P(UKC < 0).
 3. Stale or missing input never produces `normal`.
-4. Route legs without coverage or with unassessed survey quality are `unverified`, never `ok`.
+4. Route legs without coverage, with unassessed survey quality or over something whose depth is not
+   known are `unverified`, never `ok`.
 5. Own soundings may make a cell shallower, never deeper.
 6. The plugin never sends autopilot or steering commands.
 7. `notifications.grounding` means aground; look-ahead warnings use

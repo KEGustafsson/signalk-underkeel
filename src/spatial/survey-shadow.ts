@@ -5,8 +5,7 @@ import { measuredRectDistance, measureGeom, shiftGeom } from "../foundation/geom
 import { normalCdf } from "../foundation/stats";
 import { chartWeight, FLAG_SIGMAS, MAX_CHART_SIGMA } from "./chart-position";
 import type { NodeStore } from "./node-store";
-import { EMPTY, noFacts, UNINDEXED } from "./node-store";
-import { REACH_FLAGS } from "./walk";
+import { EMPTY, noFacts, UNINDEXED, UNPLACED } from "./node-store";
 
 /**
  * Survey shadow (plan §4.3). A tile g metres beyond a footprint and its
@@ -216,7 +215,7 @@ export class SurveyShadow {
       const level =
         i < 0 || (f.split && !descend)
           ? MAX_CHART_SIGMA
-          : f.surveySigma <= 0 || (this.values.flags & REACH_FLAGS) !== 0
+          : f.surveySigma <= 0 || (this.values.flags & UNPLACED) !== 0
             ? MAX_CHART_SIGMA
             : Math.min(f.surveySigma, MAX_CHART_SIGMA);
       if (level <= this.level) {

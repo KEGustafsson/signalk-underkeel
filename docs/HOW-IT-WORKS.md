@@ -179,6 +179,13 @@ area exists.
 | `PONTON`, `FLODOC`, `HULKES` | land                                                                             |
 | `UNSARE`                     | no depth: read as a coverage gap, never as water                                 |
 
+The 0 m of an object without a charted depth is the plugin's own assumption. Where the chart
+states a depth made for ships, that one counts instead: a pipeline across a dredged channel gives
+way to the dredged depth and marks the water there `DEPTH_UNKNOWN`. Such water is never clear: a
+route over it is `unverified`, and the look-ahead says "obstruction ahead, depth not charted". This
+holds for lines and areas on official charts; a rock or wreck charted as a point stays at 0 m, as a
+boat can go round it.
+
 An S-101 cell is read as the same objects: each feature type under the S-57 object the IHO's
 S-101 feature catalogue names for it, such as `DepthArea` as `DEPARE` and `FoulGround` as
 `OBSTRN`. Where it states the survey quality for several periods, the worst of them counts.
@@ -222,7 +229,7 @@ flowchart TD
 - A leaf zoom of 20 makes the smallest tile about 19 m across at 60° N. The Nauvo box built
   158,784 tiles.
 - Each stored tile also carries flags: `NO_COVERAGE`, `UNASSESSED` (no survey quality, or
-  CATZOC U), `SWEPT`, `DREDGED`, `NO_DEPTH`.
+  CATZOC U), `SWEPT`, `DREDGED`, `DEPTH_UNKNOWN`, `NO_DEPTH`.
 
 ### Learning from your own soundings
 
@@ -407,6 +414,8 @@ The rows are checked top to bottom; the first match wins. A clean `normal` is th
 when it rests on less than full input:
 
 - course or speed stale: `unknown` ("only the current position is checked");
+- something of unknown depth across a dredged channel (`DEPTH_UNKNOWN`, section 3): `alert` with the
+  reason.
 - water level is a fallback: `alert` with the fallback's reason.
 
 A state is raised after 2 consecutive seconds at its level and lowered after 5 consecutive seconds
@@ -648,7 +657,7 @@ that tile (section 8):
 | Class        | Colour | Rule                                                             |
 | ------------ | ------ | ---------------------------------------------------------------- |
 | `danger`     | red    | P ≥ warn level (5 %)                                             |
-| `unverified` | purple | no coverage, unassessed survey or no depth data                  |
+| `unverified` | purple | no coverage, unassessed survey, no depth data, or unknown depth  |
 | `caution`    | amber  | P ≥ alert level (1 %)                                            |
 | `clear`      | green  | everything else; never drawn while the water level is a fallback |
 | `land`       | none   | left to the chart                                                |
@@ -1018,8 +1027,8 @@ that. Setup opened from the panel keeps the panel's scheme.
 - It never reports `normal` on stale position, missing draft, missing index, missing chart
   coverage or a fallback water level. Each gives `unknown`, `off`, `warn` or `alert` with a
   reason.
-- It never marks a route leg `ok` when the corridor lacks coverage or survey quality; such legs
-  are `unverified`.
+- It never marks a route leg `ok` when the corridor lacks coverage or survey quality, or when
+  something of unknown depth crosses it in a dredged channel; such legs are `unverified`.
 - It never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`; look-ahead warnings
   use `notifications.navigation.underKeel`.

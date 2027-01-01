@@ -525,6 +525,22 @@ coverage past the box get a `reason`. The build process posts its phase and coun
 | DSID / `M_SDAT`, `M_VDAT`     | sounding / vertical datum              | water-level reduction (§4.5); `DSPM_CSCL` compilation scale (§4.4)              |
 | Edge, nodes (GDAL primitives) | `QUAPOS`, `POSACC`                     | spatial records not surveyed: the drawing they bound widens to 4× its σ (§4.3)  |
 
+**Decision (a stated depth beats an assumed one, 2027-01-01, invariant 1, issue #141).** A rock,
+wreck or obstruction whose `VALSOU` the cell leaves out is land where its `WATLEV` says it dries
+(1, 2, 4, 6) and is read at 0 m otherwise. That 0 m is this plugin's assumption, not the chart's, so
+an object always under water (`WATLEV` 3) keeps it marked (`DepthFeature.assumed`). Where an
+official cell's own dredged areas cover a leaf, such an object charted as a line or an area gives
+way to the dredged depth, and the leaf carries `DEPTH_UNKNOWN` (`spatial/give-way.ts`, `asStated`):
+a route leg there is `unverified` with its reason, never `ok`, and the look-ahead at least `alert`.
+NOAA's US5DETFD charts two exposed pipelines without a depth from bank to bank of the Detroit
+River's Fighting Island Channel, dredged to 8.6 m for ships; at 0 m they failed every route down
+the river and sounded the alarm in mid-channel. All else stays at 0 m: a point, which a boat can go
+round; an object outside dredged water; and one on a source not for navigation, where every leg is
+`unverified` already and only `fail` sets a danger apart. Reading every such object as unverified
+was weighed and dropped: the river's harbour cells chart 678, 17 of them in dredged water. The IHO's
+own rule (S-101 DCEG 30.1, `defaultClearanceDepth`) gives these lines 0.1 m, which keeps the
+channel closed. The flag does not stop the survey shadow (§4.3): a survey still places the water.
+
 **Coverage mosaic.** For every location, use the cell from the **largest-scale usage band**
 that covers it. Where bands overlap, the larger scale wins, and the smaller scale is used only
 to fill gaps. A cell's band is the third character of its name, else its `DSID_INTU`, else its
@@ -649,7 +665,7 @@ interface Cell {
   surveySigmaP: number; // widest σP of the assessed quality zones reaching it (chart position)
   topoSigmaP: number; // widest σ of its land and shoreline objects' own positions (§4.4), 0 if none
   bathyDMin: number; // shallowest depth its survey places: dMin without those objects
-  flags: number; // SWEPT | NO_COVERAGE | UNASSESSED | DREDGED | LIVECHART_ADJUSTED; proposed: CSB_ADJUSTED (§4.2 item 4)
+  flags: number; // SWEPT | NO_COVERAGE | UNASSESSED | DREDGED | DEPTH_UNKNOWN | LIVECHART_ADJUSTED; proposed: CSB_ADJUSTED (§4.2 item 4)
   cellRef: number; // index into cells.json (edition provenance)
 }
 ```
@@ -949,7 +965,8 @@ A cell with land objects is unchanged: its land holds every leaf it reaches.
 **Invariant, tested by property-based tests:** for any polygon and buffer,
 `pyramid.minDepthOver(poly).dMin ≤ min(source feature depths intersecting poly ⊕ buffer)`,
 the buffer being the query's (the vessel's position uncertainty) widened by a point's burn
-radius in unassessed water; and with chart position on, its P is at least
+radius in unassessed water, and a depth the chart does not state left out where it gave way
+(`DEPTH_UNKNOWN`, §4.2); and with chart position on, its P is at least
 `P(f) · min(Φ(−g/σP), Φ(−ρ(g)))` for any feature f of the survey g metres beyond that buffer,
 ρ the survey shadow above. The pyramid may be pessimistic but must never be optimistic.
 
@@ -1807,7 +1824,7 @@ keep the full reasons.
    - `ok` — P below the threshold;
    - `marginal` — P between 1× and 5× the threshold;
    - `fail` — worse than that;
-   - `unverified` — the corridor touches `NO_COVERAGE` or `UNASSESSED`.
+   - `unverified` — the corridor touches `NO_COVERAGE`, `UNASSESSED` or `DEPTH_UNKNOWN`.
 
    `unverified` is shown in its own colour and is never folded into `ok`.
 

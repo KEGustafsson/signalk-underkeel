@@ -45,7 +45,8 @@ import {
  * than SEAM_TOLERANCE; version 12: a cell's depth areas give way to its dredged areas covering a
  * tile; version 13: in a cell that charts no land, a tile its depth areas leave part open splits
  * to the edge zoom and is land; version 14: points of land and shoreline the drawing places no
- * longer burned), so an index built under older rules is rebuilt rather than reused.
+ * longer burned, and DEPTH_UNKNOWN), so an index built under older rules is rebuilt rather than
+ * reused.
  */
 
 const MAGIC = "underkeel-pyramid";

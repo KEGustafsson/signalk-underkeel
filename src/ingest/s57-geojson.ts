@@ -220,6 +220,20 @@ export function hazardDepth(props: Record<string, unknown>): number {
   return watlev !== undefined && DRYING_WATLEV.has(watlev) ? -Infinity : 0;
 }
 
+/** WATLEV 3: always under water. */
+const SUBMERGED = 3;
+const HAZARDS: ReadonlySet<string> = new Set(["UWTROC", "WRECKS", "OBSTRN"]);
+
+/** Marks an object always under water whose depth `hazardDepth` had to assume. */
+function assumedDepth(
+  layer: S57Layer,
+  props: Record<string, unknown>
+): Pick<DepthFeature, "assumed"> {
+  const assumed =
+    HAZARDS.has(layer) && num(props, "VALSOU") === undefined && num(props, "WATLEV") === SUBMERGED;
+  return assumed ? { assumed } : {};
+}
+
 function catzocOf(props: Record<string, unknown>): Catzoc {
   const c = num(props, "CATZOC");
   return c !== undefined && Number.isInteger(c) && c >= 1 && c <= 6 ? (c as Catzoc) : 6;
@@ -301,7 +315,8 @@ function featureFor(
     role: "depth",
     depth: depthOf(layer, props, part),
     hazard: !isArea,
-    dredged: layer === "DRGARE"
+    dredged: layer === "DRGARE",
+    ...assumedDepth(layer, props)
   });
 }
 

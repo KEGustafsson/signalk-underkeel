@@ -43,6 +43,8 @@ export interface DepthFeature extends FeatureBase {
   /** Point/line hazards and soundings carry exact geometry for explanations. */
   hazard: boolean;
   dredged: boolean;
+  /** An object always under water whose depth the chart does not state: `depth` is assumed. */
+  assumed?: boolean;
   /**
    * Land and shoreline objects (`TOPOGRAPHY`) and depth areas: the 1σ of
    * their charted position in metres, from their compilation scale (`scale`,

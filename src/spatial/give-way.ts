@@ -8,6 +8,18 @@ interface Reaching {
   full: boolean;
 }
 
+/** What covers the whole of a tile. */
+export interface Cover {
+  /** The highest rank (`pyramid-build.ts`) whose coverage does. */
+  bandFull: number | undefined;
+  /** The cells whose dredged areas do, alone or side by side (`dredgedCells`). */
+  dredged: ReadonlySet<number>;
+  /** The depth sweeps guarantee over it (`sweptDepth`), if they cover it. */
+  sweptCover: number | undefined;
+  /** Something of unknown depth crosses it, left out of its depth (`asStated`). */
+  depthUnknown?: boolean;
+}
+
 /** A dredged area, not a point. */
 export const isDredgedArea = (h: Reaching): boolean =>
   h.item.f.role === "depth" &&
@@ -62,20 +74,41 @@ export function sweptDepth<H extends Reaching>(
 }
 
 /**
- * A leaf's flags from what reaches it: NO_COVERAGE without a covering band, SWEPT or DREDGED
- * where such an area covers it (`dredged`: several side by side, `dredgedCells`), and
- * UNASSESSED without an assessed survey.
+ * Whether `f` gives way to the depth its own cell states for dredged water, `dredged` the cells
+ * whose dredged areas cover the tile: a line or an area on an official chart whose depth is only
+ * assumed (plan §4.2, decision 2027-01-01). A point stays at 0 m, as a boat can go round it.
  */
-export function tileFlags(
-  hits: Reaching[],
-  t: { bandFull: number | undefined; assessed: boolean; dredged: boolean; swept: boolean }
-): number {
-  let flags = t.bandFull === undefined ? FLAGS.NO_COVERAGE : 0;
-  if (t.dredged) {
+const assumedAcross = (f: ChartFeature, dredged: ReadonlySet<number>): boolean =>
+  f.role === "depth" &&
+  f.assumed === true &&
+  f.geom.type !== "point" &&
+  !f.advisory &&
+  dredged.has(f.cellRef);
+
+/** `a`, a leaf's features, as the chart states them: without what gives way (`assumedAcross`), marked for it. */
+export function asStated<H extends Reaching, A extends Cover & { hits: H[] }>(a: A): A {
+  if (a.dredged.size === 0) {
+    return a;
+  }
+  const hits = a.hits.filter((h) => !assumedAcross(h.item.f, a.dredged));
+  return hits.length === a.hits.length ? a : { ...a, hits, depthUnknown: true };
+}
+
+/**
+ * A leaf's flags from what reaches and covers it: NO_COVERAGE without a covering band, SWEPT or
+ * DREDGED where such areas cover it, DEPTH_UNKNOWN where something gave way, and UNASSESSED
+ * without an assessed survey.
+ */
+export function tileFlags(hits: Reaching[], cover: Cover, assessed: boolean): number {
+  let flags = cover.bandFull === undefined ? FLAGS.NO_COVERAGE : 0;
+  if (cover.dredged.size > 0) {
     flags |= FLAGS.DREDGED;
   }
-  if (t.swept) {
+  if (cover.sweptCover !== undefined) {
     flags |= FLAGS.SWEPT;
+  }
+  if (cover.depthUnknown) {
+    flags |= FLAGS.DEPTH_UNKNOWN;
   }
   for (const h of hits) {
     const f = h.item.f;
@@ -85,5 +118,5 @@ export function tileFlags(
       flags |= FLAGS.DREDGED;
     }
   }
-  return t.assessed ? flags : flags | FLAGS.UNASSESSED;
+  return assessed ? flags : flags | FLAGS.UNASSESSED;
 }

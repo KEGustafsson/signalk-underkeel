@@ -58,13 +58,15 @@ These hold in every change. A change that weakens one needs an explicit decision
    feature beyond the buffer counts by its chart position: its P(UKC < 0) weighted by
    Φ(−g/σP), or by the survey shadow Φ(−ρ(g)) of the water charted closer when that is
    less, never less than the smaller (plan §4.3, graded chart position, survey shadow).
+   Something whose depth the chart does not state counts as 0 m, or across water it states
+   dredged is left out of the depth and flags the water `DEPTH_UNKNOWN` (plan §4.2).
    Covered by fast-check property tests.
 2. **Monotonic risk.** A deeper draft, a lower water level, a larger position uncertainty or
    a worse chart position σ never lowers P(UKC < 0).
 3. **Never silent.** Stale position, stale water level, missing index or no chart coverage
    produce `unknown`, `off` or a warning with a reason. They never produce `normal`.
-4. **Unchecked is never safe.** Route legs without coverage or with unassessed survey quality
-   are `unverified`, never `ok`.
+4. **Unchecked is never safe.** Route legs without coverage, with unassessed survey quality or
+   over water flagged `DEPTH_UNKNOWN` are `unverified`, never `ok`.
 5. **Own soundings only add caution.** Living-chart data may make a cell shallower without
    confirmation, never deeper.
 6. **No automatic actuation.** The plugin never sends autopilot or steering commands.

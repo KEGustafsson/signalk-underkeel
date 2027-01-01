@@ -21,6 +21,12 @@ All notable changes to signalk-underkeel are documented here.
 - The alarm sounds in a silent area while `navigation.state` says anything but `moored`, as
   signalk-autostate sets it, and while an echo sounder shows less water than the boat needs. Where
   nothing sets the state, an area is silent under way, too.
+- A pipeline or other obstruction across a dredged channel, whose depth an official chart does not
+  state, no longer counts as 0 m there: the dredged depth counts, and the water is marked
+  `DEPTH_UNKNOWN`. A route over it is `unverified` with the reason instead of `fail`, and the
+  look-ahead gives a notice without sound instead of the alarm. A rock or wreck charted as a point,
+  and anything outside a dredged channel, stays at 0 m (#141). signalk-route-planner 0.9.0 and older
+  take a flag they do not know for closed water.
 - The regions of the silent areas are read every minute, so one moved on the plotter counts without
   a restart. One deleted there is forgotten. It used to stay in the settings, and was logged as an
   error at every start.
