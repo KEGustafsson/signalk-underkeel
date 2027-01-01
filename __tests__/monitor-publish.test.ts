@@ -860,9 +860,10 @@ describe("index status", () => {
 });
 
 describe("mooring zones", () => {
-  /** At rest 30 m short of the rock, with no heading and a null COG. */
-  const berth = (at: number): Delta => {
+  /** At rest 30 m short of the rock, with no heading and a null COG, and `navigation.state`. */
+  const berth = (at: number, state?: string): Delta => {
     const d = navDelta(ROCK[0] - 30 / M_PER_DEG_LON, ROCK[1], 0, at);
+    d.updates[0]?.values.push({ path: "navigation.state" as never, value: state ?? null });
     for (const u of d.updates) {
       u.values = u.values
         .filter((v) => v.path !== "navigation.headingTrue")
@@ -881,15 +882,14 @@ describe("mooring zones", () => {
     holes: []
   };
 
-  test("suppress a warning without a heading or COG", () => {
-    const outside = rig(false);
-    outside.tick(berth(T0 + 1000));
-    expect(outside.monitor.fresh().heading).toBeUndefined();
-    expect(["warn", "alarm"]).toContain(outside.monitor.last.state);
-    const inside = rig(false);
-    inside.monitor.setZones([zone]);
-    inside.tick(berth(T0 + 1000));
-    expect(inside.monitor.last.state).toBe("alert");
-    expect(inside.monitor.last.reason).toMatch(/^in silent area berth: /);
+  test("suppress a warning without a heading or COG, and none while no state is set", () => {
+    const r = rig(false);
+    r.monitor.setZones([zone]);
+    r.tick(berth(T0 + 1000));
+    expect(r.monitor.fresh().heading).toBeUndefined();
+    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+    r.tick(berth(T0 + 2000, "moored"));
+    expect(r.monitor.last.state).toBe("alert");
+    expect(r.monitor.last.reason).toMatch(/^in silent area berth, depth not measured: /);
   });
 });

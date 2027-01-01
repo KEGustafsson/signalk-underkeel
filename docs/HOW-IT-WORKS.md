@@ -547,16 +547,15 @@ of these hold:
 
 - every risky footprint lies in the region, and in none of its holes, such as water cut out around
   a rock;
-- `navigation.state` says `moored`, as signalk-autostate sets it;
+- `navigation.state` says `moored`, as signalk-autostate sets it; where nothing sets it, no area
+  counts;
 - the echo sounder, where there is one, shows at least the water the draft, the waves and the
   margin take;
 - the position uncertainty does not outgrow the 500 m buffer (above).
 
-Where nothing sets `navigation.state`, an area covers a likely shoal, but no charted land and no
-negative mean UKC within 30 s. Over charted land or water too shallow for the keel, the reason says
-whether the depth is measured. The regions are read every minute. One deleted on the plotter brings
-the alarm back at the next read, and the plugin forgets it. **Remove my berth** in the under-keel
-details deletes the one the button made, and the alarm is back at once.
+The reason says whether the depth is measured. The regions are read every minute. One deleted on
+the plotter brings the alarm back at the next read, and the plugin forgets it. **Remove my berth**
+in the under-keel details deletes the one the button made, and the alarm is back at once.
 
 ### Grounding detector
 

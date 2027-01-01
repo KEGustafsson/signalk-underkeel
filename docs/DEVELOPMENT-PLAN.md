@@ -2590,28 +2590,30 @@ error, and the next save of the settings leaves it out. It saves none by itself,
 a save of the user's. One miss is not enough, since at a server start the regions' storage can come
 up after this plugin. A list that cannot be read is an error and drops nothing.
 
-**Decision (moored in its zone, 2026-12-30, issue #137).** A mooring zone also covers a
-negative mean UKC within `certainWithin`, charted land included, while `navigation.state` is
-`moored`. It is published as `alert`, never `normal`. At a berth the chart draws as land the alarm
-sounded for as long as the boat lay there, and an alarm that never ends hides the next one. Neither
-the zone nor the state is enough alone: a boat under way can run aground inside its zone, and
-signalk-autostate also says `moored` of a boat that drifts less than 100 m in 10 minutes. Whether
-the boat lies still is that plugin's to tell and is not worked out here. No zone counts while the
-state is anything but `moored`, nor while a fresh echo sounder depth is less than the draft, the
-wave allowance and the margin take; with no state a zone counts as it did before, without this
-rule. Every risky footprint must lie in the zone, so a boat that leaves it sounds at once. A
-capped tick (§4.8) is never lowered.
-`POST /berth` (readwrite) draws the zone: a region 20 m past the hull around a moored boat, saved
-in the settings without the restart that would sound the alarm again. The panel offers it only
-while it would silence what sounds (`mooringZones.offer` in `GET /status`). `DELETE /berth` takes
-the berth the boat lies in away again, region and setting (`mooringZones.berth`). It knows a region
-it made by the description it wrote on it (`BERTH_TEXT`), so it never deletes one the skipper drew.
+**Decision (moored in its zone, 2026-12-30, issue #137).** A mooring zone also covers a negative
+mean UKC within `certainWithin`, charted land included, while `navigation.state` is `moored`. It is
+published as `alert`, never `normal`. At a berth the chart draws as land the alarm sounded for as
+long as the boat lay there, and an alarm that never ends hides the next one. Neither the zone nor
+the state is enough alone: a boat under way can run aground inside its zone, and signalk-autostate
+also says `moored` of a boat that drifts less than 100 m in 10 minutes. Whether the boat lies still
+is that plugin's to tell and is not worked out here. No zone counts while the state is anything but
+`moored`, or is not set, nor while a fresh echo sounder depth is less than the draft, the wave
+allowance and the margin take. Every risky footprint must lie in the zone, so a boat that leaves it
+sounds at once. A capped tick (§4.8) is never lowered. `POST /berth` (readwrite) draws the zone: a
+region 20 m past the hull around a moored boat, saved in the settings without the restart that
+would sound the alarm again. The panel offers it only while it would silence what sounds
+(`mooringZones.offer` in `GET /status`). `DELETE /berth` takes the berth the boat lies in away
+again, region and setting (`mooringZones.berth`). It knows a region it made by the description it
+wrote on it (`BERTH_TEXT`), so it never deletes one the skipper drew.
 
 **Decision (two ways to silence, 2026-12-31).** Only an area the skipper chose silences a warning:
 one the berth button draws, or a region of their own. Acknowledged passages are removed. They kept
 a known shallow spot quiet while the heading, the level and the draft were as when acknowledged,
 but only through `POST /acks`: no page had a button for it, and a third way made it hard to say
-what silences the alarm. An `acks.json` left in the plugin data directory is not read.
+what silences the alarm. An `acks.json` left in the plugin data directory is not read. A zone with
+no state set used to cover a likely shoal, though no charted land; since 2027-01-01 it covers
+nothing, so the rule has no exception: silent in the skipper's area while the boat is said to be
+moored.
 
 ### 4.13 Living chart
 

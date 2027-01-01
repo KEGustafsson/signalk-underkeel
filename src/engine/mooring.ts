@@ -4,11 +4,10 @@ import { reaches } from "../foundation/stats";
 import type { FootprintResult, LookaheadResult, Thresholds } from "./lookahead";
 
 /**
- * Mooring zones (plan §4.8, §4.12): the areas the skipper chose. Inside one, warn and alarm are
- * published as `alert` with the reason; they are never `normal`. A negative mean UKC within
- * `certainWithin` is suppressed only for a boat moored in its zone, as at a berth the chart draws
- * as land. While the position buffer is capped the boat may be outside the zone, so no warn or
- * alarm is suppressed (plan §4.8).
+ * Mooring zones (plan §4.8, §4.12): the areas the skipper chose. While the boat is moored in one,
+ * warn and alarm are published as `alert` with the reason, never as `normal`, also over land, as
+ * at a berth the chart draws so. While the position buffer is capped the boat may be outside the
+ * zone, so no warn or alarm is suppressed (plan §4.8).
  */
 
 export interface Zone {
@@ -24,11 +23,8 @@ export interface SuppressionContext {
   zones: readonly Zone[];
   thresholds: Thresholds;
   certainWithin: number;
-  /**
-   * `navigation.state` is `moored`, as signalk-autostate or the skipper sets it; undefined where
-   * nothing says a state. A zone does not count for a boat said to be anything else.
-   */
-  moored: boolean | undefined;
+  /** `navigation.state` is `moored`, as signalk-autostate or the skipper sets it. */
+  moored: boolean;
   /** Depth by the echo sounder now, metres; Infinity without one. */
   depth: number;
 }
@@ -194,18 +190,10 @@ function positionCapped(result: LookaheadResult): boolean {
 const tooShallow = ({ threshold, waterLevel }: LookaheadResult, depth: number): boolean =>
   depth < (threshold ?? Infinity) + (waterLevel?.h ?? Infinity);
 
-const lowered = (r: LookaheadResult, why: string): LookaheadResult => ({
-  ...r,
-  state: "alert",
-  reason: `${why}: ${r.reason}`
-});
-
 /** The result to publish once the mooring zones are applied. */
 export function suppress(result: LookaheadResult, ctx: SuppressionContext): LookaheadResult {
-  if ((result.state !== "warn" && result.state !== "alarm") || positionCapped(result)) {
-    return result;
-  }
-  if (ctx.moored === false || tooShallow(result, ctx.depth)) {
+  const sounds = result.state === "warn" || result.state === "alarm";
+  if (!sounds || !ctx.moored || positionCapped(result) || tooShallow(result, ctx.depth)) {
     return result;
   }
   const rings = result.footprints.filter((f) => risky(f, ctx)).map((f) => f.ring);
@@ -213,12 +201,7 @@ export function suppress(result: LookaheadResult, ctx: SuppressionContext): Look
   if (!zone) {
     return result;
   }
-  const within = `in silent area ${zone.name}`;
-  if (!result.footprints.some((f) => certain(f, ctx))) {
-    return lowered(result, within);
-  }
-  // The skipper marked the place and `navigation.state` says the boat is moored there: neither
-  // is enough alone.
   const sounder = ctx.depth === Infinity ? "depth not measured" : "afloat by the sounder";
-  return ctx.moored ? lowered(result, `${within}, ${sounder}`) : result;
+  const reason = `in silent area ${zone.name}, ${sounder}: ${result.reason}`;
+  return { ...result, state: "alert", reason };
 }

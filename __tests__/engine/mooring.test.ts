@@ -64,7 +64,7 @@ function ctx(over: Partial<SuppressionContext> = {}): SuppressionContext {
     zones: [berth(HOME)],
     thresholds: DEFAULT_LOOKAHEAD.thresholds,
     certainWithin: DEFAULT_LOOKAHEAD.certainWithin,
-    moored: undefined,
+    moored: true,
     depth: Infinity,
     ...over
   };
@@ -74,7 +74,7 @@ describe("mooring zones", () => {
   test("a warn whose risky footprints lie in a zone becomes an alert that names it", () => {
     expect(suppress(WARN, ctx())).toMatchObject({
       state: "alert",
-      reason: "in silent area home berth: shoal ahead in 40 s"
+      reason: "in silent area home berth, depth not measured: shoal ahead in 40 s"
     });
     expect(suppress(WARN, ctx({ zones: [] })).state).toBe("warn");
     expect(suppress(WARN, ctx({ zones: [berth(box(22.0, 60.0, 22.003, 60.005))] })).state).toBe(
@@ -166,14 +166,14 @@ describe("mooring zones", () => {
     expect(suppress(r, ctx({ zones: [berth(plain)] })).state).toBe("alert");
   });
 
-  test("a zone does not count for a boat said to be under way; where nothing says so it does", () => {
-    const state = (moored?: boolean) => suppress(WARN, ctx({ moored })).state;
-    expect([state(true), state(false), state(undefined)]).toEqual(["alert", "warn", "alert"]);
+  test("a zone counts only for a boat said to be moored", () => {
+    const state = (moored: boolean) => suppress(WARN, ctx({ moored })).state;
+    expect([state(true), state(false)]).toEqual(["alert", "warn"]);
   });
 
   test("a zone does not lower a likely shoal the sounder confirms", () => {
     // The result needs 2.5 m at a level of 0.2 m.
-    const state = (depth: number) => suppress(WARN, ctx({ moored: true, depth })).state;
+    const state = (depth: number) => suppress(WARN, ctx({ depth })).state;
     expect([state(2.8), state(2.6)]).toEqual(["alert", "warn"]);
   });
 
@@ -198,7 +198,6 @@ describe("mooring zones", () => {
     test.each<[string, Partial<SuppressionContext>, LookaheadResult]>([
       ["no zone is marked there", { ...there, zones: [] }, ASHORE],
       ["the boat is under way", { ...there, moored: false }, ASHORE],
-      ["nothing says it is moored", { ...there, moored: undefined }, ASHORE],
       ["the sounder shows too little water", { ...there, depth: 2.6 }, ASHORE],
       ["the position is not to be trusted", there, { ...ASHORE, capped: true }],
       [
@@ -216,7 +215,7 @@ describe("mooring zones", () => {
     const outside = fp(20, box(22.02, 60, 22.021, 60.001), 0.54, -0.1);
     const thresholds = { alert: 0.8, warn: 0.9, alarm: 0.95 };
     const state = (...fps: FootprintResult[]) =>
-      suppress(result("alarm", fps), ctx({ moored: true, thresholds })).state;
+      suppress(result("alarm", fps), ctx({ thresholds })).state;
     expect([state(ashore), state(ashore, outside)]).toEqual(["alert", "alarm"]);
   });
 
