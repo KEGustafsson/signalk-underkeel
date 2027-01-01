@@ -13,8 +13,20 @@ export const FLAGS = {
   /** No charted depth at all in (part of) the tile; dMin is -Infinity there. */
   NO_DEPTH: 32,
   /** Set from a source licensed for non-navigational use only (the Traficom WFS). */
-  NOT_FOR_NAVIGATION: 64
+  NOT_FOR_NAVIGATION: 64,
+  /** Something lies across this dredged water at a depth the chart does not state (`asStated`). */
+  DEPTH_UNKNOWN: 128
 } as const;
+
+/** Water whose depths no survey places: no coverage, no assessed survey, no depth, not for navigation. */
+export const UNPLACED =
+  FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NO_DEPTH | FLAGS.NOT_FOR_NAVIGATION;
+
+/**
+ * What keeps water from reading as checked (safety invariant 4): unplaced, or with something in it
+ * at a depth no one states. Every verdict reads this one list.
+ */
+export const UNCHECKED = UNPLACED | FLAGS.DEPTH_UNKNOWN;
 
 const FLAG_NAMES: [number, string][] = [
   [FLAGS.SWEPT, "SWEPT"],
@@ -22,7 +34,8 @@ const FLAG_NAMES: [number, string][] = [
   [FLAGS.UNASSESSED, "UNASSESSED"],
   [FLAGS.DREDGED, "DREDGED"],
   [FLAGS.LIVECHART_ADJUSTED, "LIVECHART_ADJUSTED"],
-  [FLAGS.NOT_FOR_NAVIGATION, "NOT_FOR_NAVIGATION"]
+  [FLAGS.NOT_FOR_NAVIGATION, "NOT_FOR_NAVIGATION"],
+  [FLAGS.DEPTH_UNKNOWN, "DEPTH_UNKNOWN"]
 ];
 
 /** Names of the flags a client should see (NO_DEPTH is internal). */

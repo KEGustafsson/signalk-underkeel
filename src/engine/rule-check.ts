@@ -231,7 +231,7 @@ export function checkRules(
     (w.airHeight !== undefined || !(OVERHEAD_CLASSES as readonly string[]).includes(objectClass));
   // An index holding no feature of a class read here meets none: the rings are not looked up.
   const found = [...index.rules.classes].some(reads)
-    ? met(index, rings, (f) => reads(f.objectClass))
+    ? met(index, rings, (f) => reads(f.objectClass) && !f.gaveWay)
     : [];
   let status: RuleStatus = "ok";
   const flags = new Set<string>();

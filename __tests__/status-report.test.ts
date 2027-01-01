@@ -29,6 +29,33 @@ describe("status report request thread", () => {
   });
 });
 
+describe("status report index", () => {
+  const reason = (cells: object[], why?: string) =>
+    (
+      statusReport({
+        load: {
+          index: { catalogue: { cells }, pyramid: { count: 1 }, hazards: { size: 0 } } as never,
+          indexDir: "/x",
+          built: true,
+          reason: why
+        },
+        monitor: undefined,
+        stopped,
+        now: 0
+      }) as { index: { reason?: string } }
+    ).index.reason;
+
+  test("an overlay passed over is named beside what else there is to say of the index", () => {
+    const cells = [{ name: "US5DETHE" }, { name: "3UABUOYS", overlay: true }];
+    const note = "passed over 3UABUOYS: an overlay that charts no depths, dangers or bridges";
+    expect(reason(cells.slice(0, 1))).toBeUndefined();
+    expect(reason(cells)).toBe(note);
+    expect(reason(cells, "rebuilt the index: its cells changed")).toBe(
+      `rebuilt the index: its cells changed; ${note}`
+    );
+  });
+});
+
 describe("status report paths", () => {
   test("the index directory and the full paths in reasons are not reported", () => {
     const wfs = {

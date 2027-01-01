@@ -81,6 +81,8 @@ export interface RuleFeature {
   drawn?: Geom;
   /** A part of a spanned object cut at ±180° after its first, which carries `drawn`. */
   spanPart?: true;
+  /** A blank clearance a more detailed cell's object stands for (`spatial/blank-clearance.ts`): no verdict reads it. */
+  gaveWay?: true;
 }
 
 function number(v: unknown): number | undefined {

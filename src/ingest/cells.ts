@@ -44,6 +44,19 @@ export interface CellInfo {
   positionQuality?: boolean;
   /** Read from Charts Provider's offer, not from the cells directory, which need not hold it. */
   offered?: boolean;
+  /**
+   * An overlay for other cells, such as the USACE's buoys: it charts nothing the index reads, and
+   * has no coverage. It is listed so a start finds the cells it built from, and counts for nothing.
+   */
+  overlay?: boolean;
+}
+
+/** What is said of the overlays among `cells`; undefined when there are none. */
+export function overlayNote(cells: readonly CellInfo[]): string | undefined {
+  const names = cells.filter((c) => c.overlay).map((c) => c.name);
+  return names.length === 0
+    ? undefined
+    : `passed over ${names.join(", ")}: an overlay that charts no depths, dangers or bridges`;
 }
 
 /**
@@ -139,7 +152,8 @@ function parseCell(raw: unknown, index: number): CellInfo {
     files: typeof r.files === "string" ? r.files : undefined,
     compilationScale: finiteOrUndefined(r.compilationScale),
     positionQuality: onlyTrue(r.positionQuality),
-    offered: onlyTrue(r.offered)
+    offered: onlyTrue(r.offered),
+    overlay: onlyTrue(r.overlay)
   };
 }
 

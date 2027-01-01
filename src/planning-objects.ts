@@ -94,7 +94,7 @@ export function chartObjects(index: ChartIndex, sw: LonLat, ne: LonLat): ChartOb
   const from = new Map<string, number>();
   return index.rules
     .near(r)
-    .filter((f) => f.objectClass !== FAIRWAY_GAP)
+    .filter((f) => f.objectClass !== FAIRWAY_GAP && !f.gaveWay)
     .filter((f) => {
       const key = objectKey(f);
       if (key === undefined) {

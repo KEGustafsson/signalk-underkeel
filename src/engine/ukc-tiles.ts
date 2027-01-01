@@ -1,10 +1,10 @@
 import { probabilityBelowZero, reaches } from "../foundation/stats";
 import type { NodeStore, NodeValues } from "../spatial/node-store";
-import { FLAGS } from "../spatial/node-store";
+import { FLAGS, UNCHECKED } from "../spatial/node-store";
 import type { Thresholds } from "./lookahead";
 import type { UkcTileCache } from "./ukc-tile-cache";
 import type { TileGeometry } from "./ukc-tile-geometry";
-import { DETAIL_ZOOMS, SLOTS, tileGeometry, UNVERIFIED } from "./ukc-tile-geometry";
+import { DETAIL_ZOOMS, SLOTS, tileGeometry } from "./ukc-tile-geometry";
 import type { ThresholdRange } from "./ukc-reach";
 import { narrow, RANK, reachGrid, SLACK } from "./ukc-reach";
 
@@ -88,7 +88,7 @@ function classed(
   if (reaches(risk, warn)) {
     return "danger";
   }
-  if (v.flags & UNVERIFIED) {
+  if (v.flags & UNCHECKED) {
     return "unverified";
   }
   if (reaches(risk, alert)) {
@@ -109,7 +109,7 @@ function narrowAll(
   const t = input.threshold;
   const { warn, alert } = input.thresholds;
   narrow(range, v.dMin, sigma, t, risk, warn);
-  if (!(v.flags & UNVERIFIED)) {
+  if (!(v.flags & UNCHECKED)) {
     narrow(range, v.dMin, sigma, t, risk, alert);
   }
   if (bound && risk < warn) {

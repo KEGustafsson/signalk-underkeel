@@ -84,6 +84,14 @@ describe("water-level resolution", () => {
     expect(CHART_DATUM.sigma).toBe(CHART_DATUM_SIGMA);
   });
 
+  test("no provider on the Great Lakes' Low Water Datum is chart datum for depth, and no bound for bridges", () => {
+    const lakes = datumUses([cell("US5DETHE", 25)]);
+    expect(resolveWaterLevel(undefined, lakes, undefined, NOW, NOW)).toEqual(CHART_DATUM);
+    // The lakes have stood 1.7 m above it: what passes overhead needs a level from a source.
+    const high = highestWaterLevel(undefined, lakes, undefined, NOW, NOW + HOUR, NOW);
+    expect(high.degraded).toBe("no water-level source to bound the high water");
+  });
+
   test("no provider on a datum that is not low water is degraded and names it and the source to set", () => {
     // Finnish cells on mean water: the Baltic is often 0.3-0.8 m below it.
     const uses = datumUses([cell("LAT", 23), cell("FI", 3), cell("FI2", 26)]);

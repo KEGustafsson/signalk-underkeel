@@ -525,6 +525,22 @@ coverage past the box get a `reason`. The build process posts its phase and coun
 | DSID / `M_SDAT`, `M_VDAT`     | sounding / vertical datum              | water-level reduction (§4.5); `DSPM_CSCL` compilation scale (§4.4)              |
 | Edge, nodes (GDAL primitives) | `QUAPOS`, `POSACC`                     | spatial records not surveyed: the drawing they bound widens to 4× its σ (§4.3)  |
 
+**Decision (a stated depth beats an assumed one, 2027-01-01, invariant 1, issue #141).** A rock,
+wreck or obstruction whose `VALSOU` the cell leaves out is land where its `WATLEV` says it dries
+(1, 2, 4, 6) and is read at 0 m otherwise. That 0 m is this plugin's assumption, not the chart's, so
+an object always under water (`WATLEV` 3) keeps it marked (`DepthFeature.assumed`). Where an
+official cell's own dredged areas cover a leaf, such an object charted as a line or an area gives
+way to the dredged depth, and the leaf carries `DEPTH_UNKNOWN` (`spatial/give-way.ts`, `asStated`):
+a route leg there is `unverified` with its reason, never `ok`, and the look-ahead at least `alert`.
+NOAA's US5DETFD charts two exposed pipelines without a depth from bank to bank of the Detroit
+River's Fighting Island Channel, dredged to 8.6 m for ships; at 0 m they failed every route down
+the river and sounded the alarm in mid-channel. All else stays at 0 m: a point, which a boat can go
+round; an object outside dredged water; and one on a source not for navigation, where every leg is
+`unverified` already and only `fail` sets a danger apart. Reading every such object as unverified
+was weighed and dropped: the river's harbour cells chart 678, 17 of them in dredged water. The IHO's
+own rule (S-101 DCEG 30.1, `defaultClearanceDepth`) gives these lines 0.1 m, which keeps the
+channel closed. The flag does not stop the survey shadow (§4.3): a survey still places the water.
+
 **Coverage mosaic.** For every location, use the cell from the **largest-scale usage band**
 that covers it. Where bands overlap, the larger scale wins, and the smaller scale is used only
 to fill gaps. A cell's band is the third character of its name, else its `DSID_INTU`, else its
@@ -532,6 +548,16 @@ to fill gaps. A cell's band is the third character of its name, else its `DSID_I
 1:90 000, coastal to 1:350 000, general to 1:1 500 000, overview beyond). Inland ENC cells
 carry navigational purpose 7 in both, outside 1–6; Rijkswaterstaat's, at 1:2 000, are
 berthing. A cell with none of the three is rejected (issue #50).
+
+**Overlays (decision, 2027-01-01, issue #141).** A cell without `M_COVR` is refused, and with it the
+build, since it would be listed while charting nothing. The USACE's `3UABUOYS`, 11 752 buoys drawn
+over other cells from the Gulf to the Great Lakes, has none to give: its header states no meta
+objects (`DSSI_NOMR` 0), and nothing in it is read. Such a cell is listed marked
+(`CellInfo.overlay`), so the next start finds the cells it built from, and named in `GET /status` and
+the setup check. It has no reach, and its datum relates no water level (VERDAT 12 beside NOAA's 25
+would leave the charts on no one datum). A cell that charts anything without coverage, or whose
+header states meta objects it does not hold, as one cut short does, is refused as before: left out,
+it could hide a rock.
 
 **Units (decision, 2026-12-07, invariant 1).** A cell's depths and heights are read in the units
 its DSID states (`DSPM_DUNI`, `DSPM_HUNI`; absent, metres) and converted to metres before any
@@ -649,7 +675,7 @@ interface Cell {
   surveySigmaP: number; // widest σP of the assessed quality zones reaching it (chart position)
   topoSigmaP: number; // widest σ of its land and shoreline objects' own positions (§4.4), 0 if none
   bathyDMin: number; // shallowest depth its survey places: dMin without those objects
-  flags: number; // SWEPT | NO_COVERAGE | UNASSESSED | DREDGED | LIVECHART_ADJUSTED; proposed: CSB_ADJUSTED (§4.2 item 4)
+  flags: number; // SWEPT | NO_COVERAGE | UNASSESSED | DREDGED | DEPTH_UNKNOWN | LIVECHART_ADJUSTED; proposed: CSB_ADJUSTED (§4.2 item 4)
   cellRef: number; // index into cells.json (edition provenance)
 }
 ```
@@ -664,7 +690,8 @@ lower bound from one lookup.
 **Burning hazards.** A point hazard or sounding in assessed water falls in the leaves it
 touches; the query spreads it by its survey's σP like an area (graded chart position,
 below). One in unassessed water, where no σP is spread, is rasterised into every cell within
-`k·σP` of it (k = 2, σP the unassessed 500 m). The R-tree keeps the exact geometry for
+`k·σP` of it (k = 2, σP the unassessed 500 m). Land or shoreline charted as a point is not burned
+where the drawing places it (topography, below). The R-tree keeps the exact geometry for
 explanations and for refinement near the threshold. A burn disc more than 8 tiles wide does
 not by itself subdivide a tile: the tile takes the disc's depth over its whole area, which is
 pessimistic by at most one tile width.
@@ -756,7 +783,11 @@ spreads (`bathyDMin`) leaves them out. A leaf on a spatial record that is not su
 (QUAPOS other than 1, 10 or 11) reads them as drawn from a source four times smaller in
 scale (`NOT_SURVEYED_SCALE`, 24 m at 1:12 000), or by its survey's σP (the unassessed one
 where it has none) in a cell with no compilation scale; a stated POSACC widens the σ to half
-of it.
+of it. Charted as a point, such an object spreads the same way (pyramid version 14, #141): a boat
+hoist stands ashore, outside every quality zone, and burned as a hazard in unassessed water it
+read as land for 1 km around. NOAA charts 74 such points along the Detroit River, and they closed
+the river at seven latitudes and 2 095 of 16 655 boxes sampled inside its dredged channels; placed
+by the drawing, 575 boxes stay closed, by the banks and the obstructions beside them.
 
 **Decision (depth areas placed by the drawing, 2026-10-23, invariant 1).** CATZOC's position
 accuracy rates where the survey put its soundings and dangers. A cell's depth areas
@@ -944,7 +975,8 @@ A cell with land objects is unchanged: its land holds every leaf it reaches.
 **Invariant, tested by property-based tests:** for any polygon and buffer,
 `pyramid.minDepthOver(poly).dMin ≤ min(source feature depths intersecting poly ⊕ buffer)`,
 the buffer being the query's (the vessel's position uncertainty) widened by a point's burn
-radius in unassessed water; and with chart position on, its P is at least
+radius in unassessed water, and a depth the chart does not state left out where it gave way
+(`DEPTH_UNKNOWN`, §4.2); and with chart position on, its P is at least
 `P(f) · min(Φ(−g/σP), Φ(−ρ(g)))` for any feature f of the survey g metres beyond that buffer,
 ρ the survey shadow above. The pyramid may be pessimistic but must never be optimistic.
 
@@ -1151,9 +1183,13 @@ and `h = 0` would then assume more water than was last observed.
     (`boxRadiusKm` 0 or a large box).
 - Decision (invariant 3): with no water-level source, chart datum (σ 0.3 m) applies as a
   measured level only where every cell's stated datum, and every datum-area code, is a low-water
-  datum (VERDAT 1, 2, 4–15, 22, 23, 27, and the Inland ENC low-water references 31, 36 and 38
-  and approximate LAT, 42, from the Inland ENC encoding guide; issue #50), on which the tide
-  seldom leaves less water than charted.
+  datum (VERDAT 1, 2, 4–15, 22, 23, 27, the Inland ENC low-water references 31, 36 and 38
+  and approximate LAT, 42, from the Inland ENC encoding guide, issue #50, and 25, by which NOAA's
+  cells state the Great Lakes' Low Water Datum, issue #141), on which the tide
+  seldom leaves less water than charted. In NOAA's hourly levels for 2000–2025 the water was below
+  Low Water Datum 0.16 % of the time at Detroit, 0.29 m at most; at Toledo wind took it below for
+  1.8 % and 2.3 m, past the σ of 0.3 m. A clearance is not read from it: with no source the water
+  above it is not bounded (`highestWaterLevel`), and a rise of 2 m is assumed and marked.
   Where one is not (mean water 3, 19 and 26, high water, local), the level is degraded, since the
   Baltic is often 0.3–0.8 m below mean water; the look-ahead is then at best `alert`, legs,
   queries and tiles never `ok` or `clear`, and own soundings are not
@@ -1802,7 +1838,7 @@ keep the full reasons.
    - `ok` — P below the threshold;
    - `marginal` — P between 1× and 5× the threshold;
    - `fail` — worse than that;
-   - `unverified` — the corridor touches `NO_COVERAGE` or `UNASSESSED`.
+   - `unverified` — the corridor touches `NO_COVERAGE`, `UNASSESSED` or `DEPTH_UNKNOWN`.
 
    `unverified` is shown in its own colour and is never folded into `ok`.
 
@@ -2071,6 +2107,18 @@ median of 109 m (Turku, Nauvo, Pargas–Korpo) and 194 m (Helsinki), at most 802
 2 km limit; afterwards no leg beside a bridge line met no clearance, at a cross-track limit of 0
 or 30 m, where 4, 1 and 2 bridges had such a leg before. A long span can hold a leg in a neighbouring
 channel that the bridge does not cross; land between them stops it.
+
+**Decision (a blank clearance gives way, 2027-01-01, issue #141).** A leg is held to every overhead
+object over it, on any chart, so a bridge whose clearance only the harbour cell states left the leg
+`unverified` by the smaller-scale cell's blank. At index build a blank gives way where a cell of a
+larger band (an advisory cell ranks below all) draws the same class of object at every part of it,
+its area included, within 1 mm at the smaller cell's compilation scale, at most 100 m
+(`src/spatial/blank-clearance.ts`, `RULES_VERSION` 6). A stated clearance never gives way, so no
+clearance is raised, and a blank that no more detailed cell draws stays. The object is kept in the
+index, marked, since a later build may take it from there after the detailed cell is gone; each build
+marks anew. Over NOAA's Detroit River cells, 178 of the 282 blanks in the 1:90 000 cells give way, the
+Gordie Howe bridge (49.9 m) and the cable beside it (50.2 m) among them; 102 of the others no larger
+cell draws. No smaller-scale cell states a clearance below the harbour cell's.
 
 - **Clearance.** Only with an air height (the vessel's, or a request's or session's; the
   configured one holds when a request gives the draft of an otherwise unresolved vessel). A

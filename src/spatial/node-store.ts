@@ -22,13 +22,15 @@ export type { ChartPosition, NodeFacts, NodeValues } from "./node-values";
 export {
   combine,
   EMPTY,
-  FLAGS,
   flagNames,
+  FLAGS,
   joinPosition,
   NO_DATA,
   noFacts,
   surveyOnly,
-  UNINDEXED
+  UNCHECKED,
+  UNINDEXED,
+  UNPLACED
 } from "./node-values";
 
 /** Zoom of living-chart cells (plan §4.13), capped at the leaf zoom. */

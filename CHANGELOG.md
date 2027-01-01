@@ -21,6 +21,12 @@ All notable changes to signalk-underkeel are documented here.
 - The alarm sounds in a silent area while `navigation.state` says anything but `moored`, as
   signalk-autostate sets it, and while an echo sounder shows less water than the boat needs. Where
   nothing sets the state, an area is silent under way, too.
+- A pipeline or other obstruction across a dredged channel, whose depth an official chart does not
+  state, no longer counts as 0 m there: the dredged depth counts, and the water is marked
+  `DEPTH_UNKNOWN`. A route over it is `unverified` with the reason instead of `fail`, and the
+  look-ahead gives a notice without sound instead of the alarm. A rock or wreck charted as a point,
+  and anything outside a dredged channel, stays at 0 m (#141). signalk-route-planner 0.9.0 and older
+  take a flag they do not know for closed water.
 - The regions of the silent areas are read every minute, so one moved on the plotter counts without
   a restart. One deleted there is forgotten. It used to stay in the settings, and was logged as an
   error at every start.
@@ -36,6 +42,18 @@ All notable changes to signalk-underkeel are documented here.
 
 - An alarm or warning no longer goes quiet when the position is lost. It sounds on, with the reason,
   until the chart can be checked again. Before, the sound stopped 10 s after the GPS did.
+- NOAA's Great Lakes charts no longer count as off low water with no water-level source, which left
+  every leg `unverified`. Their datum, VERDAT 25, is the lakes' Low Water Datum (#141). Wind can take
+  the water below it, 2.3 m at Toledo: see [Water level](README.md#water-level).
+- A buoy overlay without coverage among the charts, such as the US Army Corps of Engineers'
+  `3UABUOYS`, no longer stops the whole index from being built. It is passed over and named in the
+  status and the setup check (#141). A chart with depths but no coverage is still refused.
+- A bridge or cable whose clearance the harbour chart states no longer leaves a leg `unverified`
+  because a small-scale chart draws it without one (`CLEARANCE_UNKNOWN`), as at the Gordie Howe
+  bridge over the Detroit River (#141). A clearance any chart states still counts.
+- A boat hoist, dock or islet charted as a point no longer reads as land for 1 km around it where it
+  stands outside the survey zones, as one ashore does. Those along the Detroit River closed its ship
+  channels to every route and sounded the alarm in them (#141). The saved index is rebuilt once.
 
 ## [0.18.0] - 2026-12-30
 

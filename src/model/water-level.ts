@@ -456,13 +456,16 @@ function iso(t: number): string {
 /**
  * S-57 VERDAT codes of low-water datums: the tide seldom leaves less water
  * than charted, so chart datum with σ 0.3 m stands in for an unknown level.
+ * 25, the International Great Lakes Datum 1985, is how NOAA's cells state the
+ * lakes' Low Water Datum: Detroit's hourly levels of 2000–2025 were below it
+ * 0.16 % of the time, by 0.29 m at most (#141).
  * The Inland ENC encoding guide adds 31 (local low water reference level),
  * 36 (the Danube Commission's low water level), 38 (the Dutch river low
  * water reference level, OLR) and 42 (approximate LAT, Rijkswaterstaat's
  * Waddenzee cells).
  */
 const LOW_WATER_DATUMS = new Set([
-  1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 22, 23, 27, 31, 36, 38, 42
+  1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 22, 23, 25, 27, 31, 36, 38, 42
 ]);
 
 export function isLowWaterDatum(verdat: number): boolean {

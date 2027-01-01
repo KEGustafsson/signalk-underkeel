@@ -19,8 +19,7 @@ import { InputsChanged } from "../ingest/s101-files";
 import type { ChartIndex } from "./chart-index";
 import { stageChartIndex } from "./chart-index";
 import { HazardIndex } from "./hazards";
-import { RuleIndex } from "./rules";
-import { spanOverhead } from "./overhead-span";
+import { indexedRules } from "./blank-clearance";
 import type { IndexParts } from "./index-parts";
 import { indexParts } from "./index-parts";
 import type { NodeColumns } from "./node-store";
@@ -223,7 +222,7 @@ async function buildRegions(
     catalogue: { version: 1, cells: s.infos },
     pyramid,
     hazards: new HazardIndex(s.hazards),
-    rules: new RuleIndex(spanOverhead(s.rules, pyramid)),
+    rules: indexedRules(s.rules, s.infos, pyramid),
     reaches: s.reaches,
     cols,
     roots: { built: roots.length - copies.size, copied: copies.size, nodesCopied },

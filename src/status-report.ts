@@ -1,5 +1,6 @@
 import { berthHere, offersBerth } from "./berth-service";
 import { publicReason } from "./foundation/public-text";
+import { overlayNote } from "./ingest/cells";
 import type { EngineStatus } from "./foundation/state";
 import type { IndexLoad } from "./index-loader";
 import type { Monitor } from "./monitor";
@@ -20,18 +21,30 @@ function areaSection(m: Monitor | undefined, errors: string[] | undefined): obje
 
 /** Body of `GET /status`: engine state, index provenance and look-ahead summary; `?summary` without the per-cell lists. */
 
+/** Why there is no index, or what there is to say of it: its notes and the overlays passed over. */
+function indexReason(
+  load: IndexLoad | undefined,
+  monitor: Monitor | undefined
+): string | undefined {
+  const index = load?.index;
+  if (index) {
+    const notes = [publicReason(load.reason), overlayNote(index.catalogue.cells)];
+    return notes.filter((n) => n !== undefined).join("; ") || undefined;
+  }
+  // The engine's reason is why, and follows a first box build as it runs.
+  return publicReason(monitor?.last.state === "off" ? monitor.last.reason : load?.reason);
+}
+
 function indexSection(
   load: IndexLoad | undefined,
   monitor: Monitor | undefined,
   summary: boolean
 ): Record<string, unknown> {
   const index = load?.index;
-  // Without an index the engine's reason is why, and follows a first box build as it runs.
-  const reason = !index && monitor?.last.state === "off" ? monitor.last.reason : load?.reason;
   return {
     loaded: index !== undefined,
     built: load?.built ?? false,
-    reason: publicReason(reason),
+    reason: indexReason(load, monitor),
     nodes: index?.pyramid.count ?? 0,
     hazards: index?.hazards.size ?? 0,
     ...(summary ? {} : { cells: index?.catalogue.cells ?? [] })

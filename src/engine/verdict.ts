@@ -91,7 +91,8 @@ export function classify(
 /**
  * A clear answer is downgraded when it rests on less than full input:
  * without course and speed only the vessel's own footprint is checked
- * (`unknown`), and a fallback water level is published as an alert.
+ * (`unknown`), and something across dredged water at a depth the chart does
+ * not state, or a fallback water level, is published as an alert.
  */
 export function degrade(
   c: Verdict,
@@ -109,6 +110,11 @@ export function degrade(
       state: "unknown",
       reason: "course or speed stale: only the current position is checked"
     };
+  }
+  const unknown = fps.find((f) => f.flags & FLAGS.DEPTH_UNKNOWN);
+  if (unknown) {
+    const where = unknown.t === 0 ? "under the vessel" : "ahead";
+    return { ...c, state: "alert", reason: `obstruction ${where}, depth not charted` };
   }
   if (wl.degraded) {
     return { ...c, state: "alert", reason: wl.degraded };

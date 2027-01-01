@@ -161,9 +161,14 @@ function touches(z: Zone, bbox: Rect): boolean {
   return polygonsTouchPoint(z.shape, bbox.minX, bbox.minY);
 }
 
-/** Only point hazards and soundings are burned. */
+/**
+ * Only point hazards and soundings are burned. Land and shoreline charted as a point (a boat
+ * hoist, a dock, an islet) is placed by the chart's drawing (`DepthFeature.topoSigma`), as it is
+ * when charted as a line or an area: standing ashore, outside every quality zone, it was burned
+ * as land 1 km around (#141).
+ */
 const burns = (f: ChartFeature): boolean =>
-  f.role === "depth" && f.hazard === true && f.geom.type === "point";
+  f.role === "depth" && f.hazard === true && f.geom.type === "point" && f.topoSigma === undefined;
 
 /**
  * Burn radius of a point hazard or sounding. In assessed water it is 0: the

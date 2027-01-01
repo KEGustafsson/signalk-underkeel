@@ -3,7 +3,7 @@ import { splitLine, splitRing } from "../foundation/antimeridian";
 import type { LonLat } from "../foundation/geo";
 import { wrapLon } from "../foundation/geo";
 import { reaches } from "../foundation/stats";
-import { FLAGS } from "../spatial/node-store";
+import { UNCHECKED } from "../spatial/node-store";
 import type { FootprintResult, LookaheadResult, Thresholds, WorstPoint } from "./lookahead";
 
 /**
@@ -36,9 +36,6 @@ const cm = (v: number | null): number | null => (v === null ? null : Math.round(
 
 export type FootprintClass = "clear" | "caution" | "danger" | "unverified";
 
-/** Survey quality or source a depth cannot be called clear on. */
-const UNVERIFIED_FLAGS = FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NOT_FOR_NAVIGATION;
-
 /**
  * Colour class of a footprint (plan §5.4: green, amber, red by P). A
  * charted danger outranks missing coverage, since the danger is known
@@ -54,7 +51,7 @@ export function classOf(
   if (reaches(f.risk, th.warn)) {
     return "danger";
   }
-  if (f.uncovered || f.charted === null || ((f.flags ?? 0) & UNVERIFIED_FLAGS) !== 0) {
+  if (f.uncovered || f.charted === null || ((f.flags ?? 0) & UNCHECKED) !== 0) {
     return "unverified";
   }
   if (reaches(f.risk, th.alert)) {

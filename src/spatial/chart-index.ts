@@ -8,8 +8,9 @@ import { parseCatalogue } from "../ingest/cells";
 import type { ChartFeature, DepthFeature } from "../ingest/features";
 import { isOtherHazardsVersion, readHazards, serializeHazards } from "./hazard-file";
 import { HazardIndex } from "./hazards";
-import { spanOverhead } from "./overhead-span";
-import { isCurrentRules, readRules, RuleIndex, serializeRules } from "./rules";
+import { indexedRules } from "./blank-clearance";
+import type { RuleIndex } from "./rules";
+import { isCurrentRules, readRules, serializeRules } from "./rules";
 import type { NodeStore } from "./node-store";
 import type { BuildOptions } from "./pyramid-build";
 import { buildPyramid } from "./pyramid-build";
@@ -59,11 +60,10 @@ export function buildChartIndex(cells: ReadCell[], opts: Partial<BuildOptions> =
     catalogue: { version: 1, cells: cells.map((c) => c.info) },
     pyramid,
     hazards: new HazardIndex(features.filter(isNamedHazard)),
-    rules: new RuleIndex(
-      spanOverhead(
-        cells.flatMap((c) => c.rules),
-        pyramid
-      )
+    rules: indexedRules(
+      cells.flatMap((c) => c.rules),
+      cells.map((c) => c.info),
+      pyramid
     )
   });
 }

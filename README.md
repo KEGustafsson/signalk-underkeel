@@ -125,7 +125,8 @@ are read from the sets downloaded in its Open Data Charts tab, also with no ENC.
 S-57 cells are read in place with GDAL compiled to WebAssembly (gdal3.js), which the plugin
 installs with it, and the updates are applied as they are read.
 Nothing is converted or written next to the cells. A cell without an `M_COVR` coverage layer
-is rejected. A cell's usage band comes from the third character of its name, else from its
+is rejected, unless it is an overlay that charts nothing the plugin reads, such as the US Army Corps
+of Engineers' buoys: that one is passed over and named in the status and the setup check. A cell's usage band comes from the third character of its name, else from its
 `DSID_INTU`, else from its compilation scale by the IHO ranges: Inland ENC cells, purpose 7 in
 both, at 1:2 000 are berthing (6). An S-101 cell's comes from its optimum display scale by the
 same ranges. Depths in feet or fathoms and heights in feet, as the cell's
@@ -258,13 +259,17 @@ charts provider and **Charts provider** is chosen, which the setup check asks fo
 The chart gives depths below chart datum; the water level is how far the sea stands above it.
 
 - `none`: chart datum, with σ 0.3 m for the unknown tide. Low-water datums include the Inland
-  ENC low-water references (VERDAT 31, 36, 38) and approximate LAT (42, Rijkswaterstaat's
-  Waddenzee cells). On a chart whose datum is not a
+  ENC low-water references (VERDAT 31, 36, 38), approximate LAT (42, Rijkswaterstaat's
+  Waddenzee cells) and the Great Lakes' Low Water Datum (25, as NOAA's cells state it). Wind can
+  take the water further below it than σ allows for: 2.3 m at Toledo in the west of Lake Erie, in
+  NOAA's levels for 2000–2025. On a chart whose datum is not a
   low-water datum, such as the Finnish mean-water ENCs (VERDAT 3, 19 and 26), this is a degraded
   level: the state is at best `alert`, route legs at best `unverified`, nothing `clear`, and
   own soundings are not used until a source is configured. The reason names
   the source to set: `fmi` in Finnish waters, otherwise `signalk-tide` or `manual`.
-- `manual`: a fixed height above chart datum with its σ.
+- `manual`: a fixed height above chart datum with its σ. It bounds the water from above too, for
+  bridges: at 0 m with σ 0.3 m it says the water stands at most 0.6 m above chart datum, while the
+  Great Lakes stood 1.7 m above theirs in the summer of 2019. Enter the gauge's level.
 - `signalk-tide`: for 5 minutes after each reading, `environment.tide.heightNow` alone, for
   depth and for bridges and cables. After that, depth takes the lower of `heightNow` and
   `heightLow` until 6 h past `timeLow`, and bridges and cables the higher of `heightNow` and
@@ -419,8 +424,8 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 
 - Stale position, a missing draft, a missing index, missing chart coverage or a fallback water
   level never give `normal`; each gives `unknown`, `off`, `warn` or `alert` with a reason.
-- A route leg without chart coverage or with unassessed survey quality is `unverified`, never
-  `ok`.
+- A route leg without chart coverage, with unassessed survey quality or over something of unknown
+  depth in a dredged channel is `unverified`, never `ok`.
 - The plugin never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`.
 - A silent area never turns a warning into `normal`.
@@ -593,7 +598,8 @@ setup steps and under the expert boat settings, 0.5 m unless set) fails the leg 
 With no air height set in either place no bridge or cable is checked; the setup check says so.
 A bridge or cable the chart draws shorter than the water under it, as the FTIA's 100 m bridge
 lines and 50 m disks, is held across that water: its ends in water are extended to land or the
-chart's edge, at most 2 km. A clearance that states
+chart's edge, at most 2 km. Where a small-scale chart leaves a clearance blank and a more detailed
+one draws the same bridge or cable, the detailed one's clearance counts. A clearance that states
 no datum is held to the highest water above chart datum, and one whose stated datum the water
 level cannot be related to, or with no water level known, to a rise of 2 m: too low at that, or
 not charted at all, it leaves the leg `unverified` (`CLEARANCE_UNKNOWN`); a higher one
@@ -802,12 +808,13 @@ coding guidelines, validation per change area and pull-request expectations. Its
 invariants hold in every change; a change that weakens one needs a recorded decision in the
 development plan first:
 
-1. A spatial query never returns a depth deeper than any source feature under the polygon plus
+1. A spatial query never returns a depth deeper than any the charts state under the polygon plus
    its position-uncertainty buffer.
 2. A deeper draft, a lower water level or a larger position uncertainty never lowers
    P(UKC < 0).
 3. Stale or missing input never produces `normal`.
-4. Route legs without coverage or with unassessed survey quality are `unverified`, never `ok`.
+4. Route legs without coverage, with unassessed survey quality or over something whose depth is not
+   known are `unverified`, never `ok`.
 5. Own soundings may make a cell shallower, never deeper.
 6. The plugin never sends autopilot or steering commands.
 7. `notifications.grounding` means aground; look-ahead warnings use

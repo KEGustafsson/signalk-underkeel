@@ -7,7 +7,7 @@ import { sigmaExtra, thresholdDepth } from "../model/uncertainty";
 import type { DynamicsOptions, VesselModel } from "../model/vessel";
 import { vesselTerms } from "../model/vessel";
 import type { ChartIndex } from "../spatial/chart-index";
-import { FLAGS, flagNames } from "../spatial/node-store";
+import { FLAGS, flagNames, UNCHECKED } from "../spatial/node-store";
 import type { DepthResult, RiskTile } from "../spatial/pyramid";
 import { footprintGeom, mercatorBuffer, minDepthOver } from "../spatial/pyramid";
 import { crossesLand } from "../spatial/land-line";
@@ -20,6 +20,7 @@ import type { LegDepth, Scoring } from "./leg-depth";
 import { bridgedSteps, CLEARANCE_RESOLUTION, corridorSteps } from "./leg-depth";
 import type { Steps } from "./steps";
 import { drain, stepped } from "./steps";
+import { legReason } from "./leg-reason";
 import { applyRules } from "./rule-check";
 import type { LevelRead } from "./level-reads";
 import { recording } from "./level-reads";
@@ -112,10 +113,6 @@ export { drain, stepped } from "./steps";
 /** P at or above this fails a leg whatever the accepted probability. */
 const FAIL_RISK = 0.5;
 
-/** Flags that leave a corridor unchecked: such a leg is never `ok` (safety invariant 4). */
-export const UNCHECKED =
-  FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NO_DEPTH | FLAGS.NOT_FOR_NAVIGATION;
-
 function statusOf(risk: number, charted: number | null, flags: number, p: number): LegStatus {
   if (reaches(risk, Math.min(5 * p, Math.max(p, FAIL_RISK)))) {
     return "fail";
@@ -203,7 +200,7 @@ export function* legSteps(
     flags,
     worst: tile && { position: tile.center, hazard: why?.hazard },
     explanation: why?.explanation,
-    ...overheadReason(input, flags)
+    ...legReason(input, status, flags)
   };
   return {
     leg,
@@ -212,22 +209,6 @@ export function* legSteps(
     reads
   };
 }
-
-/**
- * A leg's reason when it is checked for an air height over water whose depths come from data
- * not for navigation (plan §4.11, decision 2026-12-03): Open Data Charts and the Traficom WFS
- * chart bridges and overhead cables only where their sources do, so a leg passing none may still
- * pass under one. The leg is unverified already; this says that its air height is too, without a
- * flag a planner would read as closed water.
- */
-export const OVERHEAD_ADVISORY_REASON =
-  "air height checked only against the bridges and overhead cables these charts show, which may not be all there are";
-
-/** OVERHEAD_ADVISORY_REASON as a leg's reason, where it applies. */
-const overheadReason = (input: RouteCheckInput, flags: readonly string[]): { reason?: string } =>
-  input.vessel.airHeight !== undefined && flags.includes("NOT_FOR_NAVIGATION")
-    ? { reason: OVERHEAD_ADVISORY_REASON }
-    : {};
 
 /**
  * The flag of a leg whose own line crosses land (`land-line.ts`), beside the LAND of a corridor

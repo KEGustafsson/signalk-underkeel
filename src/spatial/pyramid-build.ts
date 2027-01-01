@@ -15,7 +15,8 @@ import { buildArea, DEFAULT_BUILD, deepestZoom, prepareItems, stopZoom } from ".
 import type { ChartPosition, NodeColumns, NodeValues } from "./node-store";
 import { combine, EMPTY, FLAGS, joinPosition, NO_DATA, NodeStore } from "./node-store";
 import { chartPosition, NO_POSITION } from "./build-position";
-import { dredgedCells, giveWay, isDredgedArea, sweptDepth, tileFlags } from "./give-way";
+import type { Cover } from "./give-way";
+import { asStated, dredgedCells, giveWay, isDredgedArea, sweptDepth, tileFlags } from "./give-way";
 import { sigmaFor, SWEPT_SIGMA_D } from "./quality";
 import type { ShoreIn, Tile } from "./shore";
 import { SHORE_ABOVE, shoreAbove, shoreHere, shoreIn, shoreTiles } from "./shore";
@@ -34,10 +35,8 @@ function depthOf(f: ChartFeature): number | undefined {
   return f.role === "depth" || f.role === "swept" ? f.depth : undefined;
 }
 
-interface Analysis {
+interface Analysis extends Cover {
   hits: Hit[];
-  /** Highest rank (`rank`) whose coverage holds the whole tile. */
-  bandFull: number | undefined;
   /** A larger-scale cell's coverage boundary crosses the tile. */
   coverageEdge: boolean;
   /** Catalogue index of the covering cell when it is advisory (Traficom WFS, Open Data Charts). */
@@ -47,10 +46,6 @@ interface Analysis {
   finest: number;
   /** A dredged area's edge crosses the tile over its cell's depth area: split past the leaf. */
   sweptEdge: boolean;
-  /** Dredged areas cover the whole tile, alone or side by side (`dredgedCells`). */
-  dredgedCover: boolean;
-  /** The depth sweeps guarantee over the whole tile (`sweptDepth`), if they cover it. */
-  sweptCover: number | undefined;
   /**
    * A shore crosses the tile (`shore.ts`): its depth areas, in a cell that charts no land, and
    * their edges in it. The tile splits past the leaf, and is land where it stops.
@@ -137,7 +132,7 @@ function analyse(
   const covers = (own: Hit[]): boolean => hitsCover(own, rect);
   const hits = giveWay(reaching, covers);
   // Dredged all over, by one area or by several meeting along a seam: DREDGED.
-  const dredgedCover = dredgedCells(hits, covers).size > 0;
+  const dredged = dredgedCells(hits, covers);
   const sweptCover = sweptDepth(hits, covers);
   const shallowest = minFullDepth(hits);
   const depthEdge = hits.some((h) => {
@@ -184,7 +179,7 @@ function analyse(
     needsSplit,
     finest,
     sweptEdge,
-    dredgedCover,
+    dredged,
     sweptCover,
     shore
   };
@@ -198,13 +193,15 @@ const drawnSigma = (f: ChartFeature): number | undefined =>
  * Whether a feature containing the whole tile gives every child all `f`
  * would: a depth no deeper, placed the same way (`chartPosition`), and when
  * drawn a σ no narrower. A sounding inside a shallower drawn area still
- * sets the depth its survey places, and spreads by the survey's σ.
+ * sets the depth its survey places, and spreads by the survey's σ. An assumed
+ * depth stands for no other and no other for it: in a leaf it may give way, and
+ * leaves its mark (`asStated`).
  */
 function dominated(f: DepthFeature, full: Hit[]): boolean {
   const sigma = f.topoSigma;
   return full.some(({ item: { f: g } }) => {
     const d = depthOf(g);
-    if (d === undefined || d > f.depth) {
+    if (d === undefined || d > f.depth || f.assumed || (g.role === "depth" && g.assumed)) {
       return false;
     }
     const s = drawnSigma(g);
@@ -300,12 +297,7 @@ function uniformValues(a: Analysis, rect: Rect, opts: BuildOptions): NodeValues 
   const advisory = a.advisoryCell !== undefined || a.hits.some((h) => h.item.f.advisory);
   const unsurveyed = a.hits.filter((h) => h.item.f.role === "unsurveyed");
   const flags =
-    tileFlags(a.hits, {
-      bandFull: a.bandFull,
-      assessed,
-      dredged: a.dredgedCover,
-      swept: a.sweptCover !== undefined
-    }) |
+    tileFlags(a.hits, a, assessed) |
     (advisory ? FLAGS.NOT_FOR_NAVIGATION : 0) |
     (unsurveyed.length > 0 ? FLAGS.NO_COVERAGE : 0);
   const area = a.hits.some(isArea);
@@ -371,16 +363,16 @@ function boxed(values: NodeValues, box: Box | undefined, t: Tile): NodeValues {
     : values;
 }
 
-/** Stores tile `t` as a leaf with `values`, read from the features `a` holds. */
+/** Stores tile `t` as a leaf, read from the features `given` holds as the chart states them. */
 function leaf(
   store: NodeStore,
   opts: BuildOptions,
   box: Box | undefined,
   t: Tile,
-  a: Analysis,
-  values: NodeValues
+  given: Analysis
 ): Evaluated {
-  const v = boxed(values, box, t);
+  const a = asStated(given);
+  const v = boxed(uniformValues(a, tileRect(...t), opts), box, t);
   const position = chartPosition(a.hits, v, opts);
   store.add(...t, v, false, position);
   return { v, position };
@@ -478,7 +470,7 @@ function evaluate(
       : shore;
   const a = analyse(all, rect, tileGround, z >= opts.leafZoom ? { above } : undefined);
   if (stops(a, z, opts, box !== undefined && acrossEdge(box, rect))) {
-    return leaf(store, opts, box, [z, x, y], a, uniformValues(a, rect, opts));
+    return leaf(store, opts, box, [z, x, y], a);
   }
   // A swept area's edge in the tile too: every tile under it is read from its own features.
   if (a.shore && !a.sweptEdge) {

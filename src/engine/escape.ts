@@ -2,6 +2,7 @@ import type { LonLat } from "../foundation/geo";
 import { reaches } from "../foundation/stats";
 import type { VesselModel } from "../model/vessel";
 import type { ChartIndex } from "../spatial/chart-index";
+import { FLAGS } from "../spatial/node-store";
 import type { Motion, Scoring } from "./fan";
 import { footprint, spanOf } from "./fan";
 import type { LookaheadOptions } from "./lookahead";
@@ -11,7 +12,7 @@ import { escapeMembers } from "./trajectory";
 /**
  * Seconds until P reaches warn or the footprint leaves chart coverage along
  * one heading's fan of tracks; Infinity when neither happens. Uncharted
- * water is never clear.
+ * water is never clear, nor is water with something of unknown depth in it.
  * A walk may stop at certain land, which is P ≥ warn whatever its coverage.
  * The footprint at t = 0 is the same hull on every heading, so it is skipped:
  * when it is risky every heading would score 0.
@@ -34,7 +35,8 @@ function headingTts(
     }
     const span = spanOf(times[i - 1], step);
     const fp = footprint(t, origin, tracks, m, vessel, index, s, opts, true, span);
-    if (fp.uncovered || reaches(fp.risk, opts.thresholds.warn)) {
+    const unknown = fp.uncovered || (fp.flags & FLAGS.DEPTH_UNKNOWN) !== 0;
+    if (unknown || reaches(fp.risk, opts.thresholds.warn)) {
       return t;
     }
   }

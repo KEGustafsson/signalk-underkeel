@@ -179,6 +179,14 @@ area exists.
 | `PONTON`, `FLODOC`, `HULKES` | land                                                                             |
 | `UNSARE`                     | no depth: read as a coverage gap, never as water                                 |
 
+The 0 m of an object without a charted depth is the plugin's own assumption. Where the chart
+states a depth made for ships, that one counts instead: a pipeline across a dredged channel gives
+way to the channel's dredged depth and marks the water there `DEPTH_UNKNOWN`. Such water is never
+clear: a route over it is at best `unverified`, and the look-ahead at best gives the notice
+"obstruction ahead, depth not charted". This holds for a line or an area that an official chart says
+is always under water, over dredged water of the same chart. Anything else stays at 0 m, a rock or
+wreck charted as a point too, as a boat can go round it.
+
 An S-101 cell is read as the same objects: each feature type under the S-57 object the IHO's
 S-101 feature catalogue names for it, such as `DepthArea` as `DEPARE` and `FoulGround` as
 `OBSTRN`. Where it states the survey quality for several periods, the worst of them counts.
@@ -210,7 +218,8 @@ flowchart TD
 - A point hazard or sounding in assessed water stays in the tile it falls in; the query spreads
   it by its survey's position uncertainty like a depth area (section 5). One in unassessed
   water, which spreads nothing, is burned into a disc of radius 2 × σP of the unassessed survey,
-  1 km.
+  1 km. Land and shoreline charted as a point, such as a boat hoist or a dock, is placed by the
+  chart's drawing like a shore (below), where the chart states how accurate that is.
 - Each tile also keeps what it spreads by its chart position: its survey's σP with the
   shallowest depth the survey places (soundings and point dangers), and the σ of the chart's
   drawing with the shallowest depth it places (land, shoreline and depth areas). The drawing
@@ -221,7 +230,7 @@ flowchart TD
 - A leaf zoom of 20 makes the smallest tile about 19 m across at 60° N. The Nauvo box built
   158,784 tiles.
 - Each stored tile also carries flags: `NO_COVERAGE`, `UNASSESSED` (no survey quality, or
-  CATZOC U), `SWEPT`, `DREDGED`, `NO_DEPTH`.
+  CATZOC U), `SWEPT`, `DREDGED`, `DEPTH_UNKNOWN`, `NO_DEPTH`.
 
 ### Learning from your own soundings
 
@@ -406,6 +415,8 @@ The rows are checked top to bottom; the first match wins. A clean `normal` is th
 when it rests on less than full input:
 
 - course or speed stale: `unknown` ("only the current position is checked");
+- something of unknown depth across a dredged channel (`DEPTH_UNKNOWN`, section 4): `alert` with the
+  reason.
 - water level is a fallback: `alert` with the fallback's reason.
 
 A state is raised after 2 consecutive seconds at its level and lowered after 5 consecutive seconds
@@ -590,8 +601,8 @@ flowchart TD
 ```
 
 With `none`, chart datum stands in for the level only on charts referred to a low-water datum
-(LAT, MLLW and the like, and the Inland ENC low-water references 31, 36 and 38 and approximate
-LAT, 42), where the tide seldom leaves less water than charted. On a chart whose
+(LAT, MLLW and the like, the Inland ENC low-water references 31, 36 and 38, approximate LAT, 42,
+and the Great Lakes' Low Water Datum, 25), where the tide seldom leaves less water than charted. On a chart whose
 `VERDAT` is mean water (3, 19 and 26, as on the Finnish ENCs), high water or a local datum, the
 Baltic is often 0.3–0.8 m below chart datum, so the level is degraded and treated as a
 fallback, as above, until a source is configured. The reason names the datums and the source
@@ -647,7 +658,7 @@ that tile (section 8):
 | Class        | Colour | Rule                                                             |
 | ------------ | ------ | ---------------------------------------------------------------- |
 | `danger`     | red    | P ≥ warn level (5 %)                                             |
-| `unverified` | purple | no coverage, unassessed survey or no depth data                  |
+| `unverified` | purple | no coverage, unassessed survey, no depth data, or unknown depth  |
 | `caution`    | amber  | P ≥ alert level (1 %)                                            |
 | `clear`      | green  | everything else; never drawn while the water level is a fallback |
 | `land`       | none   | left to the chart                                                |
@@ -770,8 +781,9 @@ navigation line, or 50 m disks. When the index is built, an end of an overhead l
 in water is extended to the land or the edge of the chart, at most 2 km, and a point or disk in
 open water grows to the water around it, so a leg beside the drawn line is still held to the
 clearance. An index saved before 0.15.0 is rebuilt once for it, or not loaded while its charts
-are away (section 3). A clearance the chart does not
-give leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
+are away (section 3). A small-scale chart often draws a bridge without the clearance the harbour chart
+states: its blank gives way to the harbour chart's bridge, while a clearance it does state still
+counts. A clearance no chart gives leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
 on the Traficom WFS and Open Data Charts, is held to the highest water above chart datum: a
 6 m bridge passes a boat 4 m high while the forecast with its uncertainty stays under 1.5 m.
 One whose stated datum the water level cannot be related to, or measured against no
@@ -1017,8 +1029,8 @@ that. Setup opened from the panel keeps the panel's scheme.
 - It never reports `normal` on stale position, missing draft, missing index, missing chart
   coverage or a fallback water level. Each gives `unknown`, `off`, `warn` or `alert` with a
   reason.
-- It never marks a route leg `ok` when the corridor lacks coverage or survey quality; such legs
-  are `unverified`.
+- It never marks a route leg `ok` when the corridor lacks coverage or survey quality, or when
+  something of unknown depth crosses it in a dredged channel; such legs are at best `unverified`.
 - It never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`; look-ahead warnings
   use `notifications.navigation.underKeel`.

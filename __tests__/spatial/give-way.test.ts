@@ -1,5 +1,5 @@
 import type { ChartFeature } from "../../src/ingest/features";
-import { giveWay } from "../../src/spatial/give-way";
+import { asStated, giveWay } from "../../src/spatial/give-way";
 
 /**
  * A cell's depth areas give way to its dredged areas covering a tile (`spatial/give-way.ts`):
@@ -68,5 +68,32 @@ describe("depth areas giving way to dredged areas", () => {
     expect(classes(giveWay(hits, () => true))).toEqual(["DRGARE", "DRGARE"]);
     // One partial area alone never covers the tile, whatever `covers` would say.
     expect(classes(giveWay(hits.slice(0, 2), () => true))).toEqual(["DEPARE", "DRGARE"]);
+  });
+});
+
+describe("an assumed depth giving way to a stated one", () => {
+  const pipeline = depth("OBSTRN", 0, 0, { assumed: true });
+  const leaf = (dredged: number[], ...features: ChartFeature[]) => ({
+    hits: [hit(depth("DRGARE", 8.6), true), ...features.map((f) => hit(f, false))],
+    dredged: new Set(dredged),
+    bandFull: 5,
+    sweptCover: undefined
+  });
+
+  test("in water its own cell charts dredged it leaves the leaf, marked", () => {
+    const read = asStated(leaf([0], pipeline));
+    expect(classes(read.hits)).toEqual(["DRGARE"]);
+    expect(read).toMatchObject({ depthUnknown: true });
+  });
+
+  test("it stays where no dredged area covers the leaf, or only another cell's does", () => {
+    for (const a of [leaf([], pipeline), leaf([1], pipeline)]) {
+      expect(asStated(a)).toBe(a);
+    }
+  });
+
+  test("a depth the chart states stays, shallower than the dredged one or not", () => {
+    const a = leaf([0], depth("OBSTRN", 3), depth("SOUNDG", 1.2, 0, { hazard: true }));
+    expect(asStated(a)).toBe(a);
   });
 });

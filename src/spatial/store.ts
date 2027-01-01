@@ -44,12 +44,13 @@ import {
  * area reaches; version 11: coverage and quality zones covering a tile across seams no wider
  * than SEAM_TOLERANCE; version 12: a cell's depth areas give way to its dredged areas covering a
  * tile; version 13: in a cell that charts no land, a tile its depth areas leave part open splits
- * to the edge zoom and is land), so an index built under older rules is rebuilt rather than
+ * to the edge zoom and is land; version 14: points of land and shoreline the drawing places no
+ * longer burned, and DEPTH_UNKNOWN), so an index built under older rules is rebuilt rather than
  * reused.
  */
 
 const MAGIC = "underkeel-pyramid";
-export const PYRAMID_VERSION = 13;
+export const PYRAMID_VERSION = 14;
 
 export interface PyramidHeader extends BlockLayout {
   magic: string;
