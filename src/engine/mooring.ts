@@ -176,11 +176,10 @@ function within(rings: LonLat[][], polygon: readonly LonLat[]): boolean {
 }
 
 /**
- * A tick whose position buffer is capped: its footprints understate where
- * the vessel can be, so the rings a zone is tested on do too, and plan §4.8
- * keeps such a tick at warn or above. The flag is the
- * tick's own, so a state hysteresis holds with an earlier reason is read by
- * the current position, whatever that reason says.
+ * A tick whose position buffer is capped: its footprints understate where the vessel can be, so
+ * the rings a zone is tested on do too, and plan §4.8 keeps such a tick at warn or above. The flag
+ * is the tick's own, so a state hysteresis holds with an earlier reason is read by the current
+ * position, whatever that reason says.
  */
 function positionCapped(result: LookaheadResult): boolean {
   return result.capped === true;
@@ -212,7 +211,7 @@ export function suppress(result: LookaheadResult, ctx: SuppressionContext): Look
   if (!zone) {
     return result;
   }
-  const within = `in mooring zone ${zone.name}`;
+  const within = `in silent area ${zone.name}`;
   if (!result.footprints.some((f) => certain(f, ctx))) {
     return lowered(result, within);
   }

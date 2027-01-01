@@ -352,7 +352,7 @@ function begin(
         state.zoneErrors = errors;
         if (deleted.length > 0) {
           forgetZones(app, state, deleted).catch((e: Error) =>
-            app.error(`deleted mooring zones not dropped from the settings: ${e.message}`)
+            app.error(`deleted silent areas not dropped from the settings: ${e.message}`)
           );
         }
       }

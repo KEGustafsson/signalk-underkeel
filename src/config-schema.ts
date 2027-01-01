@@ -334,9 +334,9 @@ const EXPERT = {
   lookahead: LOOKAHEAD,
   mooringZones: {
     type: "array",
-    title: "Mooring zones",
+    title: "Silent areas while moored",
     description:
-      "Signal K region ids, as chosen under Silent areas while moored in the setup page. Inside one, warn and alarm are published as alert with the reason.",
+      "Signal K region ids, as chosen in the setup page. Inside one, warn and alarm are published as alert with the reason.",
     items: { type: "string" }
   },
   routeCheck: {
@@ -422,7 +422,7 @@ function writtenSchema(hints: SchemaHints): Json {
         type: "boolean",
         title: "Show expert settings",
         description:
-          "Chart index, waves, look-ahead geometry and thresholds, mooring zones and route-check defaults.",
+          "Chart index, waves, look-ahead geometry and thresholds, silent areas and route-check defaults.",
         default: false
       }
     },

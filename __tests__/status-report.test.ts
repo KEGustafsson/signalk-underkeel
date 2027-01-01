@@ -66,7 +66,7 @@ describe("status report paths", () => {
         'vessel.draft "/srv/captain/private/draft.json" is not a number: left unset'
       ],
       zoneErrors: [
-        "mooring zone home: ENOENT: no such file or directory, open '/srv/sk/regions/home'"
+        "silent area home: ENOENT: no such file or directory, open '/srv/sk/regions/home'"
       ],
       stopped,
       now: 0
@@ -76,7 +76,7 @@ describe("status report paths", () => {
       'vessel.draft "<path>" is not a number: left unset'
     ]);
     expect(report.mooringZones.errors).toEqual([
-      "mooring zone home: ENOENT: no such file or directory, open '<path>'"
+      "silent area home: ENOENT: no such file or directory, open '<path>'"
     ]);
   });
 

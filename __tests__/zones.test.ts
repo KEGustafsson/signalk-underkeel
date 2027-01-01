@@ -64,7 +64,7 @@ describe("mooring zones from Signal K regions", () => {
     );
     expect(zones).toHaveLength(1);
     expect(errors).toEqual([
-      "mooring zone bad: region bad has no valid Polygon or MultiPolygon geometry"
+      "silent area bad: region bad has no valid Polygon or MultiPolygon geometry"
     ]);
     expect(missing).toEqual(["gone"]);
   });
@@ -72,7 +72,7 @@ describe("mooring zones from Signal K regions", () => {
   test("a server that gives no regions is an error, unless none is chosen", async () => {
     const down = () => Promise.reject(new Error("No provider for regions"));
     const nothing = { zones: [], missing: [] };
-    const errors = ["mooring zones not read: No provider for regions"];
+    const errors = ["silent areas not read: No provider for regions"];
     expect(await loadZones(["home"], down)).toEqual({ ...nothing, errors });
     expect(await loadZones([], down)).toEqual({ ...nothing, errors: [] });
   });

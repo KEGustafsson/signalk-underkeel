@@ -6,23 +6,23 @@ All notable changes to signalk-underkeel are documented here.
 
 ### Added
 
-- **This is my berth: silence it here** in the under-keel details, while an alarm sounds over a boat
-  that `navigation.state` says is moored, as at a berth the chart draws as land (#137). It draws an
-  area around the boat as a Signal K region, shown on the chart, and makes it a mooring zone,
-  without a restart (`POST /berth`).
-- **Silent areas while moored** in the setup page: the regions drawn on the server, nearest first,
-  each with a switch that makes it a mooring zone. Its id is no longer to be found and typed.
+- Two ways to silence the alarm at a berth the chart draws as land (#137). It is then shown without
+  sound, with the reason, while `navigation.state` says the boat is moored:
+  - **This is my berth: silence it here** in the under-keel details marks an area around the boat as
+    a Signal K region and shows it on the chart (`POST /berth`);
+  - **Silent areas while moored** in the setup page lists the regions drawn on the server, nearest
+    first, each with a switch. An id is no longer to be found and typed.
 
 ### Changed
 
-- A mooring zone also covers charted land and water charted too shallow for the keel while
-  `navigation.state` is `moored`, as signalk-autostate sets it. An echo sounder that shows less
-  water than the boat needs keeps the alarm on.
-- A mooring zone does not count while `navigation.state` says anything but `moored`. Where nothing
-  sets it, a zone counts as before.
-- The regions of the mooring zones are read every minute, so one moved on the plotter counts
-  without a restart. One deleted there leaves the settings by itself. It used to stay, and was
-  logged as an error at every start.
+- A silent area (`mooringZones`, a mooring zone before) also covers charted land and water charted
+  too shallow for the keel while `navigation.state` is `moored`, as signalk-autostate sets it.
+- The alarm sounds in a silent area while `navigation.state` says anything else, or while an echo
+  sounder shows less water than the boat needs. Where nothing sets the state, an area counts as
+  before, and never over charted land.
+- The regions of the silent areas are read every minute, so one moved on the plotter counts without
+  a restart. One deleted there leaves the settings by itself. It used to stay, and was logged as an
+  error at every start.
 
 ### Removed
 

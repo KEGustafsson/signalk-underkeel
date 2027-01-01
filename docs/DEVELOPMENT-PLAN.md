@@ -2573,9 +2573,10 @@ land and other cells' areas, still bounds the depth (`spatial/give-way.ts`, test
 
 ### 4.12 Mooring zones
 
-A mooring zone is a Signal K `regions` resource the skipper chose: named in the configuration
-from the setup page's list, or drawn around the boat by `POST /berth`. In one, `warn` and `alarm`
-are published as `alert` with the zone's name in the reason, never as `normal`.
+A mooring zone, a silent area to the user, is a Signal K `regions` resource the skipper chose:
+named in the configuration from the setup page's list, or drawn around the boat by `POST /berth`.
+In one, `warn` and `alarm` are published as `alert` with the zone's name in the reason, never as
+`normal`.
 
 **As built (M4).** Suppression applies to the published state after hysteresis, because it changes
 the state, not P. It never lowers a warn or alarm on a tick whose position buffer is capped

@@ -63,7 +63,7 @@ function areaKm2(ring: LonLat[], buffer: number): number {
 }
 
 /** The closed outer ring of a GeoJSON Polygon, without the repeated closing position. */
-export function parsePolygon(rings: unknown[], errors: string[]): LonLat[] | undefined {
+function parsePolygon(rings: unknown[], errors: string[]): LonLat[] | undefined {
   if (rings.length > 1) {
     // A hole would be queried as part of the polygon.
     errors.push("polygon holes are not supported");

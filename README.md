@@ -233,15 +233,15 @@ full depth whatever the roll.
 
 Expert settings, with their defaults:
 
-| Group        | Settings                                                                                                                                                                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Chart index  | index directory, rebuild at start, index leaf zoom (20), box around the vessel (10 km)                                                                                                                                                                        |
-| Boat         | length, beam, air height (fallback: Signal K `design.*`); air margin under bridges and overhead cables (0.5 m); draft σ (0.05 m); wave allowance factor (0.4 × Hs)                                                                                            |
-| Look-ahead   | minimum horizon (60 s); position buffer (10 m, 2σ); fan spread (COG 5°, rate of turn 0.1°/s); escape-heading rate of turn (3°/s); and the distance, probabilities and windows of the warning style, each overriding the style when set                        |
-| Water level  | manual height and σ; FMI refresh (600 s); chart-datum mappings for FMI                                                                                                                                                                                        |
-| Route check  | planning speed (2.5 m/s), cross-track limit (30 m), accepted P(UKC < 0) (1 %); route work in a thread of its own (on)                                                                                                                                         |
-| Living chart | depth path and transducer offsets; Signal K notes for suspected shoals; CSB export metadata                                                                                                                                                                   |
-| Other        | mooring zones (Signal K region ids); grounding detector acceleration path and threshold (2 m/s²); Traficom WFS survey quality (B) and box half-width (10 km); Open Data Charts survey quality (C) and dredged areas read as dredged (all with a stated depth) |
+| Group        | Settings                                                                                                                                                                                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chart index  | index directory, rebuild at start, index leaf zoom (20), box around the vessel (10 km)                                                                                                                                                                                       |
+| Boat         | length, beam, air height (fallback: Signal K `design.*`); air margin under bridges and overhead cables (0.5 m); draft σ (0.05 m); wave allowance factor (0.4 × Hs)                                                                                                           |
+| Look-ahead   | minimum horizon (60 s); position buffer (10 m, 2σ); fan spread (COG 5°, rate of turn 0.1°/s); escape-heading rate of turn (3°/s); and the distance, probabilities and windows of the warning style, each overriding the style when set                                       |
+| Water level  | manual height and σ; FMI refresh (600 s); chart-datum mappings for FMI                                                                                                                                                                                                       |
+| Route check  | planning speed (2.5 m/s), cross-track limit (30 m), accepted P(UKC < 0) (1 %); route work in a thread of its own (on)                                                                                                                                                        |
+| Living chart | depth path and transducer offsets; Signal K notes for suspected shoals; CSB export metadata                                                                                                                                                                                  |
+| Other        | silent areas (`mooringZones`, Signal K region ids); grounding detector acceleration path and threshold (2 m/s²); Traficom WFS survey quality (B) and box half-width (10 km); Open Data Charts survey quality (C) and dredged areas read as dredged (all with a stated depth) |
 
 The saved configuration carries a version, `configVersion`. At the first start after an update
 from a configuration without one, the plugin keeps a copy as `config-v1.json` in its data
@@ -359,18 +359,21 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 
 ## Optional features
 
-- **Mooring zones.** Many charts draw a berth as land, and the alarm sounds for as long as the boat
-  lies there. While it does, **This is my berth: silence it here** in the under-keel details marks
-  an area around the boat (20 m past the hull): inside it `warn` and `alarm` are published as
-  `alert`, seen but not heard, with the zone named. Freeboard 3.5.0 or later draws the area at
-  once; an older one draws it when it is ticked in its Regions list. Any region drawn on the
-  plotter can be such an area: choose it under **Silent areas while moored** in the setup page. To
-  drop one, untick it there and save, or delete it on the plotter. Keep an area to the berth, since
-  real shoals in it are silent as well. `navigation.state` has to be `moored`, as
-  [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate) sets it; where nothing
-  sets it, a zone covers no charted land and no water too shallow for the keel. The alarm sounds
-  again when the state is anything else, when some of the risk is outside the area, and when an
-  echo sounder shows less water than the boat needs.
+- **Silent areas.** Many charts draw a berth as land, and the alarm then sounds for as long as the
+  boat lies there. In a silent area it is shown without sound. There are two ways to make one:
+  - tap **This is my berth: silence it here** in the under-keel details while the alarm sounds. It
+    marks an area 20 m past the hull, which Freeboard 3.5.0 or later shows on the chart;
+  - draw a region on the plotter, then choose it under **Silent areas while moored** in the setup
+    page.
+
+  The alarm sounds again when any of these holds: part of the risk is outside the area,
+  `navigation.state` is not `moored`, as
+  [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate) sets it, an echo
+  sounder shows less water than the boat needs, or the position is too uncertain. Where nothing
+  sets `navigation.state`, an area covers no charted land and no water too shallow for the keel.
+  Keep an area to the berth, since real shoals in it are silent too. To drop one, untick it in the
+  setup page and save, or delete it on the plotter.
+
 - **Living chart** (off by default). Depth readings that pass a quality gate (good fix, HDOP
   under 2, a real water level) are reduced to chart datum per ~76 m cell. After five
   readings on two passes 10 minutes apart put a cell more than 2σ shallower than charted, the
@@ -419,7 +422,7 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
   `ok`.
 - The plugin never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`.
-- A mooring zone never turns a warning into `normal`.
+- A silent area never turns a warning into `normal`.
 - A suggested route repair never moves an existing route point and never routes through
   unchecked water.
 
@@ -441,7 +444,7 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 `GET /plugins/signalk-underkeel/v1/status` on the server (for example
 `http://localhost:3000/plugins/signalk-underkeel/v1/status`) reports the engine state, the
 chart index and its cell editions, the look-ahead summary, the water-level source and the
-datum mapping. Absolute paths in its reasons, replaced settings and mooring zone errors, in 5xx
+datum mapping. Absolute paths in its reasons, replaced settings and silent area errors, in 5xx
 replies and in notification messages show
 as `<path>` (a cell file keeps its name); the plugin status line and the server log keep
 them whole.
@@ -562,7 +565,7 @@ a request past them is refused with 503 `busy` and `Retry-After: 2`.
 | `POST /route-repair`                 | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                                                                 |
 | `POST /departure-window`             | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                                                                   |
 | `POST /query`                        | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon; a ring that crosses, touches or runs back along itself is refused (400)                                                                                                                                                                                                |
-| `POST /berth`                        | marks the place the boat is moored at: draws a Signal K region around it and makes it a mooring zone; needs `Content-Type: application/json` or another `+json` type (415 otherwise); 201 with its `id` and `name`, 409 with no position, while `navigation.state` is not `moored`, or in a mooring zone already                                  |
+| `POST /berth`                        | marks the place the boat is moored at: draws a Signal K region around it and makes it a silent area; needs `Content-Type: application/json` or another `+json` type (415 otherwise); 201 with its `id` and `name`, 409 with no position, while `navigation.state` is not `moored`, or in a silent area already                                    |
 | `GET /livechart/discrepancies`       | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                                                                   |
 | `GET /livechart/csb.geojson`         | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                                                               |
 | `GET /tiles/ukc/{z}/{x}/{y}.pbf`     | Mapbox vector tiles from zoom 11, one `ukc` layer, `Cache-Control: no-cache`, gzipped on request                                                                                                                                                                                                                                                  |

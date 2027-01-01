@@ -74,7 +74,7 @@ describe("mooring zones", () => {
   test("a warn whose risky footprints lie in a zone becomes an alert that names it", () => {
     expect(suppress(WARN, ctx())).toMatchObject({
       state: "alert",
-      reason: "in mooring zone home berth: shoal ahead in 40 s"
+      reason: "in silent area home berth: shoal ahead in 40 s"
     });
     expect(suppress(WARN, ctx({ zones: [] })).state).toBe("warn");
     expect(suppress(WARN, ctx({ zones: [berth(box(22.0, 60.0, 22.003, 60.005))] })).state).toBe(
@@ -186,12 +186,12 @@ describe("mooring zones", () => {
       const reason = (over: Partial<SuppressionContext>) => suppress(ASHORE, ctx(over));
       expect(reason(there)).toMatchObject({
         state: "alert",
-        reason: "in mooring zone home berth, depth not measured: shoal ahead in 40 s"
+        reason: "in silent area home berth, depth not measured: shoal ahead in 40 s"
       });
       // The result needs 2.5 m at a level of 0.2 m.
       expect(reason({ ...there, depth: 2.8 })).toMatchObject({
         state: "alert",
-        reason: "in mooring zone home berth, afloat by the sounder: shoal ahead in 40 s"
+        reason: "in silent area home berth, afloat by the sounder: shoal ahead in 40 s"
       });
     });
 

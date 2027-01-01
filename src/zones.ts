@@ -4,10 +4,10 @@ import type { Zone } from "./engine/mooring";
 import type { LonLat } from "./foundation/geo";
 
 /**
- * Mooring zones (plan §4.8) are Signal K `regions` resources, drawn on the
- * plotter like any region or around the boat by `POST /berth`, and chosen in
- * the configuration. A region that cannot be read is reported, never silently
- * skipped; one deleted on the plotter is forgotten.
+ * Mooring zones (plan §4.12), silent areas to the user, are Signal K `regions`
+ * resources, drawn on the plotter like any region or around the boat by
+ * `POST /berth`, and chosen in the configuration. A region that cannot be read
+ * is reported, never silently skipped; one deleted on the plotter is forgotten.
  */
 
 function ringOf(coords: unknown): LonLat[] | undefined {
@@ -69,13 +69,13 @@ export async function loadZones(
     // With none chosen, a server that stores no regions is no error.
     regions = ids.length > 0 ? await listRegions() : {};
   } catch (err) {
-    return { zones, errors: [`mooring zones not read: ${(err as Error).message}`], missing: [] };
+    return { zones, errors: [`silent areas not read: ${(err as Error).message}`], missing: [] };
   }
   for (const id of ids.filter((id) => id in regions)) {
     try {
       append(zones, zonesFromRegion(id, regions[id]));
     } catch (err) {
-      errors.push(`mooring zone ${id}: ${(err as Error).message}`);
+      errors.push(`silent area ${id}: ${(err as Error).message}`);
     }
   }
   return { zones, errors, missing: ids.filter((id) => !(id in regions)) };

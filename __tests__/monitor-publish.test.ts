@@ -201,7 +201,7 @@ describe("tick publishing", () => {
     expect(heard("moored")).toEqual(alarm);
     r.monitor.setZones([{ name: "home berth", polygon, holes: [] }]);
     expect(heard("moored")).toEqual(["alert", "visual"]);
-    expect(r.monitor.last.reason).toMatch(/^in mooring zone home berth, depth not measured:/);
+    expect(r.monitor.last.reason).toMatch(/^in silent area home berth, depth not measured:/);
     // The harness boat draws 3.2 m.
     expect(heard("moored", 4)).toEqual(["alert", "visual"]);
     expect(heard("moored", 3)).toEqual(alarm);
@@ -890,6 +890,6 @@ describe("mooring zones", () => {
     inside.monitor.setZones([zone]);
     inside.tick(berth(T0 + 1000));
     expect(inside.monitor.last.state).toBe("alert");
-    expect(inside.monitor.last.reason).toMatch(/^in mooring zone berth: /);
+    expect(inside.monitor.last.reason).toMatch(/^in silent area berth: /);
   });
 });
