@@ -3398,11 +3398,15 @@ thread exits, so a thread per request would grow the server (§4.2, the build pr
 - CTRV trajectory against analytical arcs.
 - Datum reduction tables.
 
-**Test runtime (decision).** `npm test` stays hermetic and under 120 s in band, because the
+**Test runtime (decision).** `npm test` stays hermetic and under 120 s, because the
 Signal K plugin registry runs it with no network, `SIGNALK_REGISTRY_TEST=1` and a 240 s cap. No
 safety test is skipped or given fewer fast-check runs for speed: every property test, the replay
 and the invariant suites run at full depth in every run, the registry's included.
 
+- The test files run side by side, as many as Jest chooses for the cores there are (three on
+  GitHub's four), one at a time on a machine with one. Each has its own temporary directory and no
+  fixed port, so none can disturb another: keep it that way. One at a time they took 55 to 140 s on
+  GitHub, depending on the machine, and 14 of 62 runs on Node 22 broke the budget.
 - Jest runs each test file in a vm context. The stock `jest-environment-node` builds that
   context from a Proxy, so every global lookup in the chart and engine hot paths (`Math`,
   `Number`, typed arrays) passes through an interceptor: the replay test took about 70 s for
