@@ -36,16 +36,22 @@ const rank = (c: CellInfo | undefined): number =>
 const offsetOf = (c: CellInfo | undefined): number =>
   Math.min(OFFSET_M.max, Math.max(OFFSET_M.min, 2 * compilationSigma(c?.compilationScale ?? 0)));
 
-const quarters = ({ minX, minY, maxX, maxY }: Rect): Rect[] => {
-  const x = (minX + maxX) / 2;
-  const y = (minY + maxY) / 2;
-  return [
-    { minX, minY, maxX: x, maxY: y },
-    { minX: x, minY, maxX, maxY: y },
-    { minX, minY: y, maxX: x, maxY },
-    { minX: x, minY: y, maxX, maxY }
-  ];
+/** The halves of `from` to `to`; a point is its own only one. */
+const halves = (from: number, to: number): [number, number][] => {
+  const mid = (from + to) / 2;
+  return from === to
+    ? [[from, to]]
+    : [
+        [from, mid],
+        [mid, to]
+      ];
 };
+
+/** The quarters of a box; of one without width or height, as round a line along an axis, its halves. */
+const quarters = ({ minX, minY, maxX, maxY }: Rect): Rect[] =>
+  halves(minX, maxX).flatMap(([x0, x1]) =>
+    halves(minY, maxY).map(([y0, y1]) => ({ minX: x0, minY: y0, maxX: x1, maxY: y1 }))
+  );
 
 /**
  * Whether every part of `geom` in `box` lies within `offset` of one of `others`: the box lies in

@@ -3,6 +3,7 @@ import { checkRoute } from "../../src/engine/route-check";
 import type { LonLat, XY } from "../../src/foundation/geo";
 import { toMercator } from "../../src/foundation/geo";
 import type { Geom } from "../../src/foundation/geometry";
+import * as geometry from "../../src/foundation/geometry";
 import type { ReadCell } from "../../src/ingest/cell-reader";
 import type { CellInfo } from "../../src/ingest/cells";
 import { ODC_SOURCE } from "../../src/ingest/odc";
@@ -126,6 +127,23 @@ describe("a blank clearance on a small-scale chart", () => {
     const beside = (m: number) => [bridge(SMALL), bridge(HARBOUR, 49.9, detour(m))];
     expect(gaveWay(beside(3), cells)).toBe(true);
     expect(gaveWay(beside(40), cells)).toBe(false);
+  });
+
+  test("a bridge along a parallel takes no more comparing than one just off it", () => {
+    const asked = jest.spyOn(geometry, "geomRectDistance");
+    const line = (north: number, tilt: number): Geom => ({
+      type: "line",
+      coords: [merc([22.039, 60.02 + north]), merc([22.051, 60.02 + north + tilt])]
+    });
+    const compared = (tilt: number): number => {
+      asked.mockClear();
+      const beside = bridge(HARBOUR, 49.9, line(5 / M_PER_DEG_LAT, tilt));
+      expect(gaveWay([bridge(SMALL, undefined, line(0, tilt)), beside])).toBe(true);
+      return asked.mock.calls.length;
+    };
+    // Its box has no height: each half was asked twice, and each of theirs twice again.
+    expect(compared(0)).toBeLessThanOrEqual(compared(1e-6));
+    asked.mockRestore();
   });
 
   test("stays beside another kind of object, and beside one no more detailed chart draws", () => {
