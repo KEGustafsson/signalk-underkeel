@@ -22,7 +22,8 @@ function packedFiles(): Packed["files"] | undefined {
       stdio: ["ignore", "pipe", "ignore"],
       env: { ...process.env, npm_config_cache: cache }
     });
-    return (JSON.parse(out) as Packed[])[0]?.files;
+    // A list of packages up to npm 11, an object by package name from npm 12.
+    return Object.values(JSON.parse(out) as Record<string, Packed>)[0]?.files;
   } finally {
     fs.rmSync(cache, { recursive: true, force: true });
   }
