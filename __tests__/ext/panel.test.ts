@@ -41,7 +41,9 @@ globalThis.setInterval = () => 0;
 // "up" answers normal, "unknown" answers with the engine unknown, "down" answers 503 after 50 ms.
 let plugin = "up";
 let offer = false;
-/** What \`POST /berth\` answers. */
+/** The berth marked where the boat lies. */
+let marked = null;
+/** What marking it answers. */
 let berthStatus = 201;
 /** Runs while the plugin works on it. */
 let meanwhile = async () => undefined;
@@ -50,12 +52,15 @@ globalThis.fetch = async (_url, init) => {
     await meanwhile();
     return { status: berthStatus, json: async () => ({ id: "b1", name: "Berth 2026-12-30" }) };
   }
+  if (init.method === "DELETE") {
+    return { status: 200, json: async () => ({ name: marked }) };
+  }
   if (plugin === "down") {
     await wait(50);
     return { ok: false, status: 503, json: async () => ({}) };
   }
   const state = plugin === "up" ? "normal" : "unknown";
-  return { ok: true, status: 200, json: async () => ({ engine: { state }, mooringZones: { offer } }) };
+  return { ok: true, status: 200, json: async () => ({ engine: { state }, mooringZones: { offer, berth: marked } }) };
 };
 
 let notice = "Under-keel clearance normal";
@@ -163,6 +168,16 @@ host = [];
 asked = [];
 await berth.click();
 out.cannotShow = [button()[1].slice(0, 6), asked];
+// Marked, the berth can be removed in the same place.
+const remove = document.getElementById("berth-remove");
+const shown = () => [berth.hidden ? "hidden" : "offered", remove.hidden ? "hidden" : "offered"];
+offer = false;
+marked = "Berth 2026-12-30";
+listeners.forEach((f) => f());
+await wait(20);
+out.inBerth = shown();
+await remove.click();
+out.removed = [remove.hidden, document.getElementById("berth-note").textContent, asked];
 console.log(JSON.stringify(out));
 process.exit(0);
 `;
@@ -183,7 +198,7 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("details panel", () => {
-  test("shows the message only beside a current status, marks the berth and has it drawn", () => {
+  test("shows the message only beside a current status, marks the berth, has it drawn and removes it", () => {
     const stdout = execFileSync(
       process.execPath,
       [path.join(dir, "driver.mjs"), path.join(PUBLIC, "ukc-shared.js")],
@@ -199,14 +214,16 @@ describe("details panel", () => {
       refreshed: ["Under-keel warning", "normal"],
       notOffered: ["hidden", ""],
       offered: ["offered", ""],
-      loggedOut: ["offered", "Log in to Signal K to mark your berth."],
+      loggedOut: ["offered", "Log in to Signal K first."],
       takenBack: "hidden",
-      unanswered: ["offered", "The plugin did not answer: the berth may or may not be marked."],
+      unanswered: ["offered", "The plugin did not answer: it may or may not be done."],
       refusedShows: [],
       marked: ["hidden", expect.stringMatching(/^Marked as “Berth 2026-12-30”/)],
       shown: [["resources.show", { type: "regions", ids: ["b1"] }]],
       notShown: "Marked",
-      cannotShow: ["Marked", []]
+      cannotShow: ["Marked", []],
+      inBerth: ["hidden", "offered"],
+      removed: [true, "“Berth 2026-12-30” is removed. The alarm can sound here again.", []]
     });
   });
 });

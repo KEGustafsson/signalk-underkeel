@@ -10,6 +10,12 @@ import type { LonLat } from "./foundation/geo";
  * is reported, never silently skipped; one deleted on the plotter is forgotten.
  */
 
+/**
+ * What the berth button writes on its region, and knows it by: a region with another text is the
+ * skipper's own, and the button never deletes it.
+ */
+export const BERTH_TEXT = "Under-keel alarms are silent here while the boat is moored";
+
 function ringOf(coords: unknown): LonLat[] | undefined {
   if (!Array.isArray(coords) || coords.length < 4) {
     return undefined;
@@ -34,6 +40,7 @@ function ringOf(coords: unknown): LonLat[] | undefined {
 export function zonesFromRegion(id: string, region: unknown): Zone[] {
   const r = region as {
     name?: unknown;
+    description?: unknown;
     feature?: { geometry?: { type?: unknown; coordinates?: unknown } };
   } | null;
   const name = typeof r?.name === "string" && r.name !== "" ? r.name : id;
@@ -53,7 +60,8 @@ export function zonesFromRegion(id: string, region: unknown): Zone[] {
   return (parsed as LonLat[][][]).map(([polygon, ...holes]) => ({
     name,
     polygon: polygon as LonLat[],
-    holes
+    holes,
+    ...(r?.description === BERTH_TEXT ? { berth: id } : {})
   }));
 }
 

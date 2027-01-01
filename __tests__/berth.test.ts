@@ -9,12 +9,19 @@ import { installChartsProvider } from "./helpers/charts-provider";
 import { CELLS, LAND, prepareFixtureIndex, seedFixtureIndex } from "./helpers/fixture-index";
 import { fakeApp, fakeClock, fakeRouter, lastValue, navDelta, T0 } from "./helpers/plugin-harness";
 
-/** `POST /berth`, the panel's "This is my berth", from the alarm to its silence. */
+/** `/berth`, the panel's "This is my berth" and "Remove my berth", from alarm to silence and back. */
 
 beforeAll(prepareFixtureIndex);
 
+interface ZoneStatus {
+  offer: boolean;
+  errors: string[];
+  berth: string | null;
+}
+
 interface Region {
   name: string;
+  description?: string;
   feature: { geometry: { type: string; coordinates: LonLat[][] } };
 }
 
@@ -35,7 +42,7 @@ afterEach(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 /** The plugin started for a boat of 12 m lying on charted land, with `navigation.state`. */
 function berthed(
   state: string | undefined,
-  broken: { region?: true; save?: true; stopped?: true } = {}
+  broken: { region?: true; save?: true; stopped?: true; remove?: true } = {}
 ) {
   const f = fakeApp(dataDir, {
     "design.draft": { value: { maximum: 2 } },
@@ -54,6 +61,12 @@ function berthed(
         plugin.stop();
       }
       regions.set(id, region);
+    },
+    deleteResource: async (_type: string, id: string) => {
+      if (broken.remove) {
+        throw new Error("read-only");
+      }
+      regions.delete(id);
     }
   };
   if (broken.save) {
@@ -61,7 +74,7 @@ function berthed(
   }
   const clock = fakeClock(T0);
   const plugin = underkeel(f.app, clock);
-  const { router, call, post, levels } = fakeRouter();
+  const { router, call, post, del, levels } = fakeRouter();
   plugin.registerWithRouter?.(router as never);
   seedFixtureIndex(dataDir);
   const provider = installChartsProvider(CELLS);
@@ -86,16 +99,14 @@ function berthed(
     const n = lastValue(f.deltas, "notifications.navigation.underKeel") as Record<string, unknown>;
     return [n.state, ...(n.method as string[])];
   };
-  const zones = () =>
-    (call("/v1/status").body as { mooringZones: { offer: boolean; errors: string[] } })
-      .mooringZones;
+  const zones = () => (call("/v1/status").body as { mooringZones: ZoneStatus }).mooringZones;
   const offer = (): unknown => zones().offer;
   /** A minute later, the regions read again. */
   const minute = (): Promise<void> => {
     clock.advance(60_000);
     return new Promise((r) => setImmediate(r));
   };
-  return { f, plugin, call, post, lie, offer, zones, newCharts, minute, regions, levels };
+  return { f, plugin, call, post, del, lie, offer, zones, newCharts, minute, regions, levels };
 }
 
 const ALARM = ["alarm", "visual", "sound"];
@@ -133,17 +144,57 @@ test("a marked berth outlives the restart that new charts bring", async () => {
   b.plugin.stop();
 });
 
+test("a berth is removed where it was marked, and the alarm sounds again at once", async () => {
+  const b = berthed("moored");
+  b.lie();
+  expect(b.zones().berth).toBeNull();
+  const { id, name } = (await b.post("/v1/berth", {})).body as { id: string; name: string };
+  expect([b.lie(), b.zones().berth]).toEqual([SILENT, name]);
+  expect(await b.del("/v1/berth")).toEqual({ code: 200, body: { name } });
+  expect([b.lie(), b.zones().berth, b.offer()]).toEqual([ALARM, null, true]);
+  expect(b.regions.has(id)).toBe(false);
+  expect(b.f.savedOptions.at(-1)).toMatchObject({ mooringZones: ["elsewhere"] });
+  expect(b.f.errors).toEqual([]);
+  expect((await b.del("/v1/berth")).code).toBe(409);
+  expect(b.levels.get("DELETE /v1/berth")).toBe("readwrite");
+  b.plugin.stop();
+});
+
+test("an area the skipper drew is not a berth to remove", async () => {
+  const b = berthed("moored");
+  b.regions.set("elsewhere", regionOf([box(0.004)]));
+  await b.minute();
+  expect([b.lie(), b.zones().berth]).toEqual([SILENT, null]);
+  expect((await b.del("/v1/berth")).code).toBe(409);
+  expect(b.regions.has("elsewhere")).toBe(true);
+  b.plugin.stop();
+});
+
+test("a berth the server will not delete stays silent, and the reply says why", async () => {
+  const b = berthed("moored", { remove: true });
+  b.lie();
+  await b.post("/v1/berth", {});
+  expect(await b.del("/v1/berth")).toEqual({
+    code: 500,
+    body: { errors: ["berth not removed: read-only"] }
+  });
+  expect(b.lie()).toEqual(SILENT);
+  b.plugin.stop();
+});
+
 test("an area deleted on the plotter brings the alarm back and is forgotten, with no error", async () => {
   const b = berthed("moored");
   b.lie();
   const { id } = (await b.post("/v1/berth", {})).body as { id: string };
   expect(b.lie()).toEqual(SILENT);
   b.regions.delete(id);
+  const saves = b.f.savedOptions.length;
   await b.minute();
   expect(b.lie()).toEqual(ALARM);
   await b.minute();
-  expect(b.f.savedOptions.at(-1)).toMatchObject({ mooringZones: ["elsewhere"] });
   expect([b.zones().errors, b.f.errors]).toEqual([[], []]);
+  // The next save leaves it out, here the one new charts bring. The plugin makes none of its own.
+  expect(b.f.savedOptions).toHaveLength(saves);
   expect(b.newCharts()).toMatchObject({ mooringZones: ["elsewhere"] });
   b.plugin.stop();
 });
@@ -216,8 +267,9 @@ test("a plugin stopped while its settings are being saved does not get them back
   expect(b.call("/v1/settings").code).toBe(503);
 });
 
-test("a plugin that is not started has nothing to mark", async () => {
-  const { router, post } = fakeRouter();
+test("a plugin that is not started has nothing to mark or remove", async () => {
+  const { router, post, del } = fakeRouter();
   underkeel(fakeApp(dataDir).app, fakeClock(T0)).registerWithRouter?.(router as never);
   expect((await post("/v1/berth", {})).code).toBe(503);
+  expect((await del("/v1/berth")).code).toBe(503);
 });

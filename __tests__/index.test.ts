@@ -277,8 +277,9 @@ describe("plugin lifecycle", () => {
       "GET /v1/livechart/discrepancies": "readonly",
       // The boat's own time-stamped track and identifier.
       "GET /v1/livechart/csb.geojson": "readwrite",
-      // It silences an alarm.
-      "POST /v1/berth": "readwrite"
+      // They silence an alarm and bring it back.
+      "POST /v1/berth": "readwrite",
+      "DELETE /v1/berth": "readwrite"
     });
   });
 

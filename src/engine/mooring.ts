@@ -16,6 +16,8 @@ export interface Zone {
   polygon: LonLat[];
   /** Rings cut out of the zone, such as water around a rock; they are not part of it. */
   holes: LonLat[][];
+  /** The region's id, when the berth button made it. */
+  berth?: string;
 }
 
 export interface SuppressionContext {

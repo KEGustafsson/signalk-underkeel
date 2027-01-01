@@ -37,6 +37,8 @@ export interface ApiProvider {
   ukcStyle(): unknown;
   /** Marks the place the boat is moored at (`berth-service.ts`). */
   markBerth(): Promise<ApiReply>;
+  /** Removes the berth marked where the boat lies. */
+  removeBerth(): Promise<ApiReply>;
   discrepancies(): ApiReply;
   csb(): ApiReply;
   /** The configuration, what the plugin sees and the setup checks, for the setup panel. */
@@ -48,6 +50,7 @@ export interface ApiProvider {
 type Registrar = {
   get(path: string, ...handlers: RequestHandler[]): unknown;
   post(path: string, ...handlers: RequestHandler[]): unknown;
+  delete(path: string, ...handlers: RequestHandler[]): unknown;
 };
 
 /** Request bodies above this size are refused before parsing. */
@@ -132,7 +135,9 @@ function guarded(registrar: Registrar, log: (message: string) => void): Registra
     };
   return {
     get: (path, ...handlers) => registrar.get(path, ...handlers.map((h) => guard(h as Handler))),
-    post: (path, ...handlers) => registrar.post(path, ...handlers.map((h) => guard(h as Handler)))
+    post: (path, ...handlers) => registrar.post(path, ...handlers.map((h) => guard(h as Handler))),
+    delete: (path, ...handlers) =>
+      registrar.delete(path, ...handlers.map((h) => guard(h as Handler)))
   };
 }
 
@@ -197,8 +202,8 @@ function send(res: Response, reply: ApiReply): void {
 /**
  * REST routes, base `/plugins/signalk-underkeel/v1` (plan §4.10). Reads
  * are open to readonly users but the CSB export, the boat's own time-stamped
- * track; marking a berth needs readwrite and a JSON body, so a cross-site form
- * cannot. The settings routes are admin-only and saving needs a JSON body too.
+ * track; marking and removing a berth need readwrite, and marking one a JSON
+ * body, so a cross-site form cannot. The settings routes are admin-only and saving needs a JSON body too.
  * Every handler is `guarded`. `GET /envelope?rev=N` answers 304 when the client
  * already holds rev N, so clients can poll on the `envelopeRev` delta without
  * refetching.
@@ -265,6 +270,9 @@ export function registerRoutes(
   w.post(
     `${API_BASE}/berth`,
     jsonOnly((_req, res) => api.markBerth().then((reply) => send(res, reply)))
+  );
+  w.delete(`${API_BASE}/berth`, (_req: Request, res: Response) =>
+    api.removeBerth().then((reply) => send(res, reply))
   );
   registerSettings(guarded(router, log), api);
 }

@@ -168,13 +168,13 @@ export function fakeRouter(withAccess = true) {
   const routes = new Map<string, Handler>();
   const levels = new Map<string, string>();
   const add = (method: string) => (p: string, h: Handler) => routes.set(`${method} ${p}`, h);
-  const plain = { get: add("GET"), post: add("POST") };
+  const plain = { get: add("GET"), post: add("POST"), delete: add("DELETE") };
   const scoped = (level: string) => {
     const reg = (method: string) => (p: string, h: Handler) => {
       levels.set(`${method} ${p}`, level);
       return add(method)(p, h);
     };
-    return { get: reg("GET"), post: reg("POST") };
+    return { get: reg("GET"), post: reg("POST"), delete: reg("DELETE") };
   };
   const router = withAccess ? { ...plain, access: scoped } : plain;
   const call = (
@@ -226,9 +226,19 @@ export function fakeRouter(withAccess = true) {
     );
     return { reply, close: () => closed.forEach((f) => f()) };
   };
+  const del = (p: string) =>
+    new Promise<{ code: number; body: unknown }>((resolve) => {
+      let code = 200;
+      const res = {
+        setHeader: () => undefined,
+        json: (body: unknown) => resolve({ code, body }),
+        status: (c: number) => ((code = c), res)
+      };
+      routes.get(`DELETE ${p}`)?.({ params: {} }, res as unknown as FakeRes);
+    });
   const post = (p: string, reqBody: unknown, reqHeaders?: Record<string, string>) =>
     open(p, reqBody, reqHeaders).reply.then(({ code, body }) => ({ code, body }));
-  return { router, call, post, open, levels };
+  return { router, call, post, del, open, levels };
 }
 
 export function values(deltas: Partial<Delta>[]) {

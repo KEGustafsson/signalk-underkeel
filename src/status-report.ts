@@ -1,4 +1,4 @@
-import { offersBerth } from "./berth-service";
+import { berthHere, offersBerth } from "./berth-service";
 import { publicReason } from "./foundation/public-text";
 import type { EngineStatus } from "./foundation/state";
 import type { IndexLoad } from "./index-loader";
@@ -6,6 +6,17 @@ import type { Monitor } from "./monitor";
 import type { RequestThread } from "./request-thread";
 import type { LivechartService } from "./livechart-service";
 import type { WfsService } from "./wfs-service";
+
+/** The silent areas, and what `/berth` can do where the boat lies. */
+function areaSection(m: Monitor | undefined, errors: string[] | undefined): object {
+  return {
+    loaded: m?.zones.map((z) => z.name) ?? [],
+    errors: publicTexts(errors),
+    // Whether `POST` would silence what sounds now, and the marked berth `DELETE` removes.
+    offer: m !== undefined && offersBerth(m),
+    berth: (m && berthHere(m)?.name) ?? null
+  };
+}
 
 /** Body of `GET /status`: engine state, index provenance and look-ahead summary; `?summary` without the per-cell lists. */
 
@@ -74,12 +85,7 @@ export function statusReport(s: {
     livechart: s.livechart?.status() ?? null,
     wfs: wfs && s.wfs?.downloads ? { ...wfs, lastError: publicReason(wfs.lastError) } : null,
     chartBox: s.wfs ? boxSection(s.wfs) : null,
-    mooringZones: {
-      loaded: s.monitor?.zones.map((z) => z.name) ?? [],
-      errors: publicTexts(s.zoneErrors),
-      // Whether `POST /berth` would silence what sounds now.
-      offer: s.monitor !== undefined && offersBerth(s.monitor)
-    },
+    mooringZones: areaSection(s.monitor, s.zoneErrors),
     // "running" once a request has used it, "idle" before, "off" when route work runs on the
     // server's thread: turned off, no worker to start, or stopped after it died three times.
     requestThread: s.thread?.state() ?? "off",

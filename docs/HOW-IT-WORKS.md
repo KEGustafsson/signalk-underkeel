@@ -536,8 +536,14 @@ Many charts draw a berth as land, so the alarm would sound for as long as the bo
 silent area (`mooringZones` in the settings) is a Signal K region the skipper chose. **This is my
 berth: silence it here** in the under-keel details draws one around the boat, and the setup page
 lists every region drawn on the server to choose from. Nothing else in the plugin silences a
-warning. In an area `warn` and `alarm` are published as `alert` with its name, never as `normal`,
-while all of these hold:
+warning.
+
+![The berth button in the under-keel details, and the same place once the berth is marked](images/how-it-works/silent-berth-button.png)
+
+![The setup page: a region drawn by hand chosen as a silent area](images/how-it-works/silent-own-area.png)
+
+In an area `warn` and `alarm` are published as `alert` with its name, never as `normal`, while all
+of these hold:
 
 - every risky footprint lies in the region, and in none of its holes, such as water cut out around
   a rock;
@@ -549,7 +555,8 @@ while all of these hold:
 Where nothing sets `navigation.state`, an area covers a likely shoal, but no charted land and no
 negative mean UKC within 30 s. Over charted land or water too shallow for the keel, the reason says
 whether the depth is measured. The regions are read every minute. One deleted on the plotter brings
-the alarm back at the next read, and the plugin drops it from its settings at the one after.
+the alarm back at the next read, and the plugin forgets it. **Remove my berth** in the under-keel
+details deletes the one the button made, and the alarm is back at once.
 
 ### Grounding detector
 

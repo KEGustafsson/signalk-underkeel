@@ -1729,21 +1729,21 @@ pulled only on change.
 
 **REST, base `/plugins/signalk-underkeel/v1`:**
 
-| Method   | Path                         | Purpose                                                                                             |
-| -------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| GET      | `/status`                    | index coverage, cell editions, water-level health, engine state                                     |
-| GET      | `/envelope?rev=`             | look-ahead FeatureCollection (fan, footprints coloured by P, hazards, escape arrow)                 |
-| POST     | `/route-check`               | per-leg result (§4.11)                                                                              |
-| POST     | `/route-repair`              | suggested geometry for failing legs                                                                 |
-| POST     | `/departure-window`          | safe departure intervals over a horizon                                                             |
-| POST     | `/query`                     | point or polygon UKC with explanation (cursor readout, popovers)                                    |
-| GET      | `/tiles/ukc/{z}/{x}/{y}.pbf` | vector tiles: cells classed by P at the water level valid at each tile (§4.5) and the current draft |
-| GET      | `/tiles/ukc/changes`         | the served tiles to fetch again since a cursor (§4.14)                                              |
-| GET      | `/ukc-style.json`            | MapLibre style for the UKC tiles                                                                    |
-| POST     | `/berth`                     | a mooring zone around the moored boat (§4.12)                                                       |
-| GET/POST | `/settings`                  | admin only: configuration, what the plugin sees and setup checks; `POST` a patch, then a restart    |
-| GET      | `/livechart/discrepancies`   | suspected shoals                                                                                    |
-| GET      | `/livechart/csb.geojson`     | IHO CSB export                                                                                      |
+| Method      | Path                         | Purpose                                                                                             |
+| ----------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| GET         | `/status`                    | index coverage, cell editions, water-level health, engine state                                     |
+| GET         | `/envelope?rev=`             | look-ahead FeatureCollection (fan, footprints coloured by P, hazards, escape arrow)                 |
+| POST        | `/route-check`               | per-leg result (§4.11)                                                                              |
+| POST        | `/route-repair`              | suggested geometry for failing legs                                                                 |
+| POST        | `/departure-window`          | safe departure intervals over a horizon                                                             |
+| POST        | `/query`                     | point or polygon UKC with explanation (cursor readout, popovers)                                    |
+| GET         | `/tiles/ukc/{z}/{x}/{y}.pbf` | vector tiles: cells classed by P at the water level valid at each tile (§4.5) and the current draft |
+| GET         | `/tiles/ukc/changes`         | the served tiles to fetch again since a cursor (§4.14)                                              |
+| GET         | `/ukc-style.json`            | MapLibre style for the UKC tiles                                                                    |
+| POST/DELETE | `/berth`                     | a mooring zone around the moored boat (§4.12)                                                       |
+| GET/POST    | `/settings`                  | admin only: configuration, what the plugin sees and setup checks; `POST` a patch, then a restart    |
+| GET         | `/livechart/discrepancies`   | suspected shoals                                                                                    |
+| GET         | `/livechart/csb.geojson`     | IHO CSB export                                                                                      |
 
 All writes go through Signal K's normal authentication: the security strategy and an
 admin or readwrite token.
@@ -2585,9 +2585,10 @@ understate where the vessel can be, so the rings a zone is tested on do too. A z
 footprint rings alone, so it applies without a fresh heading or COG, as at a berth. A region whose
 ring is not closed is reported and not loaded: reading its last point as the closing repeat would
 drop a vertex and could enlarge the zone. The regions are listed every minute, and a chosen one
-that is not in the list at two reads in a row was deleted: its id leaves the settings, without a
-restart and without an error. One miss is not enough, since at a server start the regions' storage
-can come up after this plugin. A list that cannot be read is an error and drops nothing.
+that is not in the list at two reads in a row was deleted: the plugin forgets its id, without an
+error, and the next save of the settings leaves it out. It saves none by itself, which could cross
+a save of the user's. One miss is not enough, since at a server start the regions' storage can come
+up after this plugin. A list that cannot be read is an error and drops nothing.
 
 **Decision (moored in its zone, 2026-12-30, issue #137).** A mooring zone also covers a
 negative mean UKC within `certainWithin`, charted land included, while `navigation.state` is
@@ -2602,7 +2603,9 @@ rule. Every risky footprint must lie in the zone, so a boat that leaves it sound
 capped tick (§4.8) is never lowered.
 `POST /berth` (readwrite) draws the zone: a region 20 m past the hull around a moored boat, saved
 in the settings without the restart that would sound the alarm again. The panel offers it only
-while it would silence what sounds (`mooringZones.offer` in `GET /status`).
+while it would silence what sounds (`mooringZones.offer` in `GET /status`). `DELETE /berth` takes
+the berth the boat lies in away again, region and setting (`mooringZones.berth`). It knows a region
+it made by the description it wrote on it (`BERTH_TEXT`), so it never deletes one the skipper drew.
 
 **Decision (two ways to silence, 2026-12-31).** Only an area the skipper chose silences a warning:
 one the berth button draws, or a region of their own. Acknowledged passages are removed. They kept

@@ -351,9 +351,7 @@ function begin(
         errors.filter((e) => !state.zoneErrors.includes(e)).forEach((e) => app.error(e));
         state.zoneErrors = errors;
         if (deleted.length > 0) {
-          forgetZones(app, state, deleted).catch((e: Error) =>
-            app.error(`deleted silent areas not dropped from the settings: ${e.message}`)
-          );
+          forgetZones(state, deleted);
         }
       }
     ),

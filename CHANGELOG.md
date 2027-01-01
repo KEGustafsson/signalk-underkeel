@@ -9,7 +9,8 @@ All notable changes to signalk-underkeel are documented here.
 - Two ways to silence the alarm at a berth the chart draws as land (#137). It is then shown without
   sound, with the reason, while `navigation.state` says the boat is moored:
   - **This is my berth: silence it here** in the under-keel details marks an area around the boat as
-    a Signal K region and shows it on the chart (`POST /berth`);
+    a Signal K region and shows it on the chart (`POST /berth`). **Remove my berth** in the same
+    place takes it away again (`DELETE /berth`);
   - **Silent areas while moored** in the setup page lists the regions drawn on the server, nearest
     first, each with a switch. An id is no longer to be found and typed.
 
@@ -21,7 +22,7 @@ All notable changes to signalk-underkeel are documented here.
   sounder shows less water than the boat needs. Where nothing sets the state, an area counts as
   before, and never over charted land.
 - The regions of the silent areas are read every minute, so one moved on the plotter counts without
-  a restart. One deleted there leaves the settings by itself. It used to stay, and was logged as an
+  a restart. One deleted there is forgotten. It used to stay in the settings, and was logged as an
   error at every start.
 
 ### Removed

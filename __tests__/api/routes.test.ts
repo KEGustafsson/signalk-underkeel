@@ -28,7 +28,7 @@ describe("every route is guarded", () => {
     const handlers = new Map<string, RequestHandler>();
     const add = (method: string) => (p: string, h: RequestHandler) =>
       handlers.set(`${method} ${p}`, h);
-    const plain = { get: add("GET"), post: add("POST") };
+    const plain = { get: add("GET"), post: add("POST"), delete: add("DELETE") };
     const router = { ...plain, access: () => plain };
     const api = new Proxy(
       {},
@@ -64,7 +64,7 @@ describe("every route is guarded", () => {
           })
       )
     );
-    expect(handlers.size).toBeGreaterThanOrEqual(14);
+    expect(handlers.size).toBeGreaterThanOrEqual(15);
     const wrong = replies.filter(
       ([, code, body]) => code !== 500 || JSON.stringify(body) !== '{"errors":["internal error"]}'
     );
@@ -129,7 +129,7 @@ describe("content type of a route that writes", () => {
         handler = h;
       }
     };
-    registerRoutes({ get: add, post: add }, api);
+    registerRoutes({ get: add, post: add, delete: add }, api);
     const req = Object.assign(Readable.from([Buffer.from('{"leafZoom":18}')]), {
       body: {},
       headers: { "content-type": "application/geo+json" }
@@ -207,7 +207,7 @@ describe("UKC tile compression", () => {
         handler = h;
       }
     };
-    registerRoutes({ get: add, post: add }, api);
+    registerRoutes({ get: add, post: add, delete: add }, api);
     return new Promise<{ headers: Record<string, string>; type?: string; body: Buffer }>(
       (resolve) => {
         const headers: Record<string, string> = {};

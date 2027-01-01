@@ -28,8 +28,9 @@ import type { LivechartService } from "./livechart-service";
 import type { PlanningBoxes } from "./planning-box";
 import { readBox } from "./spatial/build-box";
 import type { WfsService } from "./wfs-service";
-import { markBerth } from "./berth-service";
-import { chooseZone, saveSettings, settingsReply } from "./settings-service";
+import type { BerthDeps } from "./berth-service";
+import { markBerth, removeBerth } from "./berth-service";
+import { chooseZone, dropZone, saveSettings, settingsReply } from "./settings-service";
 import type { ZoneWatch } from "./zones";
 
 /** The REST handlers bound to the plugin's current state (plan §4.10). */
@@ -143,14 +144,20 @@ export function routeDepsFor(
 
 type BerthApp = Pick<ServerAPI, "resourcesApi" | "savePluginOptions">;
 
-/** `POST /berth` for the boat as the plugin has it now. */
-function berthReply(app: BerthApp, clock: Clock, s: PluginState): Promise<ApiReply> {
+/** `handler` of `/berth` for the boat as the plugin has it now. */
+function berthReply(
+  app: BerthApp,
+  clock: Clock,
+  s: PluginState,
+  handler: (d: BerthDeps) => Promise<ApiReply>
+): Promise<ApiReply> {
   return s.monitor
-    ? markBerth({
+    ? handler({
         monitor: s.monitor,
         length: s.monitor.vessel()?.length ?? 0,
         regions: app.resourcesApi,
         choose: (id) => chooseZone(app, s, id),
+        drop: (id) => dropZone(app, s, id),
         now: () => clock.now()
       })
     : Promise.resolve(NOT_STARTED);
@@ -204,7 +211,8 @@ export function apiFor(
     ukcTile: (z, x, y) => ukcTileReply(z, x, y, queryDeps()),
     ukcTileChanges: (q) => ukcTileChangesReply(q, queryDeps()),
     ukcStyle,
-    markBerth: () => berthReply(app, clock, s),
+    markBerth: () => berthReply(app, clock, s, markBerth),
+    removeBerth: () => berthReply(app, clock, s, removeBerth),
     discrepancies: () => livechartReply(s, (l) => l.discrepancies()),
     csb: () =>
       s.livechart
