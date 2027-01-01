@@ -42,6 +42,9 @@ All notable changes to signalk-underkeel are documented here.
 
 - An alarm or warning no longer goes quiet when the position is lost. It sounds on, with the reason,
   until the chart can be checked again. Before, the sound stopped 10 s after the GPS did.
+- NOAA's Great Lakes charts no longer count as off low water with no water-level source, which left
+  every leg `unverified`. Their datum, VERDAT 25, is the lakes' Low Water Datum (#141). Wind can take
+  the water below it, 2.3 m at Toledo: see [Water level](README.md#water-level).
 - A buoy overlay without coverage among the charts, such as the US Army Corps of Engineers'
   `3UABUOYS`, no longer stops the whole index from being built. It is passed over and named in the
   status and the setup check (#141). A chart with depths but no coverage is still refused.

@@ -259,13 +259,17 @@ charts provider and **Charts provider** is chosen, which the setup check asks fo
 The chart gives depths below chart datum; the water level is how far the sea stands above it.
 
 - `none`: chart datum, with σ 0.3 m for the unknown tide. Low-water datums include the Inland
-  ENC low-water references (VERDAT 31, 36, 38) and approximate LAT (42, Rijkswaterstaat's
-  Waddenzee cells). On a chart whose datum is not a
+  ENC low-water references (VERDAT 31, 36, 38), approximate LAT (42, Rijkswaterstaat's
+  Waddenzee cells) and the Great Lakes' Low Water Datum (25, as NOAA's cells state it). Wind can
+  take the water further below it than σ allows for: 2.3 m at Toledo in the west of Lake Erie, in
+  NOAA's levels for 2000–2025. On a chart whose datum is not a
   low-water datum, such as the Finnish mean-water ENCs (VERDAT 3, 19 and 26), this is a degraded
   level: the state is at best `alert`, route legs at best `unverified`, nothing `clear`, and
   own soundings are not used until a source is configured. The reason names
   the source to set: `fmi` in Finnish waters, otherwise `signalk-tide` or `manual`.
-- `manual`: a fixed height above chart datum with its σ.
+- `manual`: a fixed height above chart datum with its σ. It bounds the water from above too, for
+  bridges: at 0 m with σ 0.3 m it says the water stands at most 0.6 m above chart datum, while the
+  Great Lakes stood 1.7 m above theirs in the summer of 2019. Enter the gauge's level.
 - `signalk-tide`: for 5 minutes after each reading, `environment.tide.heightNow` alone, for
   depth and for bridges and cables. After that, depth takes the lower of `heightNow` and
   `heightLow` until 6 h past `timeLow`, and bridges and cables the higher of `heightNow` and

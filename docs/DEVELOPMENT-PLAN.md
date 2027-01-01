@@ -1183,9 +1183,13 @@ and `h = 0` would then assume more water than was last observed.
     (`boxRadiusKm` 0 or a large box).
 - Decision (invariant 3): with no water-level source, chart datum (σ 0.3 m) applies as a
   measured level only where every cell's stated datum, and every datum-area code, is a low-water
-  datum (VERDAT 1, 2, 4–15, 22, 23, 27, and the Inland ENC low-water references 31, 36 and 38
-  and approximate LAT, 42, from the Inland ENC encoding guide; issue #50), on which the tide
-  seldom leaves less water than charted.
+  datum (VERDAT 1, 2, 4–15, 22, 23, 27, the Inland ENC low-water references 31, 36 and 38
+  and approximate LAT, 42, from the Inland ENC encoding guide, issue #50, and 25, by which NOAA's
+  cells state the Great Lakes' Low Water Datum, issue #141), on which the tide
+  seldom leaves less water than charted. In NOAA's hourly levels for 2000–2025 the water was below
+  Low Water Datum 0.16 % of the time at Detroit, 0.29 m at most; at Toledo wind took it below for
+  1.8 % and 2.3 m, past the σ of 0.3 m. A clearance is not read from it: with no source the water
+  above it is not bounded (`highestWaterLevel`), and a rise of 2 m is assumed and marked.
   Where one is not (mean water 3, 19 and 26, high water, local), the level is degraded, since the
   Baltic is often 0.3–0.8 m below mean water; the look-ahead is then at best `alert`, legs,
   queries and tiles never `ok` or `clear`, and own soundings are not
