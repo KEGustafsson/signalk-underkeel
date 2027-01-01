@@ -9,6 +9,8 @@
 // - fixtures/s57/synth/FI4SYNTH.000 and FI5SYNTH.000: the scenario of
 //   fixtures/enc (scripts/make-synthetic-enc.js) as S-57 cells, so the plugin
 //   tests start from cells as delivered.
+// - fixtures/s57/overlay/3UBUOYS1.000: a buoy and nothing else, as the USACE's
+//   overlays hold: no coverage, its depths (none) on another datum than the cells'.
 //
 // GDAL writes S-57 from primitive layers (nodes, edges) and feature records that
 // point at them by NAME_RCNM / NAME_RCID, as it reads them with RETURN_PRIMITIVES,
@@ -25,7 +27,7 @@ const initGdalJs = require("gdal3.js/node.js");
 const ENC = path.resolve(__dirname, "..", "enc");
 
 /** S-57 object class codes of the layers the fixtures use. */
-const OBJL = { DEPARE: 42, LNDARE: 71, M_COVR: 302, M_QUAL: 308, SOUNDG: 129, SWPARE: 134, UWTROC: 153 };
+const OBJL = { BOYLAT: 17, DEPARE: 42, LNDARE: 71, M_COVR: 302, M_QUAL: 308, SOUNDG: 129, SWPARE: 134, UWTROC: 153 };
 /** Attributes carried over from the GeoJSON layers. */
 const ATTRIBUTES = ["DRVAL1", "DRVAL2", "CATCOV", "CATZOC", "VALSOU", "WATLEV"];
 
@@ -176,6 +178,12 @@ function raw01() {
   return c.out;
 }
 
+function overlay() {
+  const c = cellLayers();
+  c.add("BOYLAT", { type: "Point", coordinates: [22.01, 60.005] });
+  return c.out;
+}
+
 /** A fixtures/enc cell directory as layers; its DSID gives the edition, update and datums. */
 function fromDirectory(dir) {
   const c = cellLayers();
@@ -214,6 +222,16 @@ function fromDirectory(dir) {
     S57_VDAT: 12,
     S57_SDAT: 12,
     S57_CSCL: 12000
+  });
+  await writeCell(gdal, path.join(__dirname, "overlay", "3UBUOYS1.000"), overlay(), {
+    S57_EDTN: 126,
+    S57_UPDN: 0,
+    S57_UADT: "20261223",
+    S57_ISDT: "20261223",
+    S57_INTU: 147,
+    S57_VDAT: 12,
+    S57_SDAT: 12,
+    S57_CSCL: 5000
   });
   for (const cell of ["FI4SYNTH", "FI5SYNTH"]) {
     const { layers, dsid } = fromDirectory(path.join(ENC, cell));

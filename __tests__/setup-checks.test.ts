@@ -114,6 +114,15 @@ describe("setup check", () => {
     });
   });
 
+  test("an overlay is named, and counts for no cell", () => {
+    const s = state({ chartsProvider: CHARTS_PROVIDER_ID }, undefined, 2);
+    const cells = [{ name: "US5DETHE" }, { name: "3UABUOYS", overlay: true }];
+    Object.assign(s.load?.index?.catalogue as object, { cells });
+    expect(setupChecks(s, setupFacts(app(), s, HOST))[0]?.text).toBe(
+      "Charts: 1 cells indexed; passed over 3UABUOYS: an overlay that charts no depths, dangers or bridges"
+    );
+  });
+
   test("a degraded level is a warning with its reason", () => {
     const s = state({ waterLevel: { source: "fmi" } }, monitor("FMI forecast stale"));
     expect(setupChecks(s, setupFacts(app(), s, HOST)).find((c) => c.id === "waterLevel")).toEqual({

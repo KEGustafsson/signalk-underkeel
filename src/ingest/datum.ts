@@ -66,13 +66,14 @@ function useFor(
  * The datum uses of a catalogue, one per distinct VERDAT code and set of
  * datum areas. A cell with datum areas on another VERDAT is unknown: its
  * depths are on more than one datum and the plugin does not map them per area.
+ * An overlay has no depths for a level to apply to.
  */
 export function datumUses(
   cells: readonly CellInfo[],
   mappings: readonly DatumMapping[] = DEFAULT_DATUMS
 ): DatumUse[] {
   const byKey = new Map<string, DatumUse>();
-  for (const cell of cells) {
+  for (const cell of cells.filter((c) => !c.overlay)) {
     const verdat = cell.soundingDatum ?? cell.verticalDatum;
     const key = `${String(verdat)} ${cell.datumAreas?.join(",") ?? ""}`;
     let use = byKey.get(key);

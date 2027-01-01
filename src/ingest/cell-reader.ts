@@ -245,9 +245,26 @@ export function readCellDirectory(dir: string, cellRef: number, bandOverride?: n
 }
 
 /**
+ * `cell` when it has coverage, and an overlay marked when it lacks none: its header states that it
+ * holds no meta objects at all, which M_COVR is one of, and it charts nothing. A cell cut short
+ * still states those it lost, and is refused like one that charts depths without coverage.
+ */
+function covered(cell: ReadCell, layers: CellLayers, where: string): ReadCell {
+  const { info, features, rules } = cell;
+  if (features.some((f) => f.role === "coverage")) {
+    return cell;
+  }
+  const charts = rules.length > 0 || features.some((f) => f.role !== "position");
+  if (!charts && layers("DSID")?.features[0]?.properties?.DSSI_NOMR === 0) {
+    return { info: { ...info, overlay: true }, features: [], rules };
+  }
+  throw new Error(`cell ${info.name}: no M_COVR coverage in ${where}`);
+}
+
+/**
  * A cell from its layers, wherever they come from. One without M_COVR
  * coverage is an error: it would enter the catalogue while contributing no
- * data.
+ * data. An overlay has none to contribute, and enters it marked (`covered`).
  */
 export function readCellLayers(
   layers: CellLayers,
@@ -291,12 +308,9 @@ export function readCellLayers(
       );
     }
   }
-  if (!features.some((f) => f.role === "coverage")) {
-    throw new Error(`cell ${info.name}: no M_COVR coverage in ${where}`);
-  }
   const rules = RULE_LAYERS.flatMap((layer) => {
     const collection = metric(layer);
     return collection ? parseRuleLayer(layer, collection, cellRef) : [];
   });
-  return { info, features, rules };
+  return covered({ info, features, rules }, layers, where);
 }

@@ -20,6 +20,8 @@ import { spreadCells } from "../helpers/shifted-cells";
  */
 
 const FILES = ["cells.json", "pyramid.bin", "hazards.bin", REACH_FILE];
+/** A buoy overlay without coverage (fixtures/s57/generate.js). */
+const OVERLAY = path.resolve(__dirname, "..", "..", "fixtures", "s57", "overlay", "3UBUOYS1.000");
 /** z10 tile edges near the ENC copies: a column edge in longitude, a row edge in latitude. */
 const COLUMN_EDGE = 575 * (360 / 1024) - 180;
 const ROW_EDGE = 60.065;
@@ -94,11 +96,16 @@ interface Scenario {
 }
 
 /** The ENC copies plus a WFS cell for box `from`, built in full and saved. */
-async function saved(name: string, from: LonLat, leafZoom: number): Promise<Scenario> {
+async function saved(
+  name: string,
+  from: LonLat,
+  leafZoom: number,
+  more: string[] = []
+): Promise<Scenario> {
   const base = path.join(tmp, name);
   const wfs = path.join(base, "wfs", "FI1WFS01");
   writeWfsCell(wfs, from, 4);
-  const dirs = [...enc, wfs];
+  const dirs = [...enc, ...more, wfs];
   const indexDir = path.join(base, "index");
   const first = await runBuild({ dirs, leafZoom, indexDir, threads: 1 });
   commitChartIndex(indexDir, first.staging);
@@ -145,6 +152,14 @@ describe("WFS refresh reusing the saved index's roots", () => {
     expect(reused.index.roots.built).toBeGreaterThan(0);
     expect(reused.index.roots.built + reused.index.roots.copied).toBe(full.index.roots.built);
     expectSameFiles(reused.staging, full.staging);
+  });
+
+  test("an overlay among the cells, which reaches nothing, keeps no root from being reused", async () => {
+    const s = await saved("overlay", [22.65, 60.15], 14, [OVERLAY]);
+    writeWfsCell(s.wfs, [22.66, 60.15], 4);
+    const reused = await rebuilt(s, 14, true);
+    expect(reused.index.roots.copied).toBeGreaterThan(0);
+    expectSameFiles(reused.staging, (await rebuilt(s, 14, false)).staging);
   });
 
   test("an ENC cell with a new DSID has its roots rebuilt too", async () => {

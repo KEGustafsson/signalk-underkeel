@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { writeFileDurable } from "../foundation/durable-file";
 import type { Rect } from "../foundation/geo";
+import { emptyRect } from "../foundation/geo";
 import { currentInfo, sourceName } from "../ingest/cell-source";
 import { boxRect, readBox } from "./build-box";
 import type { CellInfo } from "../ingest/cells";
@@ -43,22 +44,24 @@ const isRect = (r: unknown): r is Rect =>
   r !== null &&
   ["minX", "minY", "maxX", "maxY"].every((k) => Number.isFinite((r as Record<string, unknown>)[k]));
 
+/** An overlay's reach (`CellInfo.overlay`): JSON keeps no infinities, so an empty box is not saved. */
+const NOWHERE: CellReach = { box: emptyRect(), radius: 0, coverage: emptyRect() };
+
+/** The reaches saved in `dir` of the cells of its catalogue. */
 function readReach(
   dir: string,
-  count: number
+  catalogue: readonly CellInfo[]
 ): { cells: CellReach[]; leafZoom: number | undefined } {
   const json = JSON.parse(fs.readFileSync(path.join(dir, REACH_FILE), "utf8")) as {
     version?: unknown;
     leafZoom?: unknown;
     cells?: unknown;
   };
-  const cells = json.cells as CellReach[];
-  if (
-    json.version !== 1 ||
-    !Array.isArray(cells) ||
-    cells.length !== count ||
-    !cells.every((c) => isRect(c.box) && isRect(c.coverage) && Number.isFinite(c.radius))
-  ) {
+  const saved = Array.isArray(json.cells) ? (json.cells as CellReach[]) : [];
+  const cells = saved.map((c, i) => (catalogue[i]?.overlay ? NOWHERE : c));
+  const reaches = (c: CellReach): boolean =>
+    c === NOWHERE || (isRect(c.box) && isRect(c.coverage) && Number.isFinite(c.radius));
+  if (json.version !== 1 || cells.length !== catalogue.length || !cells.every(reaches)) {
     throw new Error(`${REACH_FILE} does not match the catalogue`);
   }
   return { cells, leafZoom: typeof json.leafZoom === "number" ? json.leafZoom : undefined };
@@ -169,7 +172,7 @@ function loadSaved(indexDir: string, leafZoom: number): Omit<SavedIndex, "refs">
     }
     // Copying roots reads every level, so the blocks are joined rather than read on demand.
     saved = loadChartIndex(indexDir, { whole: true });
-    reach = readReach(indexDir, saved.catalogue.cells.length);
+    reach = readReach(indexDir, saved.catalogue.cells);
   } catch {
     return undefined;
   }

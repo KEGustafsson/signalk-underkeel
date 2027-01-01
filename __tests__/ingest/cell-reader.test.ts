@@ -40,6 +40,44 @@ describe("S-57 GeoJSON ingest", () => {
     });
   });
 
+  describe("without coverage", () => {
+    const layer = (geometry: object | null, properties: object) =>
+      ({
+        type: "FeatureCollection",
+        features: [{ type: "Feature", geometry, properties }]
+      }) as GeoJsonFeatureCollection;
+    const point = { type: "Point", coordinates: [22.01, 60.005] };
+    /** A cell whose header states `meta` meta objects, with one feature in each of `layers`. */
+    const cellOf = (meta: number | undefined, layers: Record<string, object>) => {
+      const all: Record<string, GeoJsonFeatureCollection> = {
+        DSID: layer(null, { DSID_DSNM: "US5TEST1.000", DSSI_NOMR: meta }),
+        ...Object.fromEntries(Object.entries(layers).map(([l, p]) => [l, layer(point, p)]))
+      };
+      const read = cellLayers(
+        (name) => all[name],
+        (name) => name in all
+      );
+      return readCellLayers(read, "US5TEST1", 0);
+    };
+
+    test("an overlay whose header states no meta objects is read as one, and holds nothing", () => {
+      const overlay = { info: { overlay: true }, features: [], rules: [] };
+      expect(cellOf(0, {})).toMatchObject(overlay);
+      // A buoy's node of low accuracy charts nothing either.
+      expect(cellOf(0, { QUAPOS: { QUAPOS: 4 } })).toMatchObject(overlay);
+      expect(cell.info.overlay).toBeUndefined();
+    });
+
+    test.each<[string, number | undefined, Record<string, object>]>([
+      ["whose header states meta objects, as one cut short does", 7, {}],
+      ["whose header does not say", undefined, {}],
+      ["with a rock", 0, { UWTROC: { WATLEV: 3 } }],
+      ["with a bridge", 0, { BRIDGE: { VERCLR: 12 } }]
+    ])("a cell %s is refused", (_, meta, layers) => {
+      expect(() => cellOf(meta, layers)).toThrow(/no M_COVR coverage/);
+    });
+  });
+
   test("maps object classes to roles", () => {
     const f = cell.features;
     expect(byClass(f, "M_COVR")[0]?.role).toBe("coverage");

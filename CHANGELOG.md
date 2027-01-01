@@ -42,6 +42,9 @@ All notable changes to signalk-underkeel are documented here.
 
 - An alarm or warning no longer goes quiet when the position is lost. It sounds on, with the reason,
   until the chart can be checked again. Before, the sound stopped 10 s after the GPS did.
+- A buoy overlay without coverage among the charts, such as the US Army Corps of Engineers'
+  `3UABUOYS`, no longer stops the whole index from being built. It is passed over and named in the
+  status and the setup check (#141). A chart with depths but no coverage is still refused.
 - A bridge or cable whose clearance the harbour chart states no longer leaves a leg `unverified`
   because a small-scale chart draws it without one (`CLEARANCE_UNKNOWN`), as at the Gordie Howe
   bridge over the Detroit River (#141). A clearance any chart states still counts.

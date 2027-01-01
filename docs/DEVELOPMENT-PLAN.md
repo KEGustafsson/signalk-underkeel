@@ -549,6 +549,16 @@ to fill gaps. A cell's band is the third character of its name, else its `DSID_I
 carry navigational purpose 7 in both, outside 1–6; Rijkswaterstaat's, at 1:2 000, are
 berthing. A cell with none of the three is rejected (issue #50).
 
+**Overlays (decision, 2027-01-01, issue #141).** A cell without `M_COVR` is refused, and with it the
+build, since it would be listed while charting nothing. The USACE's `3UABUOYS`, 11 752 buoys drawn
+over other cells from the Gulf to the Great Lakes, has none to give: its header states no meta
+objects (`DSSI_NOMR` 0), and nothing in it is read. Such a cell is listed marked
+(`CellInfo.overlay`), so the next start finds the cells it built from, and named in `GET /status` and
+the setup check. It has no reach, and its datum relates no water level (VERDAT 12 beside NOAA's 25
+would leave the charts on no one datum). A cell that charts anything without coverage, or whose
+header states meta objects it does not hold, as one cut short does, is refused as before: left out,
+it could hide a rock.
+
 **Units (decision, 2026-12-07, invariant 1).** A cell's depths and heights are read in the units
 its DSID states (`DSPM_DUNI`, `DSPM_HUNI`; absent, metres) and converted to metres before any
 feature is parsed (`ingest/cell-reader.ts`): depths (`DRVAL1`, `DRVAL2`, `VALSOU`, `DEPTH`,

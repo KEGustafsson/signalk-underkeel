@@ -4,6 +4,8 @@ import type { PluginState } from "./api-wiring";
 import type { SchemaHints } from "./config-schema";
 import { usableMemory } from "./foundation/memory";
 import { publicReason } from "./foundation/public-text";
+import type { CellInfo } from "./ingest/cells";
+import { overlayNote } from "./ingest/cells";
 import type { DatumUse } from "./ingest/datum";
 import { DEFAULT_DYNAMICS } from "./model/vessel";
 import { isLowWaterDatum } from "./model/water-level";
@@ -48,7 +50,7 @@ export interface SetupFacts {
   depthPaths: ("belowTransducer" | "belowSurface")[];
   /** Whether `environment.tide.heightNow` has a value. */
   tide: boolean;
-  /** Cells in the loaded index; 0 without one. */
+  /** Cells in the loaded index, overlays aside; 0 without one. */
   cells: number;
   datums: DatumFact[];
   host: HostFacts;
@@ -75,6 +77,8 @@ function datumFacts(uses: readonly DatumUse[]): DatumFact[] {
   }));
 }
 
+const chartCells = (s: PluginState): readonly CellInfo[] => s.load?.index?.catalogue.cells ?? [];
+
 export function setupFacts(
   app: Pick<ServerAPI, "getSelfPath">,
   s: PluginState,
@@ -95,7 +99,7 @@ export function setupFacts(
     },
     depthPaths,
     tide: typeof value("environment.tide.heightNow") === "number",
-    cells: s.load?.index?.catalogue.cells.length ?? 0,
+    cells: chartCells(s).filter((c) => !c.overlay).length,
     datums: datumFacts(s.monitor?.waterLevelStatus().datums ?? []),
     host
   };
@@ -142,7 +146,8 @@ function chartsState(s: PluginState, facts: SetupFacts): SetupCheck {
     const only = s.config?.chartsProviderEnc
       ? ""
       : "; no charts provider chosen, so no ENC is read: choose the charts provider";
-    return { id: "charts", level: "ok", text: `Charts: ${facts.cells} cells indexed${only}` };
+    const text = [`Charts: ${facts.cells} cells indexed${only}`, overlayNote(chartCells(s))];
+    return { id: "charts", level: "ok", text: text.filter((t) => t !== undefined).join("; ") };
   }
   if (!s.config?.chartsProviderEnc && !s.config?.wfs) {
     return {

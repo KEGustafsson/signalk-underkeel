@@ -12,6 +12,7 @@ import {
   sourceKeys
 } from "../src/index-loader";
 import * as encWasm from "../src/ingest/enc-wasm";
+import { datumUses } from "../src/ingest/datum";
 import { boxAround, toCellLayers, writeCell } from "../src/ingest/wfs";
 import { indexSource } from "../src/index-source";
 import { BOX_FILE, readBox } from "../src/spatial/build-box";
@@ -24,6 +25,8 @@ import { ROCK } from "./helpers/fixture-index";
 
 /** The synthetic scenario as S-57 cells (fixtures/s57/generate.js). */
 const CELLS = path.resolve(__dirname, "..", "fixtures", "s57", "synth");
+/** A buoy overlay without coverage, as the USACE's are. */
+const OVERLAY = path.resolve(__dirname, "..", "fixtures", "s57", "overlay", "3UBUOYS1.000");
 
 let tmp: string;
 let cellsDir: string;
@@ -94,6 +97,26 @@ describe("cell directories", () => {
     const r = await load();
     expect(r.index).toBeUndefined();
     expect(r.reason).toMatch(/chart index failed: GDAL cannot read .*FI4ABCDE\.000/);
+  });
+
+  test("an overlay beside the cells is passed over, and does not rebuild the index each start", async () => {
+    copyCell("FI4SYNTH");
+    copyCell("FI5SYNTH");
+    const alone = await load();
+    fs.copyFileSync(OVERLAY, path.join(cellsDir, path.basename(OVERLAY)));
+    const r = await load();
+    expect(r.index?.catalogue.cells).toMatchObject([
+      { name: "3UBUOYS1", overlay: true },
+      { name: "FI4SYNTH" },
+      { name: "FI5SYNTH" }
+    ]);
+    expect(r.index?.pyramid.count).toBe(alone.index?.pyramid.count);
+    // Its own datum, 12, is none of the charts': a level is related to theirs alone.
+    const datums = (l: typeof r) => datumUses(l.index?.catalogue.cells ?? []);
+    expect(datums(r)).toEqual(datums(alone));
+    const again = await load();
+    expect([again.built, again.reason]).toEqual([false, undefined]);
+    expect(again.index?.catalogue.cells[0]).toMatchObject({ name: "3UBUOYS1", overlay: true });
   });
 
   test("a missing cells directory keeps the saved index and says so", async () => {

@@ -125,7 +125,8 @@ are read from the sets downloaded in its Open Data Charts tab, also with no ENC.
 S-57 cells are read in place with GDAL compiled to WebAssembly (gdal3.js), which the plugin
 installs with it, and the updates are applied as they are read.
 Nothing is converted or written next to the cells. A cell without an `M_COVR` coverage layer
-is rejected. A cell's usage band comes from the third character of its name, else from its
+is rejected, unless it is an overlay that charts nothing the plugin reads, such as the US Army Corps
+of Engineers' buoys: that one is passed over and named in the status and the setup check. A cell's usage band comes from the third character of its name, else from its
 `DSID_INTU`, else from its compilation scale by the IHO ranges: Inland ENC cells, purpose 7 in
 both, at 1:2 000 are berthing (6). An S-101 cell's comes from its optimum display scale by the
 same ranges. Depths in feet or fathoms and heights in feet, as the cell's
