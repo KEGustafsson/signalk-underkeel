@@ -203,21 +203,6 @@ export function fakeRouter(withAccess = true) {
     routes.get(`GET ${p}`)?.({ query, params, headers: reqHeaders }, res);
     return { code, body, type, headers };
   };
-  const del = (p: string, params: Record<string, string>) =>
-    new Promise<{ code: number; body: unknown }>((resolve) => {
-      let code = 200;
-      const res: FakeRes = {
-        json: (b) => resolve({ code, body: b }),
-        send: (b) => resolve({ code, body: b }),
-        type: () => res,
-        setHeader: () => undefined,
-        status: (c) => {
-          code = c;
-          return { ...res, end: () => resolve({ code, body: undefined }) };
-        }
-      };
-      routes.get(`DELETE ${p}`)?.({ params }, res);
-    });
   /** A POST whose client can go away before the reply, as `close` does. JSON unless told. */
   const open = (p: string, reqBody: unknown, reqHeaders: Record<string, string> = JSON_TYPE) => {
     const closed: (() => void)[] = [];
@@ -241,9 +226,19 @@ export function fakeRouter(withAccess = true) {
     );
     return { reply, close: () => closed.forEach((f) => f()) };
   };
+  const del = (p: string) =>
+    new Promise<{ code: number; body: unknown }>((resolve) => {
+      let code = 200;
+      const res = {
+        setHeader: () => undefined,
+        json: (body: unknown) => resolve({ code, body }),
+        status: (c: number) => ((code = c), res)
+      };
+      routes.get(`DELETE ${p}`)?.({ params: {} }, res as unknown as FakeRes);
+    });
   const post = (p: string, reqBody: unknown, reqHeaders?: Record<string, string>) =>
     open(p, reqBody, reqHeaders).reply.then(({ code, body }) => ({ code, body }));
-  return { router, call, post, open, del, levels };
+  return { router, call, post, del, open, levels };
 }
 
 export function values(deltas: Partial<Delta>[]) {

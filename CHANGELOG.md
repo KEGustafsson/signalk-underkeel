@@ -2,6 +2,41 @@
 
 All notable changes to signalk-underkeel are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Two ways to silence the alarm at a berth the chart draws as land (#137). It is then shown without
+  sound, with the reason:
+  - **This is my berth: silence it here** in the under-keel details marks an area around the boat as
+    a Signal K region and shows it on the chart (`POST /berth`). **Remove my berth** in the same
+    place takes it away again (`DELETE /berth`);
+  - **Silent areas while moored** in the setup page lists the regions drawn on the server, nearest
+    first, each with a switch. An id is no longer to be found and typed.
+
+### Changed
+
+- A silent area (`mooringZones`, a mooring zone before) also covers charted land and water charted
+  too shallow for the keel.
+- The alarm sounds in a silent area while `navigation.state` says anything but `moored`, as
+  signalk-autostate sets it, and while an echo sounder shows less water than the boat needs. Where
+  nothing sets the state, an area is silent under way, too.
+- The regions of the silent areas are read every minute, so one moved on the plotter counts without
+  a restart. One deleted there is forgotten. It used to stay in the settings, and was logged as an
+  error at every start.
+
+### Removed
+
+- Acknowledged passages: `GET /acks`, `POST /acks`, `DELETE /acks/:id`, the `acks` capability of
+  `services.navigationSafety` and its two schemas. Only an area chosen for it silences a warning
+  now: the berth button's, or a region of your own. A passage acknowledged before sounds again, and
+  its `acks.json` in the plugin data directory is not read and can be deleted.
+
+### Fixed
+
+- An alarm or warning no longer goes quiet when the position is lost. It sounds on, with the reason,
+  until the chart can be checked again. Before, the sound stopped 10 s after the GPS did.
+
 ## [0.18.0] - 2026-12-30
 
 ### Added

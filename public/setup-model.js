@@ -14,7 +14,11 @@
   }
 
   function isEmpty(value) {
-    return value === undefined || value === null || value === "";
+    return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+  }
+
+  function same(a, b) {
+    return a === b || (Array.isArray(a) && JSON.stringify(a) === JSON.stringify(b));
   }
 
   /**
@@ -38,7 +42,7 @@
       node = node[keys[i]];
     }
     const last = keys[keys.length - 1];
-    if (isEmpty(value) ? isEmpty(before) : value === before) {
+    if (isEmpty(value) ? isEmpty(before) : same(value, before)) {
       delete node[last];
     } else {
       node[last] = isEmpty(value) ? null : value;
@@ -153,6 +157,64 @@
     };
   }
 
+  /** An area this near the boat is listed at once, km. */
+  const NEAR_KM = 10;
+  const KM_PER_DEG = 111.32;
+
+  /** Kilometres from the boat at `position` to a region: 0 inside it, else to its nearest side. */
+  function distanceKm(region, position) {
+    const g = (region.feature && region.feature.geometry) || {};
+    const coordinates = g.coordinates || [];
+    const polygons = g.type === "Polygon" ? [coordinates] : g.type === "MultiPolygon" ? coordinates : [];
+    const east = KM_PER_DEG * Math.cos((position.latitude * Math.PI) / 180);
+    return polygons.reduce(function (least, rings) {
+      let lon = position.longitude;
+      const at = (rings[0] || []).map(function (c) {
+        // The short way from the corner before, so a ring across 180° stays in one piece.
+        lon += ((c[0] - lon + 540) % 360) - 180;
+        return [(lon - position.longitude) * east, (c[1] - position.latitude) * KM_PER_DEG];
+      });
+      // Even-odd: the boat, at 0, 0, is inside when an odd number of sides lie to its east.
+      const crossed = at.filter(function (a, i) {
+        const b = at[(i + 1) % at.length];
+        return a[1] > 0 !== b[1] > 0 && a[0] - (a[1] * (b[0] - a[0])) / (b[1] - a[1]) > 0;
+      });
+      const sides = at.map(function (a, i) {
+        const b = at[(i + 1) % at.length];
+        const x = b[0] - a[0];
+        const y = b[1] - a[1];
+        const along = Math.max(0, Math.min(1, -(a[0] * x + a[1] * y) / (x * x + y * y || 1)));
+        return Math.hypot(a[0] + along * x, a[1] + along * y);
+      });
+      return crossed.length % 2 === 1 ? 0 : Math.min.apply(null, [least].concat(sides));
+    }, Infinity);
+  }
+
+  function away(km) {
+    if (km === 0) {
+      return "you are here";
+    }
+    return isFinite(km) ? (km < 1 ? Math.round(km * 1000) + " m" : km.toFixed(1) + " km") + " away" : "";
+  }
+
+  /**
+   * The regions drawn, to choose from, the nearest first. One far from the boat is not `listed` at
+   * once unless it is chosen.
+   */
+  function areas(regions, position, chosen) {
+    const ids = chosen || [];
+    return Object.keys(regions)
+      .map(function (id) {
+        const region = regions[id] || {};
+        const km = position ? distanceKm(region, position) : Infinity;
+        const on = ids.includes(id);
+        return { id: id, name: String(region.name || id), where: away(km), km: km, on: on, listed: on || !position || km <= NEAR_KM };
+      })
+      .sort(function (a, b) {
+        return a.km === b.km ? a.name.localeCompare(b.name) : a.km - b.km;
+      });
+  }
+
   const MARK = { ok: "✓", warn: "!", todo: "✗" };
 
   /** What to tell the user after a save answered `status`. */
@@ -179,6 +241,7 @@
     snap: snap,
     boatScale: boatScale,
     styleLines: styleLines,
+    areas: areas,
     MARK: MARK,
     saveMessage: saveMessage
   };

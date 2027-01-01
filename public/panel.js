@@ -1,5 +1,6 @@
 // Details panel: the look-ahead explanation, water level, data notices and
 // the route-check result of each route on the chart.
+import { berthButtons } from "./berth.js";
 import { connectExtension } from "./vendor/plotterext-bus/extension.js";
 
 const UKC = globalThis.UKC;
@@ -24,6 +25,27 @@ function text(id, value) {
   document.getElementById(id).textContent = value;
 }
 
+/** Has the chart draw the area: Freeboard hides a region it did not make until it is chosen. */
+function showArea(id) {
+  if (id && client.hasCapability("resources.display")) {
+    client.call("resources.show", { type: "regions", ids: [id] }).catch((err) => console.warn("under-keel area", err));
+  }
+}
+
+/** Offers to mark the berth while that would silence what sounds, and to remove it while the boat lies in it. */
+const offerBerth = berthButtons(
+  {
+    mark: document.getElementById("berth"),
+    remove: document.getElementById("berth-remove"),
+    note: document.getElementById("berth-note")
+  },
+  (area) => {
+    showArea(area);
+    // The next tick publishes what came of it.
+    setTimeout(refreshStatus, 1500);
+  }
+);
+
 /** The state chip: its label, and its colours from theme.css for the state. */
 function showState(state) {
   const chip = document.getElementById("state");
@@ -33,6 +55,7 @@ function showState(state) {
 
 function showUnknownStatus(why) {
   statusKnown = false;
+  offerBerth();
   showState("unknown");
   text("source", `Under-keel status unavailable: ${why}`);
   clearNotice();
@@ -82,6 +105,7 @@ async function refreshStatus() {
     statusKnown = UKC.stateKey(s.engine.state) !== "unknown";
     showState(s.engine.state);
     text("source", UKC.statusLines(s, unit).join(" · "));
+    offerBerth(s.mooringZones);
     if (statusKnown) {
       void refreshNotice();
     } else {

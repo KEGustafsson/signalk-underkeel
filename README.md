@@ -38,10 +38,11 @@ under-keel clearance (UKC) falls below zero, written P(UKC < 0), and sets a stat
 | `off`     | no chart index, or the plugin is stopped                                                      | `alert`, or `normal` when stopped  |
 
 The percentages and times in the table are the Balanced warning style; Early and Late use other
-values (Settings), and an expert value overrides its own. A state rises after 2 s at
-its level and falls after 5 s below 80 % of its threshold, so a footprint grazing a shoal edge does
-not toggle the alarm. Every notification carries the reason and the terms behind the number: the
-deciding depth, its uncertainty, the water level and waves.
+values (Settings), and an expert value overrides its own. A state rises after 2 s at its level and
+falls after 5 s below 80 % of its threshold, so a footprint grazing a shoal edge does not toggle
+the alarm. A `warn` or `alarm` sounds on while the position is lost, until the chart can be checked
+again. Every notification carries the reason and the terms behind the number: the deciding depth,
+its uncertainty, the water level and waves.
 
 Besides the look-ahead the plugin:
 
@@ -232,15 +233,15 @@ full depth whatever the roll.
 
 Expert settings, with their defaults:
 
-| Group        | Settings                                                                                                                                                                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Chart index  | index directory, rebuild at start, index leaf zoom (20), box around the vessel (10 km)                                                                                                                                                                        |
-| Boat         | length, beam, air height (fallback: Signal K `design.*`); air margin under bridges and overhead cables (0.5 m); draft σ (0.05 m); wave allowance factor (0.4 × Hs)                                                                                            |
-| Look-ahead   | minimum horizon (60 s); position buffer (10 m, 2σ); fan spread (COG 5°, rate of turn 0.1°/s); escape-heading rate of turn (3°/s); and the distance, probabilities and windows of the warning style, each overriding the style when set                        |
-| Water level  | manual height and σ; FMI refresh (600 s); chart-datum mappings for FMI                                                                                                                                                                                        |
-| Route check  | planning speed (2.5 m/s), cross-track limit (30 m), accepted P(UKC < 0) (1 %); route work in a thread of its own (on)                                                                                                                                         |
-| Living chart | depth path and transducer offsets; Signal K notes for suspected shoals; CSB export metadata                                                                                                                                                                   |
-| Other        | mooring zones (Signal K region ids); grounding detector acceleration path and threshold (2 m/s²); Traficom WFS survey quality (B) and box half-width (10 km); Open Data Charts survey quality (C) and dredged areas read as dredged (all with a stated depth) |
+| Group        | Settings                                                                                                                                                                                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chart index  | index directory, rebuild at start, index leaf zoom (20), box around the vessel (10 km)                                                                                                                                                                                       |
+| Boat         | length, beam, air height (fallback: Signal K `design.*`); air margin under bridges and overhead cables (0.5 m); draft σ (0.05 m); wave allowance factor (0.4 × Hs)                                                                                                           |
+| Look-ahead   | minimum horizon (60 s); position buffer (10 m, 2σ); fan spread (COG 5°, rate of turn 0.1°/s); escape-heading rate of turn (3°/s); and the distance, probabilities and windows of the warning style, each overriding the style when set                                       |
+| Water level  | manual height and σ; FMI refresh (600 s); chart-datum mappings for FMI                                                                                                                                                                                                       |
+| Route check  | planning speed (2.5 m/s), cross-track limit (30 m), accepted P(UKC < 0) (1 %); route work in a thread of its own (on)                                                                                                                                                        |
+| Living chart | depth path and transducer offsets; Signal K notes for suspected shoals; CSB export metadata                                                                                                                                                                                  |
+| Other        | silent areas (`mooringZones`, Signal K region ids); grounding detector acceleration path and threshold (2 m/s²); Traficom WFS survey quality (B) and box half-width (10 km); Open Data Charts survey quality (C) and dredged areas read as dredged (all with a stated depth) |
 
 The saved configuration carries a version, `configVersion`. At the first start after an update
 from a configuration without one, the plugin keeps a copy as `config-v1.json` in its data
@@ -261,7 +262,7 @@ The chart gives depths below chart datum; the water level is how far the sea sta
   Waddenzee cells). On a chart whose datum is not a
   low-water datum, such as the Finnish mean-water ENCs (VERDAT 3, 19 and 26), this is a degraded
   level: the state is at best `alert`, route legs at best `unverified`, nothing `clear`, and
-  acknowledgements and own soundings are not used until a source is configured. The reason names
+  own soundings are not used until a source is configured. The reason names
   the source to set: `fmi` in Finnish waters, otherwise `signalk-tide` or `manual`.
 - `manual`: a fixed height above chart datum with its σ.
 - `signalk-tide`: for 5 minutes after each reading, `environment.tide.heightNow` alone, for
@@ -358,13 +359,22 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 
 ## Optional features
 
-- **Acknowledged passages.** A known shallow but passable spot can be acknowledged with
-  `POST /acks`. Inside its polygon, heading within ±20°, water level at most 5 cm lower and draft
-  no deeper than when acknowledged, and no shallower depth or larger wave and margin allowance
-  than acknowledged, `warn` and `alarm` are published as `alert` with the reason "acknowledged
-  passage". A fallback water level honours none.
-- **Mooring zones.** Inside a listed Signal K region, `warn` and `alarm` are published as
-  `alert` with the zone named.
+- **Silent areas.** Many charts draw a berth as land, and the alarm then sounds for as long as the
+  boat lies there. In a silent area it is shown without sound. There are two ways to make one:
+  - tap **This is my berth: silence it here** in the under-keel details while the alarm sounds. It
+    marks an area 20 m past the hull, which Freeboard 3.5.0 or later shows on the chart;
+  - draw a region on the plotter, then choose it under **Silent areas while moored** in the setup
+    page.
+
+  The alarm sounds again when any of these holds: part of the risk is outside the area,
+  `navigation.state` says anything but `moored`, an echo sounder shows less water than the boat
+  needs, or the position is too uncertain. Install
+  [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate) to have that state set:
+  without it an area is silent under way, too. Keep an area to the berth, since real shoals in it
+  are silent too. To drop one, untick it in the setup page and save, or delete it on the plotter.
+  **Remove my berth** in the under-keel details deletes the one the button made, where the boat
+  lies in it.
+
 - **Living chart** (off by default). Depth readings that pass a quality gate (good fix, HDOP
   under 2, a real water level) are reduced to chart datum per ~76 m cell. After five
   readings on two passes 10 minutes apart put a cell more than 2σ shallower than charted, the
@@ -413,7 +423,7 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
   `ok`.
 - The plugin never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`.
-- An acknowledged passage or a mooring zone never turns a warning into `normal`.
+- A silent area never turns a warning into `normal`.
 - A suggested route repair never moves an existing route point and never routes through
   unchecked water.
 
@@ -435,7 +445,7 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
 `GET /plugins/signalk-underkeel/v1/status` on the server (for example
 `http://localhost:3000/plugins/signalk-underkeel/v1/status`) reports the engine state, the
 chart index and its cell editions, the look-ahead summary, the water-level source and the
-datum mapping. Absolute paths in its reasons, replaced settings and mooring zone errors, in 5xx
+datum mapping. Absolute paths in its reasons, replaced settings and silent area errors, in 5xx
 replies and in notification messages show
 as `<path>` (a cell file keeps its name); the plugin status line and the server log keep
 them whole.
@@ -540,29 +550,30 @@ Rebuild and restart the server after each change.
 ## REST API
 
 Base path `/plugins/signalk-underkeel/v1`. Reads are open to readonly users but the CSB export,
-the boat's own time-stamped track, which needs a readwrite user, as adding and deleting
-acknowledgements do; the settings routes need an admin. Errors are `{ "errors": [string, …] }`;
-a 5xx error names no file path and no nested error text, which the server log keeps. One route
-check, repair, departure window or query runs at a time. REST callers wait in three places of
-their own, at most two of them per client address, beside the four of in-process callers (the
+the boat's own time-stamped track, which needs a readwrite user, as marking and removing a
+berth do; the settings routes need an admin. Errors are `{ "errors": [string, …] }`; a 5xx
+error names no file path and no nested error text, which the server log keeps. One route check,
+repair, departure window or query runs at a time. REST callers wait in three places of their
+own, at most two of them per client address, beside the four of in-process callers (the
 planning API); a request past them is refused with 503 `busy` and `Retry-After: 2`.
 
-| Route                                         | Purpose                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /status`                                 | engine state, index and cell editions, look-ahead summary, water-level health, datum mapping                                                                                                                                                                                                                                                      |
-| `GET /status?summary`                         | the same without the per-cell lists (`index.cells`, `waterLevel.datums`), for frequent polls                                                                                                                                                                                                                                                      |
-| `GET /envelope?rev=`                          | the look-ahead as GeoJSON; 304 when the client already has that revision                                                                                                                                                                                                                                                                          |
-| `POST /route-check`                           | each leg `ok`, `marginal`, `fail` or `unverified`, with P(UKC < 0), explanation and cell editions                                                                                                                                                                                                                                                 |
-| `POST /route-repair`                          | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                                                                 |
-| `POST /departure-window`                      | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                                                                   |
-| `POST /query`                                 | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon; a ring that crosses, touches or runs back along itself is refused (400)                                                                                                                                                                                                |
-| `GET /acks`, `POST /acks`, `DELETE /acks/:id` | acknowledged passages; `POST` needs `Content-Type: application/json` or another `+json` type (415 otherwise) and a polygon of at most 64 vertices that does not cross, touch or run back along itself, and answers 409 while the water level is a fallback, the look-ahead has no scored tick or 100 acknowledgements are live                    |
-| `GET /livechart/discrepancies`                | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                                                                   |
-| `GET /livechart/csb.geojson`                  | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                                                               |
-| `GET /tiles/ukc/{z}/{x}/{y}.pbf`              | Mapbox vector tiles from zoom 11, one `ukc` layer, `Cache-Control: no-cache`, gzipped on request                                                                                                                                                                                                                                                  |
-| `GET /settings`, `POST /settings`             | admin only: the configuration, what the plugin sees (`design.*`, depth paths, chart datums) and the setup check; `POST` takes a patch (`null` removes a field) with `Content-Type: application/json`, checks it against the schema (400 naming each bad field) and restarts the plugin with it (202); both answer 503 while the plugin is stopped |
-| `GET /tiles/ukc/changes?epoch=&rev=`          | the tiles served since that cursor whose classes changed, or `all`; a new cursor                                                                                                                                                                                                                                                                  |
-| `GET /ukc-style.json`                         | a MapLibre style for the tiles                                                                                                                                                                                                                                                                                                                    |
+| Route                                | Purpose                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /status`                        | engine state, index and cell editions, look-ahead summary, water-level health, datum mapping                                                                                                                                                                                                                                                      |
+| `GET /status?summary`                | the same without the per-cell lists (`index.cells`, `waterLevel.datums`), for frequent polls                                                                                                                                                                                                                                                      |
+| `GET /envelope?rev=`                 | the look-ahead as GeoJSON; 304 when the client already has that revision                                                                                                                                                                                                                                                                          |
+| `POST /route-check`                  | each leg `ok`, `marginal`, `fail` or `unverified`, with P(UKC < 0), explanation and cell editions                                                                                                                                                                                                                                                 |
+| `POST /route-repair`                 | waypoints to insert around failing legs, and the whole route re-checked with them                                                                                                                                                                                                                                                                 |
+| `POST /departure-window`             | departure intervals within `horizon` in which every leg is `ok`                                                                                                                                                                                                                                                                                   |
+| `POST /query`                        | class, P(UKC < 0), deciding hazard and explanation for a Point or Polygon; a ring that crosses, touches or runs back along itself is refused (400)                                                                                                                                                                                                |
+| `POST /berth`                        | marks the place the boat is moored at: draws a Signal K region around it and makes it a silent area; needs `Content-Type: application/json` or another `+json` type (415 otherwise); 201 with its `id` and `name`, 409 with no position, while `navigation.state` is not `moored`, or in a silent area already                                    |
+| `DELETE /berth`                      | removes the berth `POST /berth` marked where the boat lies: its region and the silent area; 200 with its `name`, 409 where there is none. A region the skipper drew is never deleted                                                                                                                                                              |
+| `GET /livechart/discrepancies`       | living-chart cells shallower than charted; `pending: true` while a cell's chart is not read yet                                                                                                                                                                                                                                                   |
+| `GET /livechart/csb.geojson`         | own soundings in the IHO CSB format                                                                                                                                                                                                                                                                                                               |
+| `GET /tiles/ukc/{z}/{x}/{y}.pbf`     | Mapbox vector tiles from zoom 11, one `ukc` layer, `Cache-Control: no-cache`, gzipped on request                                                                                                                                                                                                                                                  |
+| `GET /settings`, `POST /settings`    | admin only: the configuration, what the plugin sees (`design.*`, depth paths, chart datums) and the setup check; `POST` takes a patch (`null` removes a field) with `Content-Type: application/json`, checks it against the schema (400 naming each bad field) and restarts the plugin with it (202); both answer 503 while the plugin is stopped |
+| `GET /tiles/ukc/changes?epoch=&rev=` | the tiles served since that cursor whose classes changed, or `all`; a new cursor                                                                                                                                                                                                                                                                  |
+| `GET /ukc-style.json`                | a MapLibre style for the tiles                                                                                                                                                                                                                                                                                                                    |
 
 A route-check body carries `route` (a GeoJSON LineString) or `routeRef`
 (`/resources/routes/<id>`), and optionally `departure` (ISO 8601), `speed` (m/s: one value,

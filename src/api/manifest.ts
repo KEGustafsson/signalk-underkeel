@@ -206,6 +206,7 @@ export function buildManifest(version: string): Record<string, Manifest> {
         "buttons",
         "signalk.stream",
         "routes",
+        "resources.display",
         "units",
         "nightMode",
         "ui",
@@ -218,7 +219,7 @@ export function buildManifest(version: string): Record<string, Manifest> {
         navigationSafety: {
           apiVersion: "1",
           base: BASE,
-          provides: ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query", "acks"],
+          provides: ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query"],
           statePath: "navigation.underKeel",
           notificationPath: "notifications.navigation.underKeel"
         }

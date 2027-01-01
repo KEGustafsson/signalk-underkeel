@@ -85,7 +85,7 @@ describe("plugin with the Traficom WFS source", () => {
     plugin.stop();
   });
 
-  test("a living chart started with the first WFS index subscribes its depth path", async () => {
+  test("a living chart started with the first WFS index has its depth path subscribed", async () => {
     const clock = fakeClock(T0);
     const h = fakeApp(dataDir);
     const plugin = underkeel(h.app, clock, fetch, build);
@@ -97,7 +97,6 @@ describe("plugin with the Traficom WFS source", () => {
       },
       () => undefined
     );
-    expect(h.subscribed).not.toContain("environment.depth.belowSurface");
     h.send(navDelta(22.0, 60.0, 0, clock.now()));
     clock.advance(10_000);
     for (let i = 0; i < 5; i++) {
@@ -159,12 +158,14 @@ describe("plugin with the Traficom WFS source", () => {
     expect(before.charted).toBeLessThan(10);
     const box = (call("/v1/status").body as { wfs: { box: { fetchedAt: string } } }).wfs.box;
     // 2 km east is past half the 3 km radius: the next box is fetched and handed over. The
-    // handover first waits for block reads still holding the old index open, which are real I/O.
+    // handover first waits for block reads still holding the old index open, which are real I/O,
+    // so the wait is by time: 500 idle turns can pass before a slow disk answers.
     fix(22.036);
     clock.advance(10_000);
     const fetchedAt = () =>
       (call("/v1/status").body as { wfs: { box: { fetchedAt: string } } }).wfs.box.fetchedAt;
-    for (let i = 0; i < 500 && fetchedAt() === box.fetchedAt; i++) {
+    const end = performance.now() + 10_000;
+    while (fetchedAt() === box.fetchedAt && performance.now() < end) {
       await settle();
     }
     expect(fetchedAt()).not.toBe(box.fetchedAt);

@@ -141,3 +141,112 @@ describe("save outcome", () => {
     expect(m.text).toMatch(text as RegExp);
   });
 });
+
+describe("silent areas", () => {
+  /** A square region `half` degrees of latitude from its centre to its sides. */
+  const square = (name: string, lon: number, lat: number, half = 0.001) => ({
+    name,
+    feature: {
+      geometry: {
+        type: "Polygon",
+        coordinates: [
+          [
+            [lon - half, lat - half],
+            [lon + half, lat - half],
+            [lon + half, lat + half],
+            [lon - half, lat + half],
+            [lon - half, lat - half]
+          ]
+        ]
+      }
+    }
+  });
+  const BOAT = { latitude: 60, longitude: 22 };
+  const regions = {
+    far: square("Traficom VV 146", 22, 60.2),
+    here: square("Home", 22, 60),
+    near: square("Fuel dock", 22, 60.004)
+  };
+  const shown = (chosen: string[] | undefined, position: object | undefined = BOAT) =>
+    M.areas(regions, position, chosen).map((a) => [a.id, a.where, a.on, a.listed]);
+
+  test("lists the nearest first, saying where the boat is; one far away waits unless chosen", () => {
+    expect(shown(undefined)).toEqual([
+      ["here", "you are here", false, true],
+      ["near", "334 m away", false, true],
+      ["far", "22.2 km away", false, false]
+    ]);
+    expect(shown(["far"])[2]).toEqual(["far", "22.2 km away", true, true]);
+  });
+
+  test("a long area is as near as its nearest side, however far its corners are", () => {
+    const long = square("Fairway", 22, 60.004);
+    long.feature.geometry.coordinates[0]?.forEach((c) => (c[0] = 22 + (Number(c[0]) - 22) * 300));
+    expect(M.areas({ long }, BOAT, [])[0]).toMatchObject({ where: "334 m away", listed: true });
+  });
+
+  test("an area across the 180° meridian is near", () => {
+    const boat = { latitude: 0, longitude: 179.999 };
+    const across = square("Lagoon", -179.999, 0, 0.0005);
+    expect(M.areas({ across }, boat, [])[0]).toMatchObject({ where: "167 m away", listed: true });
+  });
+
+  test("an area half the globe away is far, and one drawn across 180° is one area", () => {
+    const antipode = square("Alaska", -158, 60);
+    expect(M.areas({ antipode }, BOAT, [])[0]).toMatchObject({ listed: false });
+    const across = square("Lagoon", 180, 0);
+    // As charts store it: no longitude past 180°.
+    across.feature.geometry.coordinates[0]?.forEach((c) => {
+      const lon = Number(c[0]);
+      c[0] = lon > 180 ? lon - 360 : lon;
+    });
+    const boat = { latitude: 0, longitude: -179.9995 };
+    expect(M.areas({ across }, boat, [])[0]).toMatchObject({ where: "you are here" });
+  });
+
+  test("lists every region by name where the position is not known", () => {
+    expect(M.areas(regions, undefined, []).map((a) => [a.name, a.where, a.listed])).toEqual([
+      ["Fuel dock", "", true],
+      ["Home", "", true],
+      ["Traficom VV 146", "", true]
+    ]);
+  });
+
+  test("a chosen area that was deleted on the chart is not listed", () => {
+    expect(shown(["lost"])).toEqual(shown([]));
+  });
+
+  test("a region of several polygons is where any of them is; one with no shape is far", () => {
+    const [a, b] = [square("a", 22, 60.1), square("b", 22, 60)].map(
+      (r) => r.feature.geometry.coordinates
+    );
+    const many = { feature: { geometry: { type: "MultiPolygon", coordinates: [a, b] } } };
+    expect(M.areas({ many, none: {} }, BOAT, []).map((x) => [x.name, x.where, x.listed])).toEqual([
+      ["many", "you are here", true],
+      ["none", "", false]
+    ]);
+  });
+
+  test("a region of another plugin with no usable shape or name does not break the list", () => {
+    const shaped = (geometry: object) => ({ name: 7, feature: { geometry } });
+    const odd = {
+      a: shaped({ type: "Polygon" }),
+      b: shaped({ type: "Polygon", coordinates: [] }),
+      c: shaped({ type: "MultiPolygon" }),
+      d: shaped({ type: "GeometryCollection", geometries: [] })
+    };
+    expect(M.areas(odd, BOAT, ["a"]).map((x) => [x.name, x.where])).toEqual(
+      Object.keys(odd).map(() => ["7", ""])
+    );
+  });
+
+  test("the choice is saved as a list, and choosing back what is saved leaves nothing to save", () => {
+    const saved = { mooringZones: ["a"] };
+    const more = M.setEdit({}, saved, "mooringZones", ["a", "b"]);
+    expect(more).toEqual({ mooringZones: ["a", "b"] });
+    expect(M.setEdit(more, saved, "mooringZones", ["a"])).toEqual({});
+    expect(M.unsaved(more, { mooringZones: ["a", "b"] })).toEqual({});
+    expect(M.setEdit({}, saved, "mooringZones", [])).toEqual({ mooringZones: null });
+    expect(M.setEdit({}, {}, "mooringZones", [])).toEqual({});
+  });
+});

@@ -17,7 +17,7 @@ host builds native UX on it and any provider that implements the contract lights
   "navigationSafety": {
     "apiVersion": "1",
     "base": "/plugins/signalk-underkeel/v1",
-    "provides": ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query", "acks"],
+    "provides": ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query"],
     "statePath": "navigation.underKeel",
     "notificationPath": "notifications.navigation.underKeel"
   }
@@ -33,17 +33,15 @@ host builds native UX on it and any provider that implements the contract lights
 | `routeRepair`     | `POST /route-repair`                     | `route-repair-response.json`     |
 | `departureWindow` | `POST /departure-window`                 | `departure-window-response.json` |
 | `query`           | `POST /query`                            | `query-response.json`            |
-| `acks`            | `GET/POST /acks`, `DELETE /acks/:id`     | `ack.json`                       |
 
 Requests to the route endpoints share `route-check-request.json`; `POST /query` takes
-`query-request.json` and `POST /acks` takes `ack-request.json`. Errors are `error.json`.
+`query-request.json`. Errors are `error.json`.
 
 ## Rules every provider follows
 
 - `unverified` (no coverage, unassessed survey, fallback water level) is a status of its own
   and is never reported as `ok`.
-- Write endpoints (`POST/DELETE /acks`) require Signal K readwrite access; the rest are
-  readonly.
+- The endpoints change nothing on the server, so each is open to Signal K readonly access.
 - When several providers declare the same service, the user picks one; the first found is the
   default.
 

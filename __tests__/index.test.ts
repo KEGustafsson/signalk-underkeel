@@ -274,12 +274,12 @@ describe("plugin lifecycle", () => {
       "GET /v1/tiles/ukc/:z/:x/:file": "readonly",
       "GET /v1/tiles/ukc/changes": "readonly",
       "GET /v1/ukc-style.json": "readonly",
-      "GET /v1/acks": "readonly",
       "GET /v1/livechart/discrepancies": "readonly",
-      "POST /v1/acks": "readwrite",
       // The boat's own time-stamped track and identifier.
       "GET /v1/livechart/csb.geojson": "readwrite",
-      "DELETE /v1/acks/:id": "readwrite"
+      // They silence an alarm and bring it back.
+      "POST /v1/berth": "readwrite",
+      "DELETE /v1/berth": "readwrite"
     });
   });
 
@@ -496,113 +496,6 @@ describe("plugin lifecycle", () => {
     plugin.stop();
     // A raised integrity warning does not outlive the plugin.
     expect(integrity()).toMatchObject({ state: "normal", message: "UKC monitoring stopped" });
-  });
-
-  test("an acknowledged passage turns warn into alert until it is deleted", async () => {
-    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 3.2 } } });
-    const clock = fakeClock(T0);
-    const plugin = underkeel(f.app, clock);
-    const { router, call, post, del } = fakeRouter();
-    plugin.registerWithRouter?.(router as never);
-    expect((await post("/v1/acks", {})).code).toBe(503);
-    seedFixtureIndex(dataDir);
-    plugin.start({ ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18 }, () => undefined);
-    // Held 100 s of travel west of the rock in the fairway: warn.
-    const lon = ROCK[0] - 300 / M_PER_DEG_LON;
-    const tick = () => {
-      f.send(navDelta(lon, ROCK[1], 3, clock.now() + 1000));
-      clock.advance(1000);
-      return lastValue(f.deltas, "navigation.underKeel.state");
-    };
-    expect(tick()).toBe("warn");
-
-    expect((await post("/v1/acks", { sector: 200 })).code).toBe(400);
-    const made = await post("/v1/acks", { ttl: 3600, notificationId: "n1" });
-    expect(made.code).toBe(201);
-    const ack = made.body as { id: string; draft: number; heading: number; polygon: unknown[] };
-    expect(ack).toMatchObject({ draft: 3.2, heading: Math.PI / 2 });
-    expect(ack.polygon.length).toBeGreaterThanOrEqual(3);
-    expect(fs.existsSync(path.join(dataDir, "acks.json"))).toBe(true);
-    expect(tick()).toBe("alert");
-    const n = lastValue(f.deltas, "notifications.navigation.underKeel") as { message: string };
-    expect(n.message).toMatch(/acknowledged passage/);
-    expect((call("/v1/acks").body as unknown[]).length).toBe(1);
-
-    expect((await del("/v1/acks/:id", { id: ack.id })).code).toBe(204);
-    expect((await del("/v1/acks/:id", { id: ack.id })).code).toBe(404);
-    // Raising back to warn takes two ticks (hysteresis).
-    tick();
-    expect(tick()).toBe("warn");
-    plugin.stop();
-  });
-
-  test("an acknowledgement is neither made nor honoured on a fallback water level", async () => {
-    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 3.0 } } });
-    const clock = fakeClock(T0);
-    const plugin = underkeel(f.app, clock);
-    const { router, post } = fakeRouter();
-    plugin.registerWithRouter?.(router as never);
-    seedFixtureIndex(dataDir);
-    plugin.start(
-      {
-        ...chartsProviderAt(CELLS),
-        boxRadiusKm: 0,
-        leafZoom: 18,
-        waterLevel: { source: "signalk-tide", sigma: 0.05 }
-      },
-      () => undefined
-    );
-    const lon = ROCK[0] - 300 / M_PER_DEG_LON;
-    const tick = (tide: boolean) => {
-      const d = navDelta(lon, ROCK[1], 3, clock.now() + 1000);
-      if (tide) {
-        d.updates[0]?.values.push({ path: "environment.tide.heightNow" as never, value: -0.4 });
-      }
-      f.send(d);
-      clock.advance(1000);
-      return lastValue(f.deltas, "navigation.underKeel.state");
-    };
-    // No tide received yet: the level is the chart-datum fallback.
-    expect(tick(false)).toBe("warn");
-    const refused = await post("/v1/acks", {});
-    expect(refused.code).toBe(409);
-    expect((refused.body as { errors: string[] }).errors[0]).toMatch(/water level degraded/);
-
-    tick(true);
-    expect(tick(true)).toBe("warn");
-    const made = await post("/v1/acks", {});
-    expect(made.code).toBe(201);
-    expect((made.body as { waterLevel: number }).waterLevel).toBe(-0.4);
-    expect(tick(true)).toBe("alert");
-
-    // The tide feed goes stale: the 0 m fallback is above the acknowledged -0.4 m, but a guess.
-    clock.advance(31 * 60_000);
-    tick(false);
-    expect(tick(false)).toBe("warn");
-    const n = lastValue(f.deltas, "notifications.navigation.underKeel") as { message: string };
-    expect(n.message).not.toMatch(/acknowledged passage/);
-    plugin.stop();
-  });
-
-  test("an acknowledgement that cannot be saved answers 500 without the file path", async () => {
-    const f = fakeApp(dataDir, { "design.draft": { value: { maximum: 3.2 } } });
-    const clock = fakeClock(T0);
-    const plugin = underkeel(f.app, clock);
-    const { router, post, del } = fakeRouter();
-    plugin.registerWithRouter?.(router as never);
-    seedFixtureIndex(dataDir);
-    plugin.start({ ...chartsProviderAt(CELLS), boxRadiusKm: 0, leafZoom: 18 }, () => undefined);
-    f.send(navDelta(ROCK[0] - 300 / M_PER_DEG_LON, ROCK[1], 3, clock.now() + 1000));
-    clock.advance(1000);
-    const made = await post("/v1/acks", {});
-    expect(made.code).toBe(201);
-    // A directory where the temporary file goes makes every save throw.
-    fs.mkdirSync(path.join(dataDir, `acks.json.tmp-${process.pid}`));
-    const failed = { code: 500, body: { errors: ["could not save acknowledgements"] } };
-    expect(await post("/v1/acks", {})).toEqual(failed);
-    expect(await del("/v1/acks/:id", { id: (made.body as { id: string }).id })).toEqual(failed);
-    expect(f.errors.filter((e) => /acks\.json/.test(e))).toHaveLength(2);
-    plugin.stop();
   });
 
   test("the grounding detector is off by default and writes notifications.grounding when on", () => {
@@ -1129,7 +1022,7 @@ describe("manifest and step", () => {
     expect(m?.services.navigationSafety).toEqual({
       apiVersion: "1",
       base: "/plugins/signalk-underkeel/v1",
-      provides: ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query", "acks"],
+      provides: ["lookahead", "routeCheck", "routeRepair", "departureWindow", "query"],
       statePath: "navigation.underKeel",
       notificationPath: "notifications.navigation.underKeel"
     });

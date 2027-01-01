@@ -81,8 +81,7 @@ describe("after stop", () => {
       ["/v1/query", q],
       ["/v1/route-check", route],
       ["/v1/route-repair", route],
-      ["/v1/departure-window", route],
-      ["/v1/acks", {}]
+      ["/v1/departure-window", route]
     ] as const) {
       const r = await post(p, body);
       expect([p, r.code, r.body]).toEqual([p, 503, { errors: ["plugin not started"] }]);
@@ -90,7 +89,6 @@ describe("after stop", () => {
     expect(call("/v1/tiles/ukc/:z/:x/:file", {}, { z: "16", x: "0", file: "0.pbf" }).code).toBe(
       503
     );
-    expect(call("/v1/acks").code).toBe(503);
     expect(call("/v1/status").body).toMatchObject({
       engine: { state: "off", reason: "plugin stopped" },
       index: { loaded: false }
@@ -301,13 +299,16 @@ describe("restart", () => {
         [0, 0]
       ]
     ];
+    let starts = 0;
     (f.app as unknown as { resourcesApi: unknown }).resourcesApi = {
-      getResource: async (_type: string, id: string) => {
-        if (id === "old") {
+      listResources: async () => {
+        if (++starts === 1) {
           await gate;
-          throw new Error("not found");
+          throw new Error("No provider for regions");
         }
-        return { name: id, feature: { geometry: { type: "Polygon", coordinates: square } } };
+        return {
+          new: { name: "new", feature: { geometry: { type: "Polygon", coordinates: square } } }
+        };
       }
     };
     const plugin = underkeel(f.app, fakeClock(T0));

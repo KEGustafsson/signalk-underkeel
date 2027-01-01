@@ -7,7 +7,7 @@ import { migrateConfig } from "./config-migrate";
 import { adminSchema, flatten, formsFollowDependencies, UI_SCHEMA } from "./config-schema";
 import type { SchemaHints } from "./config-schema";
 import { schemaHints } from "./setup-checks";
-import { persistMigration } from "./settings-service";
+import { forgetZones, persistMigration } from "./settings-service";
 import type { EngineStatus } from "./foundation/state";
 import { createStatus, PATHS } from "./foundation/state";
 import type { IndexPlan } from "./index-loader";
@@ -17,7 +17,6 @@ import type { Clock } from "./clock";
 import { SYSTEM_CLOCK } from "./clock";
 import { Monitor } from "./monitor";
 import type { FetchLike } from "./model/fmi";
-import { AckStore } from "./ack-store";
 import type { PluginConfig } from "./config";
 import type { ChartIndex } from "./spatial/chart-index";
 import { PilotageService } from "./pilotage-watch";
@@ -27,7 +26,7 @@ import { planningApi, registerPlanningApi } from "./planning-api";
 import { RequestThread, spawnRequestThread } from "./request-thread";
 import { RequestQueue } from "./route-service";
 import { stoppedNotification } from "./notifications";
-import { loadZones } from "./zones";
+import { watchZones } from "./zones";
 import { keepBlocksNearVessel } from "./block-keeper";
 import { startLivechart } from "./livechart-service";
 import type { IndexBuilder } from "./wfs-service";
@@ -115,7 +114,6 @@ function stopPlugin(
     monitor: undefined,
     load: undefined,
     config: undefined,
-    acks: undefined,
     options: undefined,
     restart: undefined,
     replaced: undefined
@@ -307,7 +305,12 @@ function begin(
   const { app, clock, state, fetch, build } = c;
   own.defer(watchChartTiles(app));
   own.defer(watchChartsProviderWfs(app));
-  const config = followS101Cells(c, own, configured, restart && (() => restart(options)));
+  const config = followS101Cells(
+    c,
+    own,
+    configured,
+    restart && (() => restart(state.options ?? options))
+  );
   own.defer(watchS104(app));
   const wfs = own.own(startBox({ app, clock, state, config, fetch, build, own }), (w) => w.stop());
   const planning = own.own(
@@ -320,11 +323,6 @@ function begin(
     new Monitor(app, PLUGIN_ID, config, load.index, load.reason, clock, fetch),
     (m) => m.stop()
   );
-  const acks = new AckStore(path.join(app.getDataDirPath(), "acks.json"));
-  if (acks.error) {
-    app.error(acks.error);
-  }
-  monitor.useAcks(acks);
   const pilotage = own.own(
     pilotageFor({ app, clock, config, monitor }, () => state.load?.index),
     (p) => p.stop()
@@ -333,7 +331,7 @@ function begin(
   keepBlocksNearVessel(monitor, () => state.load?.index, clock, config.lookahead);
   const livechart = startLivechart(own, app, clock, config, load.index, monitor);
   monitor.start();
-  Object.assign(state, { config, load, monitor, acks, livechart, wfs, zoneErrors: [] });
+  Object.assign(state, { config, load, monitor, livechart, wfs, zoneErrors: [] });
   Object.assign(state, { planning, pilotage, options, restart });
   state.thread = own.own(requestThreadFor(app, config), (t) => t.stop());
   if ("load" in plan) {
@@ -343,19 +341,25 @@ function begin(
       s.abort()
     );
   }
-  void loadZones(config.mooringZones, (id) => app.resourcesApi.getResource("regions", id)).then(
-    ({ zones, errors }) => {
-      // A slow load from an earlier start must not report into this one.
-      if (state.monitor !== monitor) {
-        return;
+  state.zones = own.own(
+    watchZones(
+      () => config.mooringZones,
+      () => app.resourcesApi.listResources("regions", {}),
+      clock,
+      ({ zones, errors, deleted }) => {
+        monitor.setZones(zones);
+        errors.filter((e) => !state.zoneErrors.includes(e)).forEach((e) => app.error(e));
+        state.zoneErrors = errors;
+        if (deleted.length > 0) {
+          forgetZones(state, deleted);
+        }
       }
-      monitor.setZones(zones);
-      state.zoneErrors = errors;
-      errors.forEach((e) => app.error(e));
-    }
+    ),
+    (z) => z.stop()
   );
-  own.own(watchAtStart(app, clock, state, plan, restart && (() => restart(options))), (w) =>
-    w.stop()
+  own.own(
+    watchAtStart(app, clock, state, plan, restart && (() => restart(state.options ?? options))),
+    (w) => w.stop()
   );
   mountAssets(app);
   app.registerResourceProvider(manifestProvider(VERSION));

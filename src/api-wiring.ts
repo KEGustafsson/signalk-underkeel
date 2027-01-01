@@ -1,8 +1,5 @@
 import type { PilotageService } from "./pilotage-watch";
 import type { ServerAPI } from "@signalk/server-api";
-import type { AckStore } from "./ack-store";
-import type { AckServiceDeps } from "./ack-service";
-import { addAck, deleteAck, listAcks } from "./ack-service";
 import { ukcStyle } from "./api/manifest";
 import type { ApiProvider, ApiReply } from "./api/routes";
 import { UkcTileChanges } from "./api/ukc-tile-changes";
@@ -31,7 +28,10 @@ import type { LivechartService } from "./livechart-service";
 import type { PlanningBoxes } from "./planning-box";
 import { readBox } from "./spatial/build-box";
 import type { WfsService } from "./wfs-service";
-import { saveSettings, settingsReply } from "./settings-service";
+import type { BerthDeps } from "./berth-service";
+import { markBerth, removeBerth } from "./berth-service";
+import { chooseZone, dropZone, saveSettings, settingsReply } from "./settings-service";
+import type { ZoneWatch } from "./zones";
 
 /** The REST handlers bound to the plugin's current state (plan §4.10). */
 
@@ -39,7 +39,8 @@ export interface PluginState {
   monitor?: Monitor;
   load?: IndexLoad;
   config?: PluginConfig;
-  acks?: AckStore;
+  /** Keeps the monitor's mooring zones as they are drawn. */
+  zones?: ZoneWatch;
   zoneErrors: string[];
   livechart?: LivechartService;
   wfs?: WfsService;
@@ -141,8 +142,29 @@ export function routeDepsFor(
   };
 }
 
+type BerthApp = Pick<ServerAPI, "resourcesApi" | "savePluginOptions">;
+
+/** `handler` of `/berth` for the boat as the plugin has it now. */
+function berthReply(
+  app: BerthApp,
+  clock: Clock,
+  s: PluginState,
+  handler: (d: BerthDeps) => Promise<ApiReply>
+): Promise<ApiReply> {
+  return s.monitor
+    ? handler({
+        monitor: s.monitor,
+        length: s.monitor.vessel()?.length ?? 0,
+        regions: app.resourcesApi,
+        choose: (id) => chooseZone(app, s, id),
+        drop: (id) => dropZone(app, s, id),
+        now: () => clock.now()
+      })
+    : Promise.resolve(NOT_STARTED);
+}
+
 export function apiFor(
-  app: Pick<ServerAPI, "resourcesApi" | "error" | "getSelfPath">,
+  app: Pick<ServerAPI, "error" | "getSelfPath"> & BerthApp,
   clock: Clock,
   s: PluginState
 ): ApiProvider {
@@ -164,21 +186,6 @@ export function apiFor(
     ...routeDepsFor(app, clock, s),
     queue: s.requests.for(REST, client)
   });
-  const withAcks = (fn: (deps: AckServiceDeps) => ApiReply): ApiReply => {
-    const m = s.monitor;
-    if (!s.acks || !m) {
-      return NOT_STARTED;
-    }
-    return fn({
-      store: s.acks,
-      current: () => m.last,
-      heading: () => m.heading(),
-      waterLevel: () => m.waterLevel(),
-      draft: () => m.vessel()?.draft,
-      now: () => clock.now(),
-      error: (message) => app.error(message)
-    });
-  };
   return {
     status: (summary) =>
       statusReport({
@@ -204,9 +211,8 @@ export function apiFor(
     ukcTile: (z, x, y) => ukcTileReply(z, x, y, queryDeps()),
     ukcTileChanges: (q) => ukcTileChangesReply(q, queryDeps()),
     ukcStyle,
-    acks: () => withAcks(listAcks),
-    addAck: (body) => withAcks((deps) => addAck(body, deps)),
-    deleteAck: (id) => withAcks((deps) => deleteAck(id, deps)),
+    markBerth: () => berthReply(app, clock, s, markBerth),
+    removeBerth: () => berthReply(app, clock, s, removeBerth),
     discrepancies: () => livechartReply(s, (l) => l.discrepancies()),
     csb: () =>
       s.livechart

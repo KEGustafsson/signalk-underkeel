@@ -6,7 +6,8 @@ import { describe } from "./lookahead";
 /**
  * `notifications.navigation.underKeel` value (plan §4.10). Look-ahead
  * warnings never use `notifications.grounding` (safety invariant 7).
- * Degraded monitoring is itself raised as an alert, so it is never silent.
+ * Degraded monitoring is itself raised as an alert, so it is never silent,
+ * and it ends no warning: what sounded before it sounds on.
  */
 
 export type NotificationState = "normal" | "alert" | "warn" | "alarm";
@@ -47,7 +48,8 @@ function notificationState(state: UnderKeelState): NotificationState {
   }
 }
 
-function message(result: LookaheadResult): string {
+function message(result: LookaheadResult, before?: LookaheadResult): string {
+  const last = before ? `; last ${before.state}: ${before.reason}` : "";
   switch (result.state) {
     case "normal":
       return result.reason === ""
@@ -56,18 +58,22 @@ function message(result: LookaheadResult): string {
     case "off":
       return `UKC monitoring off: ${result.reason}`;
     case "unknown":
-      return `UKC monitoring degraded: ${result.reason}`;
+      return `UKC monitoring degraded: ${result.reason}${last}`;
     default:
       return describe(result);
   }
 }
 
-export function notificationFor(result: LookaheadResult): UnderKeelNotification {
-  const state = notificationState(result.state);
+/** `before` is the warn or alarm the look-ahead gave when it last checked the chart. */
+export function notificationFor(
+  result: LookaheadResult,
+  before?: LookaheadResult
+): UnderKeelNotification {
+  const state = notificationState((before ?? result).state);
   return {
     state,
     method: METHODS[state],
-    message: message(result),
+    message: message(result, before),
     data: {
       engineState: result.state,
       clearance: result.clearance,
@@ -85,10 +91,10 @@ export function notificationFor(result: LookaheadResult): UnderKeelNotification 
  * to shoal and the terms in the message change every tick and are sent
  * at most every NOTIFY_REFRESH_MS while these hold.
  */
-export function notificationKey(result: LookaheadResult): string {
+export function notificationKey(result: LookaheadResult, before?: LookaheadResult): string {
   const hazard = result.worst?.explanation.hazard;
   return [
-    notificationState(result.state),
+    notificationState((before ?? result).state),
     result.state,
     result.reason.replace(/\d+(\.\d+)?/g, "#"),
     hazard ? `${hazard.class} ${hazard.lnam ?? ""}` : ""

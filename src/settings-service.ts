@@ -67,6 +67,45 @@ export function persistMigration(
   });
 }
 
+type Saver = Pick<ServerAPI, "savePluginOptions">;
+/** What becomes of the regions chosen as mooring zones. */
+type Change = (ids: string[]) => string[];
+
+function setZones(s: PluginState, change: Change): void {
+  if (s.options && s.config) {
+    s.config.mooringZones = change(s.config.mooringZones);
+    s.options = { ...s.options, mooringZones: s.config.mooringZones };
+  }
+}
+
+/** Saved without a restart, which would sound the alarm while the charts are loaded again. */
+async function saveZones(app: Saver, s: PluginState, change: Change): Promise<void> {
+  if (!s.options || !s.config) {
+    throw new Error("the plugin stopped");
+  }
+  const saved = { ...s.options, mooringZones: change(s.config.mooringZones) };
+  await new Promise<void>((resolve, reject) =>
+    app.savePluginOptions(saved, (err) => (err ? reject(err) : resolve()))
+  );
+  setZones(s, change);
+  await s.zones?.read();
+}
+
+/** Chooses the region `id` as a mooring zone from now on. */
+export const chooseZone = (app: Saver, s: PluginState, id: string): Promise<void> =>
+  saveZones(app, s, (ids) => [...ids, id]);
+
+/** Takes the region `id` out of the mooring zones. */
+export const dropZone = (app: Saver, s: PluginState, id: string): Promise<void> =>
+  saveZones(app, s, (ids) => ids.filter((other) => other !== id));
+
+/**
+ * Forgets the regions `gone`, deleted on the plotter. Not saved: the next save leaves them out, and
+ * one the plugin made by itself could cross the user's.
+ */
+export const forgetZones = (s: PluginState, gone: string[]): void =>
+  setZones(s, (ids) => ids.filter((id) => !gone.includes(id)));
+
 export function settingsReply(app: Pick<ServerAPI, "getSelfPath">, s: PluginState): ApiReply {
   if (!s.options) {
     return { status: 503, body: { errors: ["plugin not started"] } };

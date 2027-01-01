@@ -330,6 +330,19 @@
     return parts;
   }
 
+  function berthReply(status, body) {
+    if (status === 201) {
+      return { ok: true, area: body.id, text: "Marked as “" + body.name + "”. The alarm is silent here while the boat is moored, unless an echo sounder shows too little water." };
+    }
+    if (status === 200) {
+      return { ok: true, text: "“" + body.name + "” is removed. The alarm can sound here again." };
+    }
+    if (status === 401 || status === 403) {
+      return { ok: false, text: "Log in to Signal K first." };
+    }
+    return { ok: false, text: "Not done: " + (body && Array.isArray(body.errors) ? body.errors.join("; ") : "HTTP " + status) };
+  }
+
   /**
    * The route results the panel lists: one per visible route, a route the
    * runtime has not answered for yet marked pending. Without the visible set
@@ -438,7 +451,8 @@
     levelMoved: levelMoved,
     tileRefresh: tileRefresh,
     waterSourceKey: waterSourceKey,
-    statusLines: statusLines
+    statusLines: statusLines,
+    berthReply: berthReply
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

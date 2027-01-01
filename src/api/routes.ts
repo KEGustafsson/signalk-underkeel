@@ -35,9 +35,10 @@ export interface ApiProvider {
   ukcTile(z: number, x: number, y: number): TileReply;
   ukcTileChanges(query: Record<string, unknown>): ApiReply;
   ukcStyle(): unknown;
-  acks(): ApiReply;
-  addAck(body: unknown): ApiReply;
-  deleteAck(id: string): ApiReply;
+  /** Marks the place the boat is moored at (`berth-service.ts`). */
+  markBerth(): Promise<ApiReply>;
+  /** Removes the berth marked where the boat lies. */
+  removeBerth(): Promise<ApiReply>;
   discrepancies(): ApiReply;
   csb(): ApiReply;
   /** The configuration, what the plugin sees and the setup checks, for the setup panel. */
@@ -165,6 +166,14 @@ function isJson(req: Request): boolean {
   return /^application\/([\w.+-]+\+)?json$/.test(type.trim().toLowerCase());
 }
 
+/** `handler` for a request with a JSON body; any other is answered 415. */
+const jsonOnly =
+  (handler: Handler): Handler =>
+  (req, res) =>
+    isJson(req)
+      ? handler(req, res)
+      : res.status(415).json({ errors: ["Content-Type must be application/json"] });
+
 /** A 5xx reply's error reasons, with internals kept off the wire. */
 function publicBody(status: number, body: unknown): unknown {
   const errors = (body as { errors?: unknown } | null)?.errors;
@@ -193,11 +202,11 @@ function send(res: Response, reply: ApiReply): void {
 /**
  * REST routes, base `/plugins/signalk-underkeel/v1` (plan §4.10). Reads
  * are open to readonly users but the CSB export, the boat's own time-stamped
- * track; adding or deleting an acknowledgement needs readwrite, and adding one
- * a JSON body, so a cross-site form cannot. The settings routes are admin-only
- * and saving needs a JSON body too. Every handler is `guarded`. `GET
- * /envelope?rev=N` answers 304 when the client already holds rev N, so
- * clients can poll on the `envelopeRev` delta without refetching.
+ * track; marking and removing a berth need readwrite, and marking one a JSON
+ * body, so a cross-site form cannot. The settings routes are admin-only and saving needs a JSON body too.
+ * Every handler is `guarded`. `GET /envelope?rev=N` answers 304 when the client
+ * already holds rev N, so clients can poll on the `envelopeRev` delta without
+ * refetching.
  */
 export function registerRoutes(
   router: RouterLike,
@@ -251,7 +260,6 @@ export function registerRoutes(
   r.get(`${API_BASE}/ukc-style.json`, (_req: Request, res: Response) => {
     res.json(api.ukcStyle());
   });
-  r.get(`${API_BASE}/acks`, (_req: Request, res: Response) => send(res, api.acks()));
   r.get(`${API_BASE}/livechart/discrepancies`, (_req: Request, res: Response) =>
     send(res, api.discrepancies())
   );
@@ -259,29 +267,23 @@ export function registerRoutes(
   w.get(`${API_BASE}/livechart/csb.geojson`, (_req: Request, res: Response) =>
     send(res, api.csb())
   );
-  w.post(`${API_BASE}/acks`, (req: Request, res: Response) => {
-    if (!isJson(req)) {
-      res.status(415).json({ errors: ["Content-Type must be application/json"] });
-      return;
-    }
-    return readJsonBody(req).then((body) => send(res, api.addAck(body)));
-  });
-  w.delete(`${API_BASE}/acks/:id`, (req: Request, res: Response) => {
-    send(res, api.deleteAck(String((req.params as Record<string, unknown> | undefined)?.id ?? "")));
-  });
+  w.post(
+    `${API_BASE}/berth`,
+    jsonOnly((_req, res) => api.markBerth().then((reply) => send(res, reply)))
+  );
+  w.delete(`${API_BASE}/berth`, (_req: Request, res: Response) =>
+    api.removeBerth().then((reply) => send(res, reply))
+  );
   registerSettings(guarded(router, log), api);
 }
 
 /** On the plain router, so admin-only: the configuration names directories on the server. */
 function registerSettings(router: Registrar, api: ApiProvider): void {
   router.get(`${API_BASE}/settings`, (_req: Request, res: Response) => send(res, api.settings()));
-  router.post(`${API_BASE}/settings`, (req: Request, res: Response) => {
-    if (!isJson(req)) {
-      res.status(415).json({ errors: ["Content-Type must be application/json"] });
-      return;
-    }
-    return readJsonBody(req).then((body) => send(res, api.saveSettings(body)));
-  });
+  router.post(
+    `${API_BASE}/settings`,
+    jsonOnly((req, res) => readJsonBody(req).then((body) => send(res, api.saveSettings(body))))
+  );
 }
 
 /**

@@ -65,10 +65,10 @@ describe("an indexDir holding more than an index", () => {
     const data = path.join(dir, "data");
     const staging = stageChartIndex(data, empty());
     fs.mkdirSync(data);
-    fs.writeFileSync(path.join(data, "acks.json"), "[]");
-    expect(() => commitChartIndex(data, staging)).toThrow(/holds acks\.json/);
+    fs.writeFileSync(path.join(data, "livechart.json"), "[]");
+    expect(() => commitChartIndex(data, staging)).toThrow(/holds livechart\.json/);
     expect(names(dir)).toEqual(["data"]);
-    expect(names(data)).toEqual(["acks.json"]);
+    expect(names(data)).toEqual(["livechart.json"]);
   });
 
   test("a file in place of the directory is refused", () => {

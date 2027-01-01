@@ -334,7 +334,7 @@ flowchart TD
   S -- yes --> CONE[fan of five tracks from COG, SOG<br/>and rate of turn, for<br/>H = the longer of the minimum horizon,<br/>60 s by default, and<br/>look-ahead distance ÷ SOG]
   ONE & CONE --> Q[for each step: one footprint<br/>around the five hulls; shallowest depth<br/>+ σ from the index, P per index tile,<br/>keep the highest]
   Q --> ST[state table and hysteresis,<br/>section 7]
-  ST --> Z{inside an acknowledged<br/>passage or mooring zone?}
+  ST --> Z{inside a<br/>silent area?}
   Z -- yes --> AL[warn and alarm published<br/>as alert with the reason]
   Z -- no --> PUB[publish values, envelope,<br/>escape heading and notification]
   AL --> PUB
@@ -408,12 +408,14 @@ when it rests on less than full input:
 - course or speed stale: `unknown` ("only the current position is checked");
 - water level is a fallback: `alert` with the fallback's reason.
 
-A state is raised after 2 consecutive seconds at its level and lowered after 5 consecutive
-seconds below 80 % of its threshold, so a footprint that touches a shoal edge now and then
-does not toggle the alarm. Only footprints inside the state's own window count for lowering:
-60 s for `alarm`, 120 s for `warn`. `unknown` and `off` apply at once: missing input is never
-held as an earlier state. The state before them is remembered, so when input returns it still
-takes 5 clear seconds to lower it, and a higher state is taken at once.
+A state is raised after 2 consecutive seconds at its level and lowered after 5 consecutive seconds
+below 80 % of its threshold, so a footprint that touches a shoal edge now and then does not toggle
+the alarm. Only footprints inside the state's own window count for lowering: 60 s for `alarm`, 120
+s for `warn`. `unknown` and `off` apply at once: missing input is never held as an earlier state.
+The state before them is remembered, so when input returns it still takes 5 clear seconds to lower
+it, and a higher state is taken at once. A tick that checked nothing, as with the position lost,
+leaves the notification of a `warn` or `alarm` sounding, its own reason first, until a tick checks
+the chart again. An `alert` in a silent area stays silent while the area counts (below).
 
 ### The approach, step by step
 
@@ -528,39 +530,32 @@ A fix that is not a satellite fix sets the position σ to at least 50 m, and an 
 reported the same way. Without speed through water the check cannot run; the notification and
 `/status` say so.
 
-### Acknowledged passages and mooring zones
+### Silent areas
 
-Some places alarm every time and are known to be fine, such as a narrow channel the skipper
-uses daily. `POST /acks` records an acknowledgement for the current situation:
+Many charts draw a berth as land, so the alarm would sound for as long as the boat lies there. A
+silent area (`mooringZones` in the settings) is a Signal K region the skipper chose. **This is my
+berth: silence it here** in the under-keel details draws one around the boat, and the setup page
+lists every region drawn on the server to choose from. Nothing else in the plugin silences a
+warning.
 
-- the area of the current look-ahead footprints, or a polygon given in the request;
-- a heading sector, ±20° by default;
-- the current water level and draft;
-- the depth at which the mean UKC is zero (draft, wave allowance and margin less the level), and
-  the shallowest charted depth the look-ahead read;
-- an optional expiry.
+![The berth button in the under-keel details, and the same place once the berth is marked](images/how-it-works/silent-berth-button.png)
 
-Later, while the footprint is inside that area, the heading inside the sector, the water level
-no more than 5 cm lower, the draft no deeper, that zero-UKC depth no more than 5 cm higher and
-no risky footprint over a charted depth (or land) more than 5 cm shallower, `warn` and `alarm` are published as `alert`
-with the reason "acknowledged passage". They are never published as `normal`. A negative mean
-UKC within 30 s is never suppressed: an acknowledgement covers an uncertain chart, not a charted
-depth shallower than the keel. Nor is any `warn` or `alarm` while the position uncertainty
-outgrows the 500 m buffer (above), whether the chart or the uncertainty raised it: an
-acknowledgement covers an uncertain chart, not an untrusted position. While the water level is
-a fallback (a stale or missing feed) no acknowledgement applies and `POST /acks` answers 409:
-whatever its value, the fallback is a guess, not a measured level to compare with the acknowledged
-one. `GET /acks` lists them; `POST` and `DELETE /acks/:id` need read-write access. `POST` needs
-`Content-Type: application/json` (415 otherwise), takes a polygon of at most 64 vertices that does
-not cross, touch or run back along itself, and answers 409 while the look-ahead has no scored tick
-to record or once 100 acknowledgements are live; expired ones are dropped from `acks.json` at the
-next add or delete. An acknowledgement saved before 0.15.0 records neither depth above and is
-dropped when the plugin starts: acknowledge the passage again.
+![The setup page: a region drawn by hand chosen as a silent area](images/how-it-works/silent-own-area.png)
 
-Mooring zones work the same way without a heading or water-level condition. They are Signal K
-regions named in the settings, for example the home berth; inside one, `warn` and `alarm` are
-published as `alert` with the zone's name. A hole in the region, such as water cut out around a
-rock, is not part of the zone: a footprint reaching into a hole is not suppressed.
+In an area `warn` and `alarm` are published as `alert` with its name, never as `normal`, while all
+of these hold:
+
+- every risky footprint lies in the region, and in none of its holes, such as water cut out around
+  a rock;
+- `navigation.state`, as signalk-autostate sets it, says nothing but `moored`. Where nothing sets
+  it, or not yet after a server start, the area counts;
+- the echo sounder, where there is one, shows at least the water the draft, the waves and the
+  margin take;
+- the position uncertainty does not outgrow the 500 m buffer (above).
+
+The reason says whether the depth is measured. The regions are read every minute. One deleted on
+the plotter brings the alarm back at the next read, and the plugin forgets it. **Remove my berth**
+in the under-keel details deletes the one the button made, and the alarm is back at once.
 
 ### Grounding detector
 
@@ -603,7 +598,7 @@ fallback, as above, until a source is configured. The reason names the datums an
 to set, for example "no water-level source, and chart datum is not low water (VERDAT 3,
 VERDAT 26); set Water level source to fmi in Finnish waters, or to signalk-tide or manual";
 `fmi` is named only when one of those datums maps to an FMI series. No source is chosen
-automatically. Acknowledged passages and own soundings are not used then either.
+automatically. Own soundings are not used then either.
 
 FMI reports above theoretical mean water and above N2000. Each cell's S-57 vertical datum
 (`VERDAT`) is mapped to one of them: codes 3, 19 and 26 map to mean water by default, cells on
@@ -1027,7 +1022,7 @@ that. Setup opened from the panel keeps the panel's scheme.
 - It never sends autopilot or steering commands.
 - Only the optional grounding detector writes `notifications.grounding`; look-ahead warnings
   use `notifications.navigation.underKeel`.
-- An acknowledged passage or a mooring zone never turns a warning into `normal`.
+- A silent area never turns a warning into `normal`.
 - Its own soundings never make the chart deeper, and it never uploads them.
 - A suggested repair never moves an existing route point and never routes through unchecked
   water.

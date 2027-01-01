@@ -24,7 +24,9 @@ const element = () => ({
   textContent: "",
   dataset: {},
   hidden: false,
-  addEventListener: () => undefined,
+  addEventListener(_type, click) {
+    this.click = click;
+  },
   replaceChildren: () => undefined
 });
 const listeners = [];
@@ -38,20 +40,40 @@ globalThis.setInterval = () => 0;
 
 // "up" answers normal, "unknown" answers with the engine unknown, "down" answers 503 after 50 ms.
 let plugin = "up";
-globalThis.fetch = async () => {
+let offer = false;
+/** The berth marked where the boat lies. */
+let marked = null;
+let berthStatus = 201;
+/** Runs while the plugin works on it. */
+let meanwhile = async () => undefined;
+globalThis.fetch = async (_url, init) => {
+  if (init.method === "POST") {
+    await meanwhile();
+    return { status: berthStatus, json: async () => ({ id: "b1", name: "Berth 2026-12-30" }) };
+  }
+  if (init.method === "DELETE") {
+    return { status: 200, json: async () => ({ name: marked }) };
+  }
   if (plugin === "down") {
     await wait(50);
     return { ok: false, status: 503, json: async () => ({}) };
   }
   const state = plugin === "up" ? "normal" : "unknown";
-  return { ok: true, status: 200, json: async () => ({ engine: { state } }) };
+  return { ok: true, status: 200, json: async () => ({ engine: { state }, mooringZones: { offer, berth: marked } }) };
 };
 
 let notice = "Under-keel clearance normal";
 let changed = () => undefined;
+/** What the host can do, and what the panel asked of it. */
+let host = [];
+let asked = [];
+let answer = async () => ({});
 globalThis.__client = {
-  hasCapability: () => false,
-  call: async () => undefined,
+  hasCapability: (c) => host.includes(c),
+  call: (method, params) => {
+    asked.push([method, params]);
+    return answer();
+  },
   subscribe: async (_events, f) => {
     changed = () => f("state.changed", { scope: "extension", keys: ["ukcNotice"] });
   },
@@ -92,6 +114,69 @@ notice = "Under-keel warning";
 changed();
 await wait(20);
 out.refreshed = [message(), chip()];
+const berth = document.getElementById("berth");
+const button = () => [berth.hidden ? "hidden" : "offered", document.getElementById("berth-note").textContent];
+out.notOffered = button();
+offer = true;
+listeners.forEach((f) => f());
+await wait(20);
+out.offered = button();
+berthStatus = 401;
+await berth.click();
+out.loggedOut = button();
+// A status that comes in meanwhile takes the offer back, and a refusal does not renew it.
+meanwhile = async () => {
+  offer = false;
+  listeners.forEach((f) => f());
+  await wait(20);
+};
+await berth.click();
+out.takenBack = button()[0];
+meanwhile = async () => undefined;
+offer = true;
+listeners.forEach((f) => f());
+await wait(20);
+// No answer: whether it was marked is not known.
+const answers = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (init.method === "POST") {
+    throw new Error("timeout");
+  }
+  return answers(url, init);
+};
+console.warn = () => undefined;
+await berth.click();
+out.unanswered = button();
+globalThis.fetch = answers;
+host = ["resources.display"];
+berthStatus = 409;
+await berth.click();
+out.refusedShows = [...asked];
+berthStatus = 201;
+await berth.click();
+out.marked = button();
+out.shown = [...asked];
+// A host that fails to show the area, and one that cannot: the berth is marked all the same.
+answer = async () => {
+  throw new Error("resources.typeNotSupported");
+};
+await berth.click();
+await wait(20);
+out.notShown = button()[1].slice(0, 6);
+host = [];
+asked = [];
+await berth.click();
+out.cannotShow = [button()[1].slice(0, 6), asked];
+// Marked, the berth can be removed in the same place.
+const remove = document.getElementById("berth-remove");
+const shown = () => [berth.hidden ? "hidden" : "offered", remove.hidden ? "hidden" : "offered"];
+offer = false;
+marked = "Berth 2026-12-30";
+listeners.forEach((f) => f());
+await wait(20);
+out.inBerth = shown();
+await remove.click();
+out.removed = [remove.hidden, document.getElementById("berth-note").textContent, asked];
 console.log(JSON.stringify(out));
 process.exit(0);
 `;
@@ -99,7 +184,9 @@ process.exit(0);
 let dir: string;
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-panel-"));
-  fs.copyFileSync(path.join(PUBLIC, "panel.js"), path.join(dir, "panel.js"));
+  for (const file of ["panel.js", "berth.js"]) {
+    fs.copyFileSync(path.join(PUBLIC, file), path.join(dir, file));
+  }
   fs.mkdirSync(path.join(dir, "vendor", "plotterext-bus"), { recursive: true });
   fs.writeFileSync(
     path.join(dir, "vendor", "plotterext-bus", "extension.js"),
@@ -110,7 +197,7 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("details panel", () => {
-  test("the notification's message is shown beside a current status, never beside unknown", () => {
+  test("shows the message only beside a current status, marks the berth, has it drawn and removes it", () => {
     const stdout = execFileSync(
       process.execPath,
       [path.join(dir, "driver.mjs"), path.join(PUBLIC, "ukc-shared.js")],
@@ -123,7 +210,19 @@ describe("details panel", () => {
       unknown: ["", "unknown"],
       noticeWhileUnknown: ["", "unknown"],
       back: ["Under-keel clearance normal", "normal"],
-      refreshed: ["Under-keel warning", "normal"]
+      refreshed: ["Under-keel warning", "normal"],
+      notOffered: ["hidden", ""],
+      offered: ["offered", ""],
+      loggedOut: ["offered", "Log in to Signal K first."],
+      takenBack: "hidden",
+      unanswered: ["offered", "The plugin did not answer: it may or may not be done."],
+      refusedShows: [],
+      marked: ["hidden", expect.stringMatching(/^Marked as “Berth 2026-12-30”/)],
+      shown: [["resources.show", { type: "regions", ids: ["b1"] }]],
+      notShown: "Marked",
+      cannotShow: ["Marked", []],
+      inBerth: ["hidden", "offered"],
+      removed: [true, "“Berth 2026-12-30” is removed. The alarm can sound here again.", []]
     });
   });
 });

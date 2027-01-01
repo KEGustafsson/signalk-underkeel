@@ -3,9 +3,8 @@ import type { PluginConfig } from "./config";
 import { type ChartBoxView, withBoxReason } from "./engine/chart-box";
 import { buildEnvelope, ENVELOPE_DEADBAND, EnvelopeTracker } from "./engine/envelope";
 import type { LookaheadInputs, LookaheadResult, NavState, Sample } from "./engine/lookahead";
-import type { AckStore } from "./ack-store";
-import type { Zone } from "./engine/acks";
-import { suppress } from "./engine/acks";
+import type { Zone } from "./engine/mooring";
+import { suppress } from "./engine/mooring";
 import { GroundingDetector } from "./engine/grounding-detect";
 import { Hysteresis } from "./engine/hysteresis";
 import { degraded, escapeFor, evaluateLookahead, freshValue } from "./engine/lookahead";
@@ -25,7 +24,7 @@ import { licenceNotes } from "./ingest/advisory";
 import type { WaterLevelStatus } from "./water-level-service";
 import { WaterLevelService } from "./water-level-service";
 import { ChangeNotifier, groundingNotification, integrityUpdate } from "./notifications";
-import { INPUT_PATHS, NavInputs, sampleTime, vesselOf } from "./nav-inputs";
+import { INPUT_PATHS, NavInputs, sampleTime, soundedDepth, vesselOf } from "./nav-inputs";
 import type { Clock } from "./clock";
 import { onMonotonic, SYSTEM_CLOCK } from "./clock";
 import { ClockCheck, DATETIME_PATH } from "./clock-check";
@@ -78,7 +77,10 @@ export class Monitor {
   private readonly notifier: ChangeNotifier;
   /** notifications.grounding is first written when the detector fires, never before. */
   private everGrounded = false;
-  private acks?: AckStore;
+  /** The last tick that checked the chart, before the mooring zones acted on it. */
+  private checked?: LookaheadResult;
+  /** The warn or alarm that stands: this tick's, or that of `checked` when this one checked nothing. */
+  private warned?: LookaheadResult;
   private readonly grounding?: GroundingDetector;
   zones: Zone[] = [];
   private readonly watchers: {
@@ -132,7 +134,7 @@ export class Monitor {
     this.since = clock.now();
   }
 
-  /** Swaps in a rebuilt index; hysteresis, acks and subscriptions carry over. */
+  /** Swaps in a rebuilt index; hysteresis and subscriptions carry over. */
   setIndex(index: ChartIndex): void {
     // The levels first: an index they cannot take is not used.
     this.levels.setIndex(index);
@@ -210,34 +212,30 @@ export class Monitor {
   }
 
   /**
-   * Acknowledged passages and mooring zones act on the published state,
-   * after hysteresis: they change the state, not P, so hysteresis would
-   * otherwise never let an acknowledged warn go. Only acknowledgements hold
-   * for a heading; a boat at rest with no heading or COG is still in a zone.
+   * Mooring zones act on the published state, after hysteresis: they change
+   * the state, not P, so hysteresis would otherwise never let a warn go.
    */
   private suppressed(r: LookaheadResult): LookaheadResult {
-    const vessel = this.vessel();
-    const heading = this.heading();
-    if (!vessel) {
-      return r;
-    }
     return suppress(r, {
-      acks: heading === undefined ? [] : (this.acks?.list(this.clock.now()) ?? []),
       zones: this.zones,
-      // With no acknowledgements to match, the heading is never read.
-      heading: heading ?? 0,
-      waterLevel: this.waterLevel(),
-      draft: vessel.draft,
-      now: this.clock.now(),
       thresholds: this.config.lookahead.thresholds,
-      certainWithin: this.config.lookahead.certainWithin
+      certainWithin: this.config.lookahead.certainWithin,
+      // Said by nothing yet right after a server start, where the boat lies at its berth.
+      moored: (this.nav.state?.value ?? "moored") === "moored",
+      depth: soundedDepth(this.nav, (s) => this.freshValue(s))
     });
   }
 
-  /** Fresh true heading, else COG; undefined when neither is fresh. */
-  heading(): number | undefined {
-    const fresh = (x: Sample<number> | undefined) => this.freshValue(x);
-    return fresh(this.nav.heading) ?? fresh(this.nav.cog);
+  /**
+   * What to publish for `r`. A tick with no footprint checked nothing, as with the position lost,
+   * so it ends no warning; the zones go on acting on the one before it.
+   */
+  private published(r: LookaheadResult): LookaheadResult {
+    const checked = r.footprints.length > 0;
+    this.checked = checked ? r : this.checked;
+    const last = this.checked && this.suppressed(this.checked);
+    this.warned = last?.state === "warn" || last?.state === "alarm" ? last : undefined;
+    return checked && last ? last : r;
   }
 
   /** Also subscribes `paths` and hands their values to `fn`, before or after start(). */
@@ -286,11 +284,6 @@ export class Monitor {
   /** A navigation input's value while fresh now, as the look-ahead takes it (`freshValue`). */
   private freshValue<T>(x: Sample<T> | undefined, now = this.clock.now()): T | undefined {
     return freshValue(x, now, this.config.lookahead.staleAfter * 1000);
-  }
-
-  /** Acknowledged passages to honour from now on. */
-  useAcks(store: AckStore): void {
-    this.acks = store;
   }
 
   /** Mooring zones to suppress warnings in. */
@@ -365,10 +358,10 @@ export class Monitor {
 
   /**
    * One look-ahead tick. A throw while the state is decided publishes `unknown` with the reason
-   * "internal error: …" and the notification as `alert`, and the next tick runs as usual. The
-   * state and the notification go out before the envelope, the escape search and the watchers
-   * after the tick, each of which runs under its own guard, so none of them can hold an alarm
-   * back.
+   * "internal error: …" and the notification as the `warn` or `alarm` before it, or as `alert`
+   * when none stands; the next tick runs as usual. The state and the notification go out before
+   * the envelope, the escape search and the watchers after the tick, each of which runs under its
+   * own guard, so none of them can hold an alarm back.
    */
   tick(): void {
     const now = this.clock.now();
@@ -387,7 +380,7 @@ export class Monitor {
         evaluated = { state: raw.state, escapable };
         // Hysteresis publishes this tick's heading, never a held one; headingFor gives null when
         // the tick is not escapable.
-        return this.suppressed(withBoxReason(held, this.chartBox?.()));
+        return this.published(withBoxReason(held, this.chartBox?.()));
       },
       () => (failed = true)
     );
@@ -395,6 +388,7 @@ export class Monitor {
       // Hysteresis and the escape search take the tick as published: a gap, with no heading.
       evaluated = UNDECIDED;
       this.guarded("hysteresis", () => this.hysteresis.next(next));
+      this.guarded("mooring zones", () => this.published(next));
     }
     if (next.state !== this.last.state) {
       this.since = this.clock.now();
@@ -471,11 +465,11 @@ export class Monitor {
    */
   notify(r: LookaheadResult): void {
     const repeat = {
-      key: notificationKey(r),
+      key: notificationKey(r, this.warned),
       refreshMs: NOTIFY_REFRESH_MS,
       now: this.clock.monotonic()
     };
-    this.notifier.send(PATHS.notification, notificationFor(r), repeat);
+    this.notifier.send(PATHS.notification, notificationFor(r, this.warned), repeat);
   }
 
   /** `notifications.grounding` from the optional detector (safety invariant 7). */

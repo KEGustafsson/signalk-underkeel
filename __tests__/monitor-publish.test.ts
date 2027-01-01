@@ -14,7 +14,7 @@ import {
 import { NOTIFY_REFRESH_MS } from "../src/engine/notify";
 import { BUILDING_REASON, LOADING_REASON, WFS_WAITING_REASON } from "../src/index-loader";
 import type { ChartIndex } from "../src/spatial/chart-index";
-import { fixtureIndex, M_PER_DEG_LON, ROCK } from "./helpers/fixture-index";
+import { fixtureIndex, LAND, M_PER_DEG_LON, ROCK } from "./helpers/fixture-index";
 import { lastValue, navDelta, T0, values } from "./helpers/plugin-harness";
 
 /**
@@ -168,6 +168,159 @@ describe("tick publishing", () => {
     }
     expect(published.length).toBeGreaterThanOrEqual(2);
     expect(published.filter((p) => p.sent !== p.state)).toEqual([]);
+  });
+
+  test("a boat moored in its zone on charted land is seen, not heard, until something changes", () => {
+    const r = rig(false);
+    const [x, y] = LAND;
+    const d = 0.0005;
+    const polygon: [number, number][] = [
+      [x - d, y - d],
+      [x + d, y - d],
+      [x + d, y + d],
+      [x - d, y + d]
+    ];
+    const heard = (
+      state: string,
+      depth: number | null = null,
+      sog = 0,
+      belowSurface: number | null = null
+    ): unknown => {
+      const nav = navDelta(x, y, sog, 0);
+      const values = [
+        ...(nav.updates[0]?.values ?? []),
+        { path: "navigation.state", value: state },
+        { path: "environment.depth.belowSurface", value: belowSurface },
+        { path: "environment.depth.belowTransducer", value: depth }
+      ];
+      r.tick({ ...nav, updates: [{ values }] } as never);
+      const n = lastValue(r.deltas, NOTIFICATION) as { state: string; method: string[] };
+      return [n.state, ...n.method];
+    };
+    const alarm = ["alarm", "visual", "sound"];
+    expect(heard("moored")).toEqual(alarm);
+    r.monitor.setZones([{ name: "home berth", polygon, holes: [] }]);
+    expect(heard("moored")).toEqual(["alert", "visual"]);
+    expect(r.monitor.last.reason).toMatch(/^in silent area home berth, depth not measured:/);
+    // The harness boat draws 3.2 m.
+    expect(heard("moored", 4)).toEqual(["alert", "visual"]);
+    expect(heard("moored", 3)).toEqual(alarm);
+    // The depth below the surface is the water there is; below the transducer there is less.
+    expect(heard("moored", 4, 0, 3)).toEqual(alarm);
+    expect(heard("moored", 3, 0, 4)).toEqual(["alert", "visual"]);
+    // A path the sounder leaves empty does not take back what it says on the other.
+    expect(heard("moored", null, 0, 3)).toEqual(alarm);
+    expect(heard("moored", 0)).toEqual(["alert", "visual"]);
+    expect(heard("motoring")).toEqual(alarm);
+    expect(heard("moored", null, 1)).toEqual(alarm);
+  });
+
+  describe("when the look-ahead can no longer check the chart", () => {
+    const notice = (r: Rig) =>
+      lastValue(r.deltas, NOTIFICATION) as { state: string; method: string[]; message: string };
+    const lose = (r: Rig) => Array.from({ length: 12 }, () => r.tick());
+    const alarmed = (): Rig => {
+      const r = rig(false);
+      [42, 41, 40].forEach((s, i) => r.tick(approach(s, T0 + (i + 1) * 1000)));
+      expect(notice(r)).toMatchObject({ state: "alarm", method: ["visual", "sound"] });
+      return r;
+    };
+
+    test("an alarm sounds on while the position is lost, until a fix shows clear water", () => {
+      const r = alarmed();
+      lose(r);
+      expect(r.monitor.last).toMatchObject({ state: "unknown", reason: "position stale" });
+      expect(notice(r)).toMatchObject({
+        state: "alarm",
+        method: ["visual", "sound"],
+        message: expect.stringMatching(
+          /^UKC monitoring degraded: position stale; last alarm: shoal/
+        ) as string
+      });
+      const clear = navDelta(22.003, 60.0125, 0, T0);
+      const now = { updates: clear.updates.map((u) => ({ ...u, timestamp: undefined })) };
+      Array.from({ length: 6 }, () => r.tick({ ...clear, ...now }));
+      expect(notice(r)).toMatchObject({ state: "normal", method: [] });
+      lose(r);
+      expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+    });
+
+    /** Ticks on the values given, by path; true when the notification sounds. */
+    const heard = (r: Rig, values: Record<string, unknown>): boolean => {
+      const said = Object.entries(values).map(([path, value]) => ({ path, value }));
+      r.tick({ updates: [{ values: said }] } as never);
+      return notice(r).method.includes("sound");
+    };
+    /** A boat, 3.2 m deep, moored on charted land in its silent area. */
+    const berthed = (waterLevel?: object): Rig => {
+      const r = rig(false, fixtureIndex(), undefined, waterLevel);
+      const [longitude, latitude] = LAND;
+      const d = 0.0005;
+      const polygon: [number, number][] = [
+        [longitude - d, latitude - d],
+        [longitude + d, latitude - d],
+        [longitude + d, latitude + d],
+        [longitude - d, latitude + d]
+      ];
+      r.monitor.setZones([{ name: "home berth", polygon, holes: [] }]);
+      const moored = {
+        "navigation.position": { latitude, longitude },
+        "navigation.state": "moored"
+      };
+      expect(heard(r, moored)).toBe(false);
+      return r;
+    };
+
+    test("a boat lying in its silent area stays silent", () => {
+      const r = berthed();
+      lose(r);
+      expect(r.monitor.last.state).toBe("unknown");
+      expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+      // What brings the alarm back does so without a position too.
+      expect(heard(r, { "environment.depth.belowTransducer": 3 })).toBe(true);
+      expect(heard(r, { "environment.depth.belowTransducer": 4 })).toBe(false);
+      expect(heard(r, { "navigation.state": "motoring" })).toBe(true);
+      expect(heard(r, { "navigation.state": "moored" })).toBe(false);
+      r.monitor.setZones([]);
+      expect(heard(r, {})).toBe(true);
+    });
+
+    test("a falling tide makes no shallow sounding pass for enough water", () => {
+      const r = berthed({ source: "signalk-tide" });
+      const depth = { "environment.depth.belowTransducer": 3 };
+      const [longitude, latitude] = LAND;
+      const fix = { "navigation.position": { latitude, longitude } };
+      expect(heard(r, { "environment.tide.heightNow": 1, ...depth, ...fix })).toBe(true);
+      lose(r);
+      expect(heard(r, { "environment.tide.heightNow": 0, ...depth })).toBe(true);
+    });
+
+    test("a deleted area brings the alarm back while each tick fails, too", () => {
+      const r = berthed();
+      r.monitor.vessel = () => {
+        throw new Error("boom");
+      };
+      expect(heard(r, {})).toBe(false);
+      r.monitor.setZones([]);
+      expect(heard(r, {})).toBe(true);
+      expect(r.monitor.last).toMatchObject({ state: "unknown", reason: "internal error: boom" });
+    });
+
+    test("an alarm ends for a boat stopped short of the shoal whose GPS then sends no course", () => {
+      const r = alarmed();
+      // 120 m short of the rock, where the last approach left it: clear where the boat lies.
+      const at = { latitude: ROCK[1], longitude: ROCK[0] - 120 / M_PER_DEG_LON };
+      const fix = { path: "navigation.position", value: at };
+      const tick = () => r.tick({ updates: [{ values: [fix] }] } as never);
+      Array.from({ length: 5 }, tick);
+      expect(notice(r)).toMatchObject({ state: "alarm", method: ["visual", "sound"] });
+      Array.from({ length: 7 }, tick);
+      expect(r.monitor.last).toMatchObject({
+        state: "unknown",
+        reason: "course or speed stale: only the current position is checked"
+      });
+      expect(notice(r)).toMatchObject({ state: "alert", method: ["visual"] });
+    });
   });
 
   test("each value's keep-alive counts from when that value was last sent", () => {
@@ -354,7 +507,7 @@ describe("clock", () => {
     r.skew = -3600_000;
     r.tick();
     expect(state(r)).toBe("unknown");
-    expect(r.monitor.heading()).toBeUndefined();
+    expect(r.monitor.fresh().heading).toBeUndefined();
     // Unchanged, the state still goes out at its keep-alive.
     r.deltas.length = 0;
     for (let i = 0; i < LIVENESS_KEEP_ALIVE_MS / 1000; i++) {
@@ -456,12 +609,13 @@ describe("clock", () => {
 });
 
 describe("a tick that throws", () => {
-  test("publishes unknown with the reason and an alert, and the next tick runs", () => {
+  test("publishes unknown with the reason, ends no warning, and the next tick runs", () => {
     const r = rig(false);
     const errors: string[] = [];
     (r.monitor as unknown as { app: { error(m: string): void } }).app.error = (m) => errors.push(m);
     r.tick(approach(10, T0 + 1000));
-    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+    const before = r.monitor.last.state;
+    expect(["warn", "alarm"]).toContain(before);
     const vessel = r.monitor.vessel.bind(r.monitor);
     r.monitor.vessel = () => {
       throw new Error("boom");
@@ -470,7 +624,11 @@ describe("a tick that throws", () => {
     r.tick(approach(9, T0 + 2000));
     expect(r.monitor.last).toMatchObject({ state: "unknown", reason: "internal error: boom" });
     expect(lastValue(r.deltas, "navigation.underKeel.state")).toBe("unknown");
-    expect(lastValue(r.deltas, NOTIFICATION)).toMatchObject({ state: "alert" });
+    expect(lastValue(r.deltas, NOTIFICATION)).toMatchObject({
+      state: before,
+      method: ["visual", "sound"],
+      message: expect.stringContaining("internal error: boom") as string
+    });
     r.tick(approach(8, T0 + 3000));
     expect(errors).toEqual(["look-ahead failed: boom"]);
     r.monitor.vessel = vessel;
@@ -703,9 +861,10 @@ describe("index status", () => {
 });
 
 describe("mooring zones", () => {
-  /** At rest 30 m short of the rock, with no heading and a null COG. */
-  const berth = (at: number): Delta => {
+  /** At rest 30 m short of the rock, with no heading and a null COG, and `navigation.state`. */
+  const berth = (at: number, state?: string): Delta => {
     const d = navDelta(ROCK[0] - 30 / M_PER_DEG_LON, ROCK[1], 0, at);
+    d.updates[0]?.values.push({ path: "navigation.state" as never, value: state ?? null });
     for (const u of d.updates) {
       u.values = u.values
         .filter((v) => v.path !== "navigation.headingTrue")
@@ -725,14 +884,23 @@ describe("mooring zones", () => {
   };
 
   test("suppress a warning without a heading or COG", () => {
-    const outside = rig(false);
-    outside.tick(berth(T0 + 1000));
-    expect(outside.monitor.heading()).toBeUndefined();
-    expect(["warn", "alarm"]).toContain(outside.monitor.last.state);
-    const inside = rig(false);
-    inside.monitor.setZones([zone]);
-    inside.tick(berth(T0 + 1000));
-    expect(inside.monitor.last.state).toBe("alert");
-    expect(inside.monitor.last.reason).toMatch(/^in mooring zone berth: /);
+    const r = rig(false);
+    r.tick(berth(T0 + 1000, "moored"));
+    expect(r.monitor.fresh().heading).toBeUndefined();
+    expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+    r.monitor.setZones([zone]);
+    r.tick(berth(T0 + 2000, "moored"));
+    expect(r.monitor.last.state).toBe("alert");
+    expect(r.monitor.last.reason).toMatch(/^in silent area berth, depth not measured: /);
+  });
+
+  test("count from the first tick after a server start, until a state says the boat is not moored", () => {
+    const r = rig(false);
+    r.monitor.setZones([zone]);
+    const states = [undefined, "moored", "motoring", "anchored", undefined].map((state, i) => {
+      r.tick(berth(T0 + (i + 1) * 1000, state));
+      return r.monitor.last.state === "alert" ? "silent" : "sounds";
+    });
+    expect(states).toEqual(["silent", "silent", "sounds", "sounds", "silent"]);
   });
 });
