@@ -205,8 +205,9 @@ describe("tick publishing", () => {
     // The harness boat draws 3.2 m.
     expect(heard("moored", 4)).toEqual(["alert", "visual"]);
     expect(heard("moored", 3)).toEqual(alarm);
-    // Of two readings the shallower counts, whichever path it is on.
+    // The depth below the surface is the water there is; below the transducer there is less.
     expect(heard("moored", 4, 0, 3)).toEqual(alarm);
+    expect(heard("moored", 3, 0, 4)).toEqual(["alert", "visual"]);
     // A path the sounder leaves empty does not take back what it says on the other.
     expect(heard("moored", null, 0, 3)).toEqual(alarm);
     expect(heard("moored", 0)).toEqual(["alert", "visual"]);

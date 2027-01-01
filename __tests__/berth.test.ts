@@ -170,7 +170,7 @@ test("an area the skipper drew is not a berth to remove", async () => {
   b.plugin.stop();
 });
 
-test("a berth the server will not delete stays silent, and the reply says why", async () => {
+test("a berth the server will not delete is silent no more, and the reply says why", async () => {
   const b = berthed("moored", { remove: true });
   b.lie();
   await b.post("/v1/berth", {});
@@ -178,7 +178,20 @@ test("a berth the server will not delete stays silent, and the reply says why", 
     code: 500,
     body: { errors: ["berth not removed: read-only"] }
   });
-  expect(b.lie()).toEqual(SILENT);
+  expect(b.lie()).toEqual(ALARM);
+  b.plugin.stop();
+});
+
+test("a berth whose removal cannot be saved is left as it was", async () => {
+  const b = berthed("moored");
+  b.lie();
+  const { id } = (await b.post("/v1/berth", {})).body as { id: string };
+  (b.f.app as { savePluginOptions: unknown }).savePluginOptions = (
+    _c: object,
+    cb: (err: Error) => void
+  ) => cb(new Error("full"));
+  expect(await b.del("/v1/berth")).toMatchObject({ code: 500 });
+  expect([b.lie(), b.regions.has(id)]).toEqual([SILENT, true]);
   b.plugin.stop();
 });
 

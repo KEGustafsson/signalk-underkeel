@@ -330,7 +330,7 @@
     return parts;
   }
 
-  /** What to tell the user after `/berth` answered `status`: 201 to marking it, 200 to removing it. */
+  /** What the panel says once a berth button was tapped. */
   function berthReply(status, body) {
     if (status === 201) {
       return { ok: true, area: body.id, text: "Marked as “" + body.name + "”. The alarm is silent here while the boat is moored, unless an echo sounder shows too little water." };

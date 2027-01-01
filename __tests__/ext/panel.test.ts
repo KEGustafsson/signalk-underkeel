@@ -43,7 +43,6 @@ let plugin = "up";
 let offer = false;
 /** The berth marked where the boat lies. */
 let marked = null;
-/** What marking it answers. */
 let berthStatus = 201;
 /** Runs while the plugin works on it. */
 let meanwhile = async () => undefined;

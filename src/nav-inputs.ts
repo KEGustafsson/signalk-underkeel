@@ -44,11 +44,14 @@ const INPUTS: Record<string, { key: keyof NavState; read: (v: unknown) => unknow
 
 export const INPUT_PATHS = Object.keys(INPUTS);
 
-/** The shallower of the echo sounder's readings `fresh` gives; Infinity without one. */
+/**
+ * The water depth by the echo sounder, Infinity without one: below the surface where it says that,
+ * else below the transducer, which is less.
+ */
 export const soundedDepth = (
   nav: NavState,
   fresh: (sample: Sample<number> | undefined) => number | undefined
-): number => Math.min(fresh(nav.belowTransducer) ?? Infinity, fresh(nav.belowSurface) ?? Infinity);
+): number => fresh(nav.belowSurface) ?? fresh(nav.belowTransducer) ?? Infinity;
 
 /** Signal K timestamps from the future are clock errors; trust receipt time then. */
 export function sampleTime(timestamp: string | undefined, now: number): number {

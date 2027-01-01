@@ -95,8 +95,9 @@ export async function removeBerth(d: BerthDeps): Promise<ApiReply> {
     return { status: 409, body: { errors: ["the boat lies in no marked berth"] } };
   }
   try {
-    await d.regions.deleteResource("regions", berth);
+    // The alarm first: it is back even when the server will not delete the region.
     await d.drop(berth);
+    await d.regions.deleteResource("regions", berth);
   } catch (err) {
     return { status: 500, body: { errors: [`berth not removed: ${(err as Error).message}`] } };
   }
