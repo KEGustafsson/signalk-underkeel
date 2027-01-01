@@ -145,6 +145,16 @@ const nav = (lat: number, lon = MIDDLE) => ({
 const ahead = (index: Index, lat: number, lon = MIDDLE) =>
   evaluateLookahead(nav(lat, lon), ctx(KEEL), index, NOW);
 
+/** What the cursor at `p` reads. */
+const ask = (index: Index, p: LonLat) =>
+  queryUkc(index, {
+    ring: [p],
+    bufferMetres: 5,
+    terms: vesselTerms(KEEL, {}, DEFAULT_DYNAMICS),
+    waterLevel: CHART_DATUM,
+    thresholds: DEFAULT_LOOKAHEAD.thresholds
+  });
+
 describe("an obstruction of unknown depth across a dredged channel", () => {
   const pipeline = chart({ geometry: LINE });
   const clear = chart();
@@ -196,6 +206,20 @@ describe("an obstruction of unknown depth across a dredged channel", () => {
   test("fails a leg beside the channel at 0 m, where the chart states no depth for ships", () => {
     expect(leg(clear, 2, BANK).status).toBe("ok");
     expect(leg(pipeline, 2, BANK)).toMatchObject({ status: "fail", charted: 0 });
+  });
+
+  test("is named with no depth, where a charted 0 m is named as such", () => {
+    const named = (c: Chart) => {
+      const beside = leg(chart(c), 2, BANK);
+      return [beside.worst?.hazard?.valsou, beside.explanation?.hazard?.depth];
+    };
+    expect(named({ geometry: LINE })).toEqual([null, null]);
+    expect(named({ geometry: LINE, attributes: { ...PIPELINE, VALSOU: 0 } })).toEqual([0, 0]);
+    const said = (index: Index) => ask(index, [BANK, PIPELINE_LAT]).sentence;
+    expect(said(pipeline)).toMatch(/^depth not charted, taken as 0 m OBSTRN .*\(±/);
+    expect(said(chart({ geometry: LINE, attributes: { ...PIPELINE, VALSOU: 0 } }))).toMatch(
+      /^charted 0 m OBSTRN /
+    );
   });
 
   test.each<[string, Chart]>([
@@ -260,15 +284,7 @@ describe("an obstruction of unknown depth across a dredged channel", () => {
     const v = { dMin: 8.6, sigmaD: 0.5, sigmaP: 25, flags, cellRef: 0 };
     const tile = { threshold: 2, sigmaExtra: 0.3, thresholds: th, degraded: false };
     expect(classify(v, tile)).toBe("unverified");
-    const at = (lat: number) =>
-      queryUkc(pipeline, {
-        ring: [[MIDDLE, lat]],
-        bufferMetres: 5,
-        terms: vesselTerms(KEEL, {}, DEFAULT_DYNAMICS),
-        waterLevel: CHART_DATUM,
-        thresholds: th
-      }).class;
-    expect(at(60.006)).toBe("clear");
-    expect(at(PIPELINE_LAT)).toBe("unverified");
+    expect(ask(pipeline, [MIDDLE, 60.006]).class).toBe("clear");
+    expect(ask(pipeline, [MIDDLE, PIPELINE_LAT]).class).toBe("unverified");
   });
 });

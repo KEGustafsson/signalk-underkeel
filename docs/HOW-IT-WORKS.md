@@ -769,7 +769,9 @@ from east to west at 2.5 m/s:
 | 6   | `fail`       | 1          | land               | the corridor crosses an island                   |
 
 Each leg also returns its length, ETA at both ends, minimum UKC, σ, flags, the deciding position
-and hazard, the explanation, and the response lists the cell editions used.
+and hazard, the explanation, and the response lists the cell editions used. A hazard's `valsou` is
+the depth the chart states for it, and null where it states none: it then counts at 0 m, or as land
+if it dries.
 
 Depth is not all a leg is held to. With the boat's air height set (**Air height**, or Signal K
 `design.airHeight`), a bridge or an overhead cable the corridor passes under must clear it by

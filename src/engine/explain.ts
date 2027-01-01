@@ -1,6 +1,7 @@
 import type { LonLat } from "../foundation/geo";
 import { geomBounds } from "../foundation/geometry";
 import type { CellInfo } from "../ingest/cells";
+import type { DepthFeature } from "../ingest/features";
 import type { Ukc, VesselTerms, WaterLevel } from "../model/uncertainty";
 import { ukcAt } from "../model/uncertainty";
 import type { ChartIndex } from "../spatial/chart-index";
@@ -20,6 +21,7 @@ export interface Explanation {
   sigmaCharted: number;
   flags: string[];
   cell?: Pick<CellInfo, "name" | "edition" | "update">;
+  /** `depth` as `NamedHazard`'s `valsou`. */
   hazard?: { class: string; lnam?: string; depth: number | null };
   waterLevel: number;
   sigmaWaterLevel: number;
@@ -56,11 +58,12 @@ export function explain(
   extras: {
     flags: string[];
     cell?: Explanation["cell"];
-    hazard?: { class: string; lnam?: string; depth: number };
+    hazard?: NamedHazard;
   },
   v: VesselTerms,
   wl: WaterLevel
 ): Explanation {
+  const { hazard } = extras;
   const u: Ukc = ukcAt(tile.dMin, tile.sigmaD, v, wl);
   const c = tile.chart;
   return {
@@ -68,7 +71,7 @@ export function explain(
     sigmaCharted: r2(tile.sigmaD),
     flags: extras.flags,
     cell: extras.cell,
-    hazard: extras.hazard && { ...extras.hazard, depth: finite(extras.hazard.depth) },
+    hazard: hazard && { class: hazard.class, lnam: hazard.lnam, depth: hazard.valsou },
     waterLevel: r2(wl.h),
     sigmaWaterLevel: r2(wl.sigma),
     waterLevelSource: wl.source,
@@ -95,8 +98,18 @@ export function explain(
 export interface NamedHazard {
   class: string;
   lnam?: string;
+  /**
+   * The depth the chart states for it, metres; null where it states none: the tile then counts at
+   * 0 m, or as land for an object that dries.
+   */
   valsou: number | null;
 }
+
+export const named = (f: DepthFeature): NamedHazard => ({
+  class: f.objectClass,
+  lnam: f.lnam,
+  valsou: f.assumed ? null : finite(f.depth)
+});
 
 /** The named hazard whose depth is the deciding tile's depth: the one that set it. */
 function hazardIn(
@@ -109,13 +122,7 @@ function hazardIn(
   const hit = index.hazards
     .near(geom, mercatorBuffer(geomBounds(geom), bufferMetres))
     .find((h) => h.feature.depth === depth);
-  return (
-    hit && {
-      class: hit.feature.objectClass,
-      lnam: hit.feature.lnam,
-      valsou: finite(hit.feature.depth)
-    }
-  );
+  return hit && named(hit.feature);
 }
 
 /**
@@ -151,11 +158,7 @@ export function explainTile(
     {
       flags: flagNames(tile.flags),
       cell: cell && { name: cell.name, edition: cell.edition, update: cell.update },
-      hazard: hazard && {
-        class: hazard.class,
-        lnam: hazard.lnam,
-        depth: hazard.valsou ?? -Infinity
-      }
+      hazard
     },
     terms,
     wl
@@ -176,8 +179,9 @@ const signed = (v: number): string => (v < 0 ? `− ${m(-v)}` : `+ ${m(v)}`);
 export function sentence(e: Explanation): string {
   const notes = [`±${m(e.sigmaCharted)}`, ...e.flags].join(", ");
   const hazard = e.hazard ? ` ${e.hazard.class}${e.hazard.lnam ? ` ${e.hazard.lnam}` : ""}` : "";
+  const depth = e.hazard?.depth === null ? "depth not charted, taken as" : "charted";
   const charted =
-    e.charted === null ? `land${hazard}` : `charted ${m(e.charted)}${hazard} (${notes})`;
+    e.charted === null ? `land${hazard}` : `${depth} ${m(e.charted)}${hazard} (${notes})`;
   const terms = [
     charted,
     `${signed(e.waterLevel)} water level (${e.waterLevelSource})`,

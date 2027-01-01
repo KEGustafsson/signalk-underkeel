@@ -70,7 +70,7 @@ describe("UKC composition", () => {
     );
     const land = explain(
       { dMin: -Infinity, sigmaD: 0 },
-      { flags: [], hazard: { class: "LNDARE", depth: -Infinity } },
+      { flags: [], hazard: { class: "LNDARE", valsou: null } },
       v,
       wl
     );
