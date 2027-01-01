@@ -367,12 +367,13 @@ example, `Monitoring: unknown — position stale`. Each value is sent when it ch
     page.
 
   The alarm sounds again when any of these holds: part of the risk is outside the area,
-  `navigation.state` is not `moored`, an echo sounder shows less water than the boat needs, or the
-  position is too uncertain. An area therefore needs
-  [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate), or something else that
-  sets `navigation.state`. Keep an area to the berth, since real shoals in it are silent too. To
-  drop one, untick it in the setup page and save, or delete it on the plotter. **Remove my berth**
-  in the under-keel details deletes the one the button made, where the boat lies in it.
+  `navigation.state` says anything but `moored`, an echo sounder shows less water than the boat
+  needs, or the position is too uncertain. Install
+  [signalk-autostate](https://github.com/meri-imperiumi/signalk-autostate) to have that state set:
+  without it an area is silent under way, too. Keep an area to the berth, since real shoals in it
+  are silent too. To drop one, untick it in the setup page and save, or delete it on the plotter.
+  **Remove my berth** in the under-keel details deletes the one the button made, where the boat
+  lies in it.
 
 - **Living chart** (off by default). Depth readings that pass a quality gate (good fix, HDOP
   under 2, a real water level) are reduced to chart datum per ~76 m cell. After five

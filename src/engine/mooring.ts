@@ -4,10 +4,10 @@ import { reaches } from "../foundation/stats";
 import type { FootprintResult, LookaheadResult, Thresholds } from "./lookahead";
 
 /**
- * Mooring zones (plan §4.8, §4.12): the areas the skipper chose. While the boat is moored in one,
- * warn and alarm are published as `alert` with the reason, never as `normal`, also over land, as
- * at a berth the chart draws so. While the position buffer is capped the boat may be outside the
- * zone, so no warn or alarm is suppressed (plan §4.8).
+ * Mooring zones (plan §4.8, §4.12): the areas the skipper chose. In one, warn and alarm are
+ * published as `alert` with the reason, never as `normal`, also over land, as at a berth the chart
+ * draws so, unless the boat is said not to be moored. While the position buffer is capped the boat
+ * may be outside the zone, so no warn or alarm is suppressed (plan §4.8).
  */
 
 export interface Zone {
@@ -23,7 +23,7 @@ export interface SuppressionContext {
   zones: readonly Zone[];
   thresholds: Thresholds;
   certainWithin: number;
-  /** `navigation.state` is `moored`, as signalk-autostate or the skipper sets it. */
+  /** False while `navigation.state` says anything but `moored`; with none said the zone stands. */
   moored: boolean;
   /** Depth by the echo sounder now, metres; Infinity without one. */
   depth: number;

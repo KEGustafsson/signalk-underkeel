@@ -547,8 +547,8 @@ of these hold:
 
 - every risky footprint lies in the region, and in none of its holes, such as water cut out around
   a rock;
-- `navigation.state` says `moored`, as signalk-autostate sets it; where nothing sets it, no area
-  counts;
+- `navigation.state`, as signalk-autostate sets it, says nothing but `moored`. Where nothing sets
+  it, or not yet after a server start, the area counts;
 - the echo sounder, where there is one, shows at least the water the draft, the waves and the
   margin take;
 - the position uncertainty does not outgrow the 500 m buffer (above).

@@ -2591,29 +2591,30 @@ a save of the user's. One miss is not enough, since at a server start the region
 up after this plugin. A list that cannot be read is an error and drops nothing.
 
 **Decision (moored in its zone, 2026-12-30, issue #137).** A mooring zone also covers a negative
-mean UKC within `certainWithin`, charted land included, while `navigation.state` is `moored`. It is
-published as `alert`, never `normal`. At a berth the chart draws as land the alarm sounded for as
-long as the boat lay there, and an alarm that never ends hides the next one. Neither the zone nor
-the state is enough alone: a boat under way can run aground inside its zone, and signalk-autostate
-also says `moored` of a boat that drifts less than 100 m in 10 minutes. Whether the boat lies still
-is that plugin's to tell and is not worked out here. No zone counts while the state is anything but
-`moored`, or is not set, nor while a fresh echo sounder depth is less than the draft, the wave
-allowance and the margin take. Every risky footprint must lie in the zone, so a boat that leaves it
-sounds at once. A capped tick (§4.8) is never lowered. `POST /berth` (readwrite) draws the zone: a
-region 20 m past the hull around a moored boat, saved in the settings without the restart that
-would sound the alarm again. The panel offers it only while it would silence what sounds
-(`mooringZones.offer` in `GET /status`). `DELETE /berth` takes the berth the boat lies in away
-again, region and setting (`mooringZones.berth`). It knows a region it made by the description it
-wrote on it (`BERTH_TEXT`), so it never deletes one the skipper drew.
+mean UKC within `certainWithin`, charted land included, unless `navigation.state` says the boat is
+not moored. It is published as `alert`, never `normal`. At a berth the chart draws as land the
+alarm sounded for as long as the boat lay there, and an alarm that never ends hides the next one. A
+boat under way can run aground inside its zone, so there the alarm sounds while the state says so.
+The state alone silences nothing: signalk-autostate also says `moored` of a boat that drifts less
+than 100 m in 10 minutes. Whether the boat lies still is that plugin's to tell and is not worked
+out here. No zone counts while the state is anything but `moored`, nor while a fresh echo sounder
+depth is less than the draft, the wave allowance and the margin take. Every risky footprint must
+lie in the zone, so a boat that leaves it sounds at once. A capped tick (§4.8) is never lowered.
+`POST /berth` (readwrite) draws the zone: a region 20 m past the hull around a moored boat, saved
+in the settings without the restart that would sound the alarm again. The panel offers it only
+while it would silence what sounds (`mooringZones.offer` in `GET /status`). `DELETE /berth` takes
+the berth the boat lies in away again, region and setting (`mooringZones.berth`). It knows a region
+it made by the description it wrote on it (`BERTH_TEXT`), so it never deletes one the skipper drew.
 
 **Decision (two ways to silence, 2026-12-31).** Only an area the skipper chose silences a warning:
 one the berth button draws, or a region of their own. Acknowledged passages are removed. They kept
 a known shallow spot quiet while the heading, the level and the draft were as when acknowledged,
 but only through `POST /acks`: no page had a button for it, and a third way made it hard to say
-what silences the alarm. An `acks.json` left in the plugin data directory is not read. A zone with
-no state set used to cover a likely shoal, though no charted land; since 2027-01-01 it covers
-nothing, so the rule has no exception: silent in the skipper's area while the boat is said to be
-moored.
+what silences the alarm. An `acks.json` left in the plugin data directory is not read. A zone
+counts unless `navigation.state` says the boat is not moored (2027-01-01), charted land included.
+Asking for `moored` itself sounded the alarm at the berth after each server start, until
+signalk-autostate published a state. The price is that a zone is silent under way, too, where
+nothing ever sets the state; its edge still ends the silence.
 
 ### 4.13 Living chart
 

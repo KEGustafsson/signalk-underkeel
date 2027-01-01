@@ -220,7 +220,8 @@ export class Monitor {
       zones: this.zones,
       thresholds: this.config.lookahead.thresholds,
       certainWithin: this.config.lookahead.certainWithin,
-      moored: this.nav.state?.value === "moored",
+      // Said by nothing yet right after a server start, where the boat lies at its berth.
+      moored: (this.nav.state?.value ?? "moored") === "moored",
       depth: soundedDepth(this.nav, (s) => this.freshValue(s))
     });
   }

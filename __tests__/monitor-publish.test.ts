@@ -882,14 +882,24 @@ describe("mooring zones", () => {
     holes: []
   };
 
-  test("suppress a warning without a heading or COG, and none while no state is set", () => {
+  test("suppress a warning without a heading or COG", () => {
     const r = rig(false);
-    r.monitor.setZones([zone]);
-    r.tick(berth(T0 + 1000));
+    r.tick(berth(T0 + 1000, "moored"));
     expect(r.monitor.fresh().heading).toBeUndefined();
     expect(["warn", "alarm"]).toContain(r.monitor.last.state);
+    r.monitor.setZones([zone]);
     r.tick(berth(T0 + 2000, "moored"));
     expect(r.monitor.last.state).toBe("alert");
     expect(r.monitor.last.reason).toMatch(/^in silent area berth, depth not measured: /);
+  });
+
+  test("count from the first tick after a server start, until a state says the boat is not moored", () => {
+    const r = rig(false);
+    r.monitor.setZones([zone]);
+    const states = [undefined, "moored", "motoring", "anchored", undefined].map((state, i) => {
+      r.tick(berth(T0 + (i + 1) * 1000, state));
+      return r.monitor.last.state === "alert" ? "silent" : "sounds";
+    });
+    expect(states).toEqual(["silent", "silent", "sounds", "sounds", "silent"]);
   });
 });
