@@ -54,6 +54,10 @@ All notable changes to signalk-underkeel are documented here.
 - A boat hoist, dock or islet charted as a point no longer reads as land for 1 km around it where it
   stands outside the survey zones, as one ashore does. Those along the Detroit River closed its ship
   channels to every route and sounded the alarm in them (#141). The saved index is rebuilt once.
+- A wreck, rock or obstruction always under water whose depth the chart does not state is no longer
+  reported as charted at 0 m, as 868 of 879 such on NOAA's Detroit charts were. It still counts at
+  0 m, but `POST /route-check` and `POST /query` give `valsou: null` for it, and the sentences say
+  "depth not charted, taken as 0 m".
 
 ## [0.18.0] - 2026-12-30
 

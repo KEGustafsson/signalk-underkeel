@@ -15,7 +15,7 @@ import type { RiskTile } from "../spatial/pyramid";
 import { footprintGeom, mercatorBuffer, minDepthOver } from "../spatial/pyramid";
 import { DEFAULT_BUILD } from "../spatial/pyramid-build";
 import type { Explanation } from "./explain";
-import { explain, sentence } from "./explain";
+import { explain, named, sentence } from "./explain";
 import { escapeHeading } from "./escape";
 import type { Motion, Scoring } from "./fan";
 import { bufferCapped, footprint, spanOf } from "./fan";
@@ -322,11 +322,7 @@ function worstOf(
     {
       flags: flagNames(tile.flags),
       cell: cell && { name: cell.name, edition: cell.edition, update: cell.update },
-      hazard: hit && {
-        class: hit.feature.objectClass,
-        lnam: hit.feature.lnam,
-        depth: hit.feature.depth
-      }
+      hazard: hit && named(hit.feature)
     },
     s.terms,
     wl
