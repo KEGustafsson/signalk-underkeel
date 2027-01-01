@@ -27,10 +27,10 @@ const MAGIC = "underkeel-rules";
 /**
  * 2 added the preference objects, 3 the fairway gap strips, 4 a line's swept depth, name and
  * boating route and no design draft of 0, 5 conveyors and overhead objects held across the
- * water they span (`overhead-span.ts`): an index saved with an earlier version is rebuilt to
- * hold them.
+ * water they span (`overhead-span.ts`), 6 blank clearances marked where they give way
+ * (`blank-clearance.ts`): an index saved with an earlier version is rebuilt to hold them.
  */
-export const RULES_VERSION = 5;
+export const RULES_VERSION = 6;
 
 export class RuleIndex {
   private readonly grid = new Map<number, number[]>();

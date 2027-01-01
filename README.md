@@ -593,7 +593,8 @@ setup steps and under the expert boat settings, 0.5 m unless set) fails the leg 
 With no air height set in either place no bridge or cable is checked; the setup check says so.
 A bridge or cable the chart draws shorter than the water under it, as the FTIA's 100 m bridge
 lines and 50 m disks, is held across that water: its ends in water are extended to land or the
-chart's edge, at most 2 km. A clearance that states
+chart's edge, at most 2 km. Where a small-scale chart leaves a clearance blank and a more detailed
+one draws the same bridge or cable, the detailed one's clearance counts. A clearance that states
 no datum is held to the highest water above chart datum, and one whose stated datum the water
 level cannot be related to, or with no water level known, to a rise of 2 m: too low at that, or
 not charted at all, it leaves the leg `unverified` (`CLEARANCE_UNKNOWN`); a higher one

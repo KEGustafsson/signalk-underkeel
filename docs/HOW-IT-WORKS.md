@@ -780,8 +780,9 @@ navigation line, or 50 m disks. When the index is built, an end of an overhead l
 in water is extended to the land or the edge of the chart, at most 2 km, and a point or disk in
 open water grows to the water around it, so a leg beside the drawn line is still held to the
 clearance. An index saved before 0.15.0 is rebuilt once for it, or not loaded while its charts
-are away (section 3). A clearance the chart does not
-give leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
+are away (section 3). A small-scale chart often draws a bridge without the clearance the harbour chart
+states: its blank gives way to the harbour chart's bridge, while a clearance it does state still
+counts. A clearance no chart gives leaves the leg `unverified`. One that states no datum, as the FTIA's bridge register
 on the Traficom WFS and Open Data Charts, is held to the highest water above chart datum: a
 6 m bridge passes a boat 4 m high while the forecast with its uncertainty stays under 1.5 m.
 One whose stated datum the water level cannot be related to, or measured against no

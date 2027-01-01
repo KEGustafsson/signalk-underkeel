@@ -42,6 +42,9 @@ All notable changes to signalk-underkeel are documented here.
 
 - An alarm or warning no longer goes quiet when the position is lost. It sounds on, with the reason,
   until the chart can be checked again. Before, the sound stopped 10 s after the GPS did.
+- A bridge or cable whose clearance the harbour chart states no longer leaves a leg `unverified`
+  because a small-scale chart draws it without one (`CLEARANCE_UNKNOWN`), as at the Gordie Howe
+  bridge over the Detroit River (#141). A clearance any chart states still counts.
 - A boat hoist, dock or islet charted as a point no longer reads as land for 1 km around it where it
   stands outside the survey zones, as one ashore does. Those along the Detroit River closed its ship
   channels to every route and sounded the alarm in them (#141). The saved index is rebuilt once.
