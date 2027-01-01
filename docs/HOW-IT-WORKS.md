@@ -210,7 +210,8 @@ flowchart TD
 - A point hazard or sounding in assessed water stays in the tile it falls in; the query spreads
   it by its survey's position uncertainty like a depth area (section 5). One in unassessed
   water, which spreads nothing, is burned into a disc of radius 2 × σP of the unassessed survey,
-  1 km.
+  1 km. Land and shoreline charted as a point, such as a boat hoist or a dock, is placed by the
+  chart's drawing like a shore (below).
 - Each tile also keeps what it spreads by its chart position: its survey's σP with the
   shallowest depth the survey places (soundings and point dangers), and the σ of the chart's
   drawing with the shallowest depth it places (land, shoreline and depth areas). The drawing

@@ -79,7 +79,8 @@ interface Zone {
  * buffer (plan §4.7) carries their position uncertainty.
  */
 function burnRadius(f: ChartFeature, bbox: Rect, zones: Zone[], opts: BuildOptions): number {
-  if (f.role !== "depth" || !f.hazard || f.geom.type !== "point") {
+  const burned = f.role === "depth" && f.hazard && f.geom.type === "point";
+  if (!burned || f.topoSigma !== undefined) {
     return 0;
   }
   let sigmaP = 0;

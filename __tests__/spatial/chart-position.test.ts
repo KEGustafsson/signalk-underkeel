@@ -180,6 +180,32 @@ describe("land and shoreline placed by their own accuracy", () => {
     expect(legacy.maxRisk).toBeGreaterThan(own.maxRisk);
   });
 
+  describe("charted as a point ashore, outside every quality zone", () => {
+    const at = north(300);
+    // The zones cover the water alone, as a survey does.
+    const chart = (f: DepthFeature): ChartFeature[] => [
+      coverage(BOX),
+      quality([BOX[0], BOX[1], BOX[2], north(250)], 3),
+      area(BOX, 6),
+      f
+    ];
+
+    test.each(["SLCONS", "LNDARE"])("a %s is land where it stands, not 1 km around", (cls) => {
+      const hoist = placed(point(AT[0], at, -Infinity, { objectClass: cls }), 6);
+      const r = query(chart(hoist));
+      expect(r.dMin).toBe(6);
+      expect(r.maxRisk).toBeLessThan(RISK_STOP_BELOW);
+      const store = buildPyramid(chart(hoist), { minZoom: 12, leafZoom: 20 });
+      expect(minDepthOver(store, footprintGeom([[AT[0], at]])).dMin).toBe(-Infinity);
+    });
+
+    test("a rock is burned as before, and so is a shoreline point of no known drawing accuracy", () => {
+      expect(query(chart(point(AT[0], at, 1))).dMin).toBe(1);
+      const unplaced = point(AT[0], at, -Infinity, { objectClass: "SLCONS" });
+      expect(query(chart(unplaced)).dMin).toBe(-Infinity);
+    });
+  });
+
   test("land on a record not surveyed (QUAPOS 4) keeps its survey's σP", () => {
     const edge: ChartFeature = {
       role: "position",

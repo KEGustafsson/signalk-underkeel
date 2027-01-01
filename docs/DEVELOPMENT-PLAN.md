@@ -664,7 +664,8 @@ lower bound from one lookup.
 **Burning hazards.** A point hazard or sounding in assessed water falls in the leaves it
 touches; the query spreads it by its survey's σP like an area (graded chart position,
 below). One in unassessed water, where no σP is spread, is rasterised into every cell within
-`k·σP` of it (k = 2, σP the unassessed 500 m). The R-tree keeps the exact geometry for
+`k·σP` of it (k = 2, σP the unassessed 500 m). Land or shoreline charted as a point is not burned
+where the drawing places it (topography, below). The R-tree keeps the exact geometry for
 explanations and for refinement near the threshold. A burn disc more than 8 tiles wide does
 not by itself subdivide a tile: the tile takes the disc's depth over its whole area, which is
 pessimistic by at most one tile width.
@@ -756,7 +757,11 @@ spreads (`bathyDMin`) leaves them out. A leaf on a spatial record that is not su
 (QUAPOS other than 1, 10 or 11) reads them as drawn from a source four times smaller in
 scale (`NOT_SURVEYED_SCALE`, 24 m at 1:12 000), or by its survey's σP (the unassessed one
 where it has none) in a cell with no compilation scale; a stated POSACC widens the σ to half
-of it.
+of it. Charted as a point, such an object spreads the same way (pyramid version 14, #141): a boat
+hoist stands ashore, outside every quality zone, and burned as a hazard in unassessed water it
+read as land for 1 km around. NOAA charts 74 such points along the Detroit River, and they closed
+the river at seven latitudes and 2 095 of 16 655 boxes sampled inside its dredged channels; placed
+by the drawing, 575 boxes stay closed, by the banks and the obstructions beside them.
 
 **Decision (depth areas placed by the drawing, 2026-10-23, invariant 1).** CATZOC's position
 accuracy rates where the survey put its soundings and dangers. A cell's depth areas
