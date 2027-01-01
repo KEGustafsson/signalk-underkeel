@@ -22,12 +22,13 @@ export type { ChartPosition, NodeFacts, NodeValues } from "./node-values";
 export {
   combine,
   EMPTY,
-  FLAGS,
   flagNames,
+  FLAGS,
   joinPosition,
   NO_DATA,
   noFacts,
   surveyOnly,
+  UNCHECKED,
   UNINDEXED
 } from "./node-values";
 

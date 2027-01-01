@@ -7,7 +7,7 @@ import { sigmaExtra, thresholdDepth } from "../model/uncertainty";
 import type { DynamicsOptions, VesselModel } from "../model/vessel";
 import { vesselTerms } from "../model/vessel";
 import type { ChartIndex } from "../spatial/chart-index";
-import { FLAGS, flagNames } from "../spatial/node-store";
+import { FLAGS, flagNames, UNCHECKED } from "../spatial/node-store";
 import type { DepthResult, RiskTile } from "../spatial/pyramid";
 import { footprintGeom, mercatorBuffer, minDepthOver } from "../spatial/pyramid";
 import { crossesLand } from "../spatial/land-line";
@@ -111,10 +111,6 @@ export { drain, stepped } from "./steps";
 
 /** P at or above this fails a leg whatever the accepted probability. */
 const FAIL_RISK = 0.5;
-
-/** Flags that leave a corridor unchecked: such a leg is never `ok` (safety invariant 4). */
-export const UNCHECKED =
-  FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NO_DEPTH | FLAGS.NOT_FOR_NAVIGATION;
 
 function statusOf(risk: number, charted: number | null, flags: number, p: number): LegStatus {
   if (reaches(risk, Math.min(5 * p, Math.max(p, FAIL_RISK)))) {

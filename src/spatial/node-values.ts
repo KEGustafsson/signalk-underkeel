@@ -16,6 +16,13 @@ export const FLAGS = {
   NOT_FOR_NAVIGATION: 64
 } as const;
 
+/**
+ * What keeps water from reading as checked (safety invariant 4): no coverage, no assessed survey,
+ * no charted depth, or a source not for navigation. Every verdict reads this one list.
+ */
+export const UNCHECKED =
+  FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NO_DEPTH | FLAGS.NOT_FOR_NAVIGATION;
+
 const FLAG_NAMES: [number, string][] = [
   [FLAGS.SWEPT, "SWEPT"],
   [FLAGS.NO_COVERAGE, "NO_COVERAGE"],

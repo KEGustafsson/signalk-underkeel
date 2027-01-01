@@ -3,7 +3,7 @@ import type { Rect } from "../foundation/geo";
 import { rectGap, tileRect, tileSize } from "../foundation/geo";
 import { chartReach, flagReach, reachersOf } from "../spatial/chart-position";
 import type { NodeStore, NodeValues } from "../spatial/node-store";
-import { FLAGS } from "../spatial/node-store";
+import { UNCHECKED } from "../spatial/node-store";
 import { cellsInTile } from "../spatial/tile-walk";
 
 /** Cells per tile side at most: 2^6 = 64. */
@@ -47,10 +47,6 @@ export function floor32(v: number): number {
 export function ceil32(v: number): number {
   return -floor32(-v);
 }
-
-/** Flags that keep a cell from reading clear (invariant 4). */
-export const UNVERIFIED =
-  FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NO_DEPTH | FLAGS.NOT_FOR_NAVIGATION;
 
 /**
  * What a UKC tile is drawn from that the water level, draft and σ leave
@@ -348,7 +344,7 @@ function reachOf(store: NodeStore, z: number, x: number, y: number, kinds: Kinds
       const v = { ...LAND, dMin: r.topoDMin, sigmaD: r.values.sigmaD };
       add(kinds.of(v, r.bound), r.topoSigma);
     }
-    if (r.surveySigma > 0 && (r.values.flags & UNVERIFIED) !== 0) {
+    if (r.surveySigma > 0 && (r.values.flags & UNCHECKED) !== 0) {
       const k = kinds.of(r.values, r.bound);
       let mask = masks.get(k);
       if (!mask) {

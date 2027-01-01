@@ -2,7 +2,7 @@ import type { LonLat } from "../foundation/geo";
 import type { VesselTerms, WaterLevel } from "../model/uncertainty";
 import { sigmaExtra, thresholdDepth } from "../model/uncertainty";
 import type { ChartIndex } from "../spatial/chart-index";
-import { FLAGS, flagNames } from "../spatial/node-store";
+import { flagNames, UNCHECKED } from "../spatial/node-store";
 import type { DepthResult } from "../spatial/pyramid";
 import { footprintGeom, minDepthOver } from "../spatial/pyramid";
 import { DEFAULT_BUILD } from "../spatial/pyramid-build";
@@ -54,9 +54,7 @@ function classFor(
   wl: WaterLevel,
   th: Thresholds
 ): FootprintClass {
-  const uncovered =
-    (r.flags & (FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NOT_FOR_NAVIGATION)) !== 0 ||
-    charted === null;
+  const uncovered = (r.flags & UNCHECKED) !== 0 || charted === null;
   const cls = classOf({ risk: r.maxRisk, uncovered, charted }, th);
   return wl.degraded && cls === "clear" ? "unverified" : cls;
 }

@@ -6,7 +6,7 @@ import { measuredRectDistance } from "../foundation/geometry";
 import { probabilityBelowZero } from "../foundation/stats";
 import type { ChartReach } from "./pyramid";
 import type { NodeFacts, NodeStore, NodeValues, StandIn } from "./node-store";
-import { FLAGS } from "./node-store";
+import { FLAGS, UNCHECKED } from "./node-store";
 import type { ShadowOf } from "./survey-shadow";
 
 /**
@@ -154,8 +154,7 @@ export function fold(w: Walk, v: NodeValues, flags: number, z: number, x: number
  * (invariant 4). A flag that describes a place, swept or dredged, holds only where its area
  * is, and a split tile carries it for any child, so it is not taken from beyond the buffer.
  */
-export const REACH_FLAGS =
-  FLAGS.NO_COVERAGE | FLAGS.UNASSESSED | FLAGS.NO_DEPTH | FLAGS.NOT_FOR_NAVIGATION;
+export const REACH_FLAGS = UNCHECKED;
 
 /** Folds the reach flags, σP and cell of a tile beyond the buffer, within its flag reach. */
 export function foldFlags(w: Walk, v: NodeValues, flags: number): void {

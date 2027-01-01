@@ -6,19 +6,11 @@ import { reaches } from "../foundation/stats";
 import { sigmaExtra, thresholdDepth } from "../model/uncertainty";
 import { vesselTerms } from "../model/vessel";
 import type { ChartIndex } from "../spatial/chart-index";
-import { FLAGS } from "../spatial/node-store";
+import { FLAGS, UNCHECKED } from "../spatial/node-store";
 import { footprintGeom, minDepthOver } from "../spatial/pyramid";
 import { DEFAULT_BUILD } from "../spatial/pyramid-build";
 import type { CheckedLeg, LegResult, RouteCheckInput, Steps } from "./route-check";
-import {
-  checkLeg,
-  corridorRing,
-  drain,
-  legsSteps,
-  legSteps,
-  stepped,
-  UNCHECKED
-} from "./route-check";
+import { checkLeg, corridorRing, drain, legsSteps, legSteps, stepped } from "./route-check";
 import { readsSame } from "./level-reads";
 import type { EndCheck, Grid } from "./route-repair-search";
 import { arrival, cellCentre, cellOf, frameAt, offLine, thetaStar } from "./route-repair-search";
