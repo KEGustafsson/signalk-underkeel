@@ -194,8 +194,8 @@ describe("WFS box refresh with S-57 cells", () => {
 /**
  * Serves a 30 MB page from a fresh process and runs `workerRefresher` there, ticking every 5 ms
  * on its main thread. Run inside Jest, the longest pause counted the collector on the runner's
- * own heap: 181 ms late in a coverage run, against 100 ms. Prints the longest pause, the
- * page's length and what the refresh returned.
+ * own heap: 181 ms late in a coverage run. Prints the longest pause, how long the page takes to
+ * parse on this machine, the page's length and what the refresh returned.
  */
 const PAUSE_PROBE = `
 const http = require("http");
@@ -210,6 +210,9 @@ const areas = Array.from({ length: 100 }, (_, i) => ({
   ...AREA, properties: { ...AREA.properties, IDENTIFIER: "FI " + i, PAD: pad }
 }));
 const page = collection(areas, areas.length);
+const begun = performance.now();
+JSON.parse(page);
+const parsing = performance.now() - begun;
 // The first page, and the pages after it paged from the same areas.
 const server = http.createServer((req, res) => {
   const q = new URL(req.url || "/", "http://x").searchParams;
@@ -236,7 +239,7 @@ server.listen(0, "127.0.0.1", async () => {
   try {
     const { index, features } = await workerRefresher(job, new AbortController().signal);
     const cells = index.catalogue.cells.map((c) => c.name);
-    console.log(JSON.stringify({ longest, bytes: page.length, depthAreas: features.depthAreas, cells }));
+    console.log(JSON.stringify({ longest, parsing, bytes: page.length, depthAreas: features.depthAreas, cells }));
   } finally {
     clearInterval(ticker);
     server.close();
@@ -260,6 +263,7 @@ describe("workerRefresher (compiled lib/)", () => {
     );
     const r = JSON.parse(out) as {
       longest: number;
+      parsing: number;
       bytes: number;
       depthAreas: number;
       cells: string[];
@@ -267,7 +271,8 @@ describe("workerRefresher (compiled lib/)", () => {
     expect(r.bytes).toBeGreaterThan(30e6);
     expect(r.depthAreas).toBe(100);
     expect(r.cells).toEqual(["FI5SYNTH", "FI1WFS01"]);
-    // JSON.parse of this page alone takes 130–145 ms on the x86 machine that measured it.
-    expect(r.longest).toBeLessThan(100);
+    // A page parsed on the main thread would pause it for the parsing alone, 130–145 ms on an x86
+    // machine. Measured where the test runs: a macOS runner busy with other tests paused 101 ms.
+    expect(r.longest).toBeLessThan(r.parsing);
   }, 60_000);
 });
