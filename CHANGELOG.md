@@ -2,7 +2,14 @@
 
 All notable changes to signalk-underkeel are documented here.
 
-## [Unreleased]
+## [0.19.0] - 2027-01-02
+
+### Compatibility
+
+- Update signalk-route-planner to 0.10.0 or later first. 0.9.0 and older take a flag they do not know
+  for closed water, so they plan no route over an obstruction of unknown depth in a dredged channel,
+  which this version marks `DEPTH_UNKNOWN`, as in the ship channels of the Detroit River.
+- `GET /acks`, `POST /acks` and `DELETE /acks/:id` are gone (see Removed).
 
 ### Added
 
@@ -25,8 +32,7 @@ All notable changes to signalk-underkeel are documented here.
   state, no longer counts as 0 m there: the dredged depth counts, and the water is marked
   `DEPTH_UNKNOWN`. A route over it is `unverified` with the reason instead of `fail`, and the
   look-ahead gives a notice without sound instead of the alarm. A rock or wreck charted as a point,
-  and anything outside a dredged channel, stays at 0 m (#141). signalk-route-planner 0.9.0 and older
-  take a flag they do not know for closed water.
+  and anything outside a dredged channel, stays at 0 m (#141).
 - The regions of the silent areas are read every minute, so one moved on the plotter counts without
   a restart. One deleted there is forgotten. It used to stay in the settings, and was logged as an
   error at every start.
