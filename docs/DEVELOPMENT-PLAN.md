@@ -3587,7 +3587,7 @@ it is distributed. Needed from the start:
    0.6–2.0 s. `docs/release-checklist.md` runs `npm run build` and then `npm run bench` on a
    Pi 4 before a release that changes route repair, the pyramid or the corridor check, and
    lowers both limits together, in the same ratio, if the worst µs per unit × `maxWork` exceeds
-   1.5 s.
+   1.5 s. On a Jetson it only compares with the last release, which does not answer this.
 8. How should the living chart weigh soundings against the chart (§4.13)? Two faults found in
    review are not fixed yet:
    - The update treats each sample's error as its own. A sounding's σ is
