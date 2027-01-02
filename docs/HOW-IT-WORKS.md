@@ -56,7 +56,7 @@ panel, the route-check legs) are newer: Signal K server 2.37.0 and
 Freeboard-SK 3.5.0, with the Traficom WFS read through Charts Provider's WFS proxy and given
 CATZOC A1, a vessel of draft 0.9 m and beam 2.5 m with a 0.1 m margin, and the water level set
 manually to +0.2 m. Freeboard draws the same Traficom S-57 WMS as the background chart. The
-setup steps in §3 are the page of version 0.18.0 drawn in a browser with example settings, without
+setup steps in §3 are the page of version 0.19.0 drawn in a browser with example settings, without
 a Signal K server.
 
 ## 2. The whole picture
@@ -638,8 +638,8 @@ same way: only a point FMI says it has no data for is left out of the region.
 A forecast or tide feed gives the level for a time on the system clock. A Raspberry Pi without
 a real-time clock or time sync can boot hours off, so the plugin compares the system clock with
 GNSS time (`navigation.datetime`, taken once two values advance with the time between them, so
-a stopped receiver's last value is not GNSS time): while they differ by more than 60 s, an `fmi` or
-`signalk-tide` level is the fallback above, with the reason "system clock N s ahead of GNSS
+a stopped receiver's last value is not GNSS time): while they differ by more than 60 s, an `fmi`,
+`s104` or `signalk-tide` level is the fallback above, with the reason "system clock N s ahead of GNSS
 time". Stored data dated more than 5 s after the system clock, as after the clock is set back,
 is stale until the clock passes its time again. An incoming Signal K value stamped more than 5 s
 ahead is taken with its time of receipt.

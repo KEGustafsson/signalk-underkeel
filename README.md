@@ -455,14 +455,15 @@ replies and in notification messages show
 as `<path>` (a cell file keeps its name); the plugin status line and the server log keep
 them whole.
 
-| Reason shown                                                  | Cause and fix                                                             |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `vessel draft not configured`                                 | set **Draft** under Boat, or `design.draft.maximum` in Signal K           |
-| `position stale`                                              | no recent `navigation.position`; check the GNSS source                    |
-| `course or speed stale: only the current position is checked` | no recent COG or SOG                                                      |
-| `no chart index loaded`                                       | choose the charts provider; an index error is shown as the plugin's error |
-| `no chart coverage`                                           | the boat or its footprints are outside every ENC cell                     |
-| `GDAL cannot read …` or `S-101 cell … cannot be read`         | damaged cell file; no index is built until it is replaced or deleted      |
+| Reason shown                                                  | Cause and fix                                                                                |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `vessel draft not configured`                                 | set **Draft** under Boat, or `design.draft.maximum` in Signal K                              |
+| `position stale`                                              | no recent `navigation.position`; check the GNSS source                                       |
+| `course or speed stale: only the current position is checked` | no recent COG or SOG                                                                         |
+| `no chart index loaded`                                       | choose the charts provider; an index error is shown as the plugin's error                    |
+| `no chart coverage`                                           | the boat or its footprints are outside every ENC cell                                        |
+| `obstruction ahead, depth not charted`                        | something crosses the dredged channel and the chart gives no depth for it; look at the chart |
+| `GDAL cannot read …` or `S-101 cell … cannot be read`         | damaged cell file; no index is built until it is replaced or deleted                         |
 
 # For developers
 
@@ -721,7 +722,8 @@ the next read that reaches the block after a short delay, and not before; after 
 failure, bad bytes or a file gone or replaced among them, the block is refused for good while
 that index stays loaded. A planner that passes no scope (signalk-route-planner before 0.8.0)
 pays the painting on every read, so its plans can do more work and reach their work limit sooner.
-Run signalk-route-planner 0.8.0 or later with this version.
+Run signalk-route-planner 0.10.0 or later with this version: older ones take the flag
+`DEPTH_UNKNOWN` for closed water, and so plan no route over an obstruction whose depth is not charted.
 
 A session also lists the chart objects in a box (`objects(sw, ne)`, feature `objects`): bridges
 and overhead cables and pipes with their clearance, restricted areas with their restrictions and
