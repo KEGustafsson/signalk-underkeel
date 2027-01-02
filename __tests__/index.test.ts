@@ -30,7 +30,8 @@ import {
   lastValue,
   navDelta,
   notificationCount,
-  T0
+  T0,
+  until
 } from "./helpers/plugin-harness";
 import { chartsProviderAt } from "./helpers/charts-provider";
 
@@ -171,12 +172,6 @@ describe("index build at start (plan §6: off the event loop)", () => {
     return jest
       .spyOn(loader, "planIndex")
       .mockImplementation((cfg, data, extra) => plan(cfg, data, extra, 0));
-  }
-
-  async function until(done: () => boolean): Promise<void> {
-    for (let i = 0; i < 200 && !done(); i++) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
   }
 
   test("a large saved index is read off the event loop: off with the reason, then the index", async () => {

@@ -277,5 +277,5 @@ describe("workerRefresher (compiled lib/)", () => {
     expect(r.parsed).toBeLessThan(1e6);
     // For other work on it. A macOS runner busy with other tests paused 101 ms with none.
     expect(r.longest).toBeLessThan(500);
-  }, 60_000);
+  });
 });

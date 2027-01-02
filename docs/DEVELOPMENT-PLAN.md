@@ -3472,6 +3472,11 @@ and the invariant suites run at full depth in every run, the registry's included
 - `__tests__/helpers/budget-reporter.js` prints the ten slowest files and the wall time. When
   `UNDERKEEL_TEST_BUDGET_S` is set it fails the run past that many seconds; CI sets 120 on
   `npm run verify`.
+- A test's time limit only ends one that hangs: `testTimeout` in `package.json`, 120 s for all, so
+  the emulated armv7 run (`test-armv7` in `plugin-test.yml`, by hand before a release) raises one
+  number. A Jetson cannot stand in for that run: 32-bit Node ends with SIGILL there as it starts a
+  worker thread. It uses an ARMv7 instruction that a Cerbo GX's processor has, and that a 64-bit
+  machine's kernel must emulate: the Jetson's is built without (`CONFIG_ARMV8_DEPRECATED`).
 
 **Synthetic ENC fixtures.** Generated cells covering these cases:
 
@@ -3582,7 +3587,7 @@ it is distributed. Needed from the start:
    0.6–2.0 s. `docs/release-checklist.md` runs `npm run build` and then `npm run bench` on a
    Pi 4 before a release that changes route repair, the pyramid or the corridor check, and
    lowers both limits together, in the same ratio, if the worst µs per unit × `maxWork` exceeds
-   1.5 s.
+   1.5 s. Its limit on a Jetson only guards against a slowdown, and does not answer this.
 8. How should the living chart weigh soundings against the chart (§4.13)? Two faults found in
    review are not fixed yet:
    - The update treats each sample's error as its own. A sounding's σ is

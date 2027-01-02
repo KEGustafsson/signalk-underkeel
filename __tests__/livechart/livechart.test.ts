@@ -649,5 +649,5 @@ describe("safety invariant 5", () => {
       ),
       { numRuns: 80 }
     );
-  }, 60_000);
+  });
 });

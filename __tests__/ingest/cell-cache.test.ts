@@ -91,7 +91,7 @@ describe("index built from the cell cache", () => {
       "rules.json",
       "tiles.json"
     ]);
-  }, 30_000);
+  });
 
   test("a new update, a touched file or a new edition reads that cell again", async () => {
     await staged(job(), readInProcess);
@@ -112,7 +112,7 @@ describe("index built from the cell cache", () => {
       expect(built).toEqual(await staged(job(false), readInProcess));
     }
     expect(read).toEqual(changes.map(([cell]) => [cell]));
-  }, 30_000);
+  });
 
   test("the cells phase counts each cell as it comes, read or kept", async () => {
     const cellsPhase = async (): Promise<string[]> => {
@@ -128,7 +128,7 @@ describe("index built from the cell cache", () => {
     // Cold the cells are read, warm they come from the cache: each counts once, in order.
     expect(await cellsPhase()).toEqual(["0/2", "1/2", "2/2", "2/2"]);
     expect(await cellsPhase()).toEqual(["0/2", "1/2", "2/2", "2/2"]);
-  }, 30_000);
+  });
 
   test("a damaged or torn entry is read from the cell again, then rewritten", async () => {
     const plain = await staged(job(false), readInProcess);
@@ -145,7 +145,7 @@ describe("index built from the cell cache", () => {
     const after = counting();
     await staged(job(), after.reader);
     expect(after.read).toEqual([]);
-  }, 30_000);
+  });
 });
 
 describe("cache bounds", () => {

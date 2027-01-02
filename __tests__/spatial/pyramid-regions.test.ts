@@ -166,5 +166,5 @@ describe("region thread pool", () => {
     } finally {
       pool.close();
     }
-  }, 30_000);
+  });
 });

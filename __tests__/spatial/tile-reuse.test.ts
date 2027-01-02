@@ -139,7 +139,7 @@ describe("box refresh reusing the saved box index's tiles", () => {
     );
     // Most moves copy something: the property holds on copied tiles, not only on fresh ones.
     expect(copying).toBeGreaterThan(10);
-  }, 60_000);
+  });
 
   test("a box moved by a fifth of its radius copies whole roots inside both boxes", async () => {
     const saved = scratch();

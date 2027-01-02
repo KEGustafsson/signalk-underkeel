@@ -91,7 +91,7 @@ describe("chart box service", () => {
     clock.advance(1000);
     expect(lastValue(h.deltas, "navigation.underKeel.state")).not.toBe("off");
     plugin.stop();
-  }, 60_000);
+  });
 
   test("with no index in use a failed build is the reason, published as an error", async () => {
     const empty = path.join(dir, "cells");

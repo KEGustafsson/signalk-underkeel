@@ -33,7 +33,7 @@ test("a child process reads the layers an in-process read gets, in shared memory
   const layers = child.get(RAW) as Record<string, Uint8Array>;
   expect(Object.values(layers).every((v) => v.buffer instanceof SharedArrayBuffer)).toBe(true);
   expect(bytes(layers)).toEqual(bytes(inline.get(RAW) as Record<string, Uint8Array>));
-}, 30_000);
+});
 
 test("no cell to read starts no process", async () => {
   await expect(readInChild(256, "/nonexistent/reader.js")([])).resolves.toEqual(new Map());
@@ -48,7 +48,7 @@ test("a cell GDAL cannot read fails the read with GDAL's error", async () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 test("a reader that exits before every cell is read fails the read", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "underkeel-reader-"));

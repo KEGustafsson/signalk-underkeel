@@ -61,7 +61,7 @@ test("a warmed cache leaves the box build no cell to read, and is warmed once", 
   );
   fs.rmSync(r.staging, { recursive: true, force: true });
   expect(build.read).toEqual([]);
-}, 30_000);
+});
 
 test("cells beyond the box's reach are not read", async () => {
   const far = boxAround([25, 65], 2);
@@ -139,7 +139,7 @@ describe("in a child process", () => {
     );
     expect(reply).toEqual({ read: 2 });
     expect(await warmCells({ cellsDir: cells, cacheDir, around: BOX, hold: BOX })).toBe(0);
-  }, 30_000);
+  });
 
   test("stopped, it exits without a word", async () => {
     const replies: WarmReply[] = [];
@@ -151,5 +151,5 @@ describe("in a child process", () => {
     );
     await run.stop();
     expect(replies).toEqual([]);
-  }, 30_000);
+  });
 });

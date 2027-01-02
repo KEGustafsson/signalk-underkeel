@@ -284,7 +284,7 @@ describe("plugin with the box around the vessel", () => {
     expect(lastValue(h.deltas, "navigation.underKeel.state")).not.toBe("off");
     expect(h.errors).toEqual([]);
     plugin.stop();
-  }, 60_000);
+  });
 
   test("outside the box while it is rebuilt: still warn, and the reason and status say why", async () => {
     const clock = fakeClock(T0);
@@ -362,5 +362,5 @@ describe("plugin with the box around the vessel", () => {
       /^Monitoring: warn — no chart coverage at the vessel: outside the chart box.* · chart box rebuilding \(2 km\): building roots 3\/10/
     );
     plugin.stop();
-  }, 60_000);
+  });
 });

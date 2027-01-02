@@ -4,6 +4,7 @@ import path from "path";
 import { usableMemory } from "../src/foundation/memory";
 import { defaultThreads } from "../src/spatial/build-worker";
 import { runBuildProcess, workerHeapLimitMb } from "../src/wfs-service";
+import { until } from "./helpers/plugin-harness";
 
 /** Real build processes running plain JavaScript written for each test. */
 
@@ -46,7 +47,7 @@ describe("build process limits", () => {
     await expect(
       runBuildProcess(hog, {}, new AbortController().signal, undefined, 16)
     ).rejects.toThrow(/index build stopped at the 16 MB heap limit/);
-  }, 30_000);
+  });
 
   test("the limit is named when V8's stack trace pushes its message out of the stderr tail", async () => {
     // As on macOS: the out-of-memory line, a long native stack trace, then SIGABRT.
@@ -125,16 +126,12 @@ describe("build process limits", () => {
       const ctl = new AbortController();
       const run = runBuildProcess(build, {}, ctl.signal, indexDir);
       try {
-        for (let i = 0; i < 500 && !fs.existsSync(pids); i++) {
-          await new Promise((r) => setTimeout(r, 10));
-        }
+        await until(() => fs.existsSync(pids));
         const [child, grandchild] = JSON.parse(fs.readFileSync(pids, "utf8")) as [number, number];
         expect([isAlive(child), isAlive(grandchild)]).toEqual([true, true]);
         ctl.abort();
         await expect(run).rejects.toThrow("aborted");
-        for (let i = 0; i < 100 && isAlive(grandchild); i++) {
-          await new Promise((r) => setTimeout(r, 10));
-        }
+        await until(() => !isAlive(grandchild));
         expect([isAlive(child), isAlive(grandchild)]).toEqual([false, false]);
         expect(fs.readdirSync(dir).filter((f) => f.startsWith("index"))).toEqual([]);
       } finally {
@@ -142,8 +139,7 @@ describe("build process limits", () => {
         ctl.abort();
         await run.catch(() => undefined);
       }
-    },
-    30_000
+    }
   );
 
   test("the heap limit is a quarter of the RAM, at least 256 MB and at most 2 GB", () => {

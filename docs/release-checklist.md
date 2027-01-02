@@ -31,4 +31,5 @@ Before a release that changes route repair, the pyramid or the corridor check, r
 `npm run build` and then `npm run bench` on a Raspberry Pi 4. The route repair work benchmark
 times the built plugin in plain node and prints the worst µs per work unit times `maxWork`. If
 that is over 1.5 s, lower `maxWork` and `maxRequestWork` in `DEFAULT_REPAIR`
-(`src/engine/route-repair.ts`) together, in the same ratio.
+(`src/engine/route-repair.ts`) together, in the same ratio. On an nVidia Jetson Orin Nano instead,
+the limit is 0.7 s, a quarter above what 0.19.0 took there.
