@@ -9,7 +9,15 @@ import type { IndexBuilder } from "../src/wfs-service";
 import underkeel = require("../src/index");
 import { inlineBuilder, prepareFixtureIndex } from "./helpers/fixture-index";
 import { encodeTile } from "./helpers/mvt-encode";
-import { fakeApp, fakeClock, fakeRouter, lastValue, navDelta, T0 } from "./helpers/plugin-harness";
+import {
+  fakeApp,
+  fakeClock,
+  fakeRouter,
+  lastValue,
+  navDelta,
+  T0,
+  until
+} from "./helpers/plugin-harness";
 
 /**
  * Open Data Charts with no ENC source and the Traficom WFS off, as in waters with no free
@@ -58,7 +66,6 @@ const offer: ChartTilesApi = {
 
 const noFetch: FetchLike = () => Promise.reject(new Error("no network here"));
 const build: IndexBuilder = inlineBuilder;
-const settle = () => new Promise((r) => setImmediate(r));
 
 beforeAll(prepareFixtureIndex);
 
@@ -92,9 +99,7 @@ describe("plugin with Open Data Charts alone", () => {
     plugin.registerWithRouter?.(router as never);
     h.send(navDelta(POS[0], POS[1], 0, clock.now()));
     clock.advance(10_000);
-    for (let i = 0; i < 20; i++) {
-      await settle();
-    }
+    await until(() => (call("/v1/status").body as { index: { loaded: boolean } }).index.loaded);
     h.send(navDelta(POS[0], POS[1], 0, clock.now()));
     clock.advance(1000);
     const status = call("/v1/status").body as {

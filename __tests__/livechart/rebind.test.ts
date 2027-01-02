@@ -115,7 +115,7 @@ describe("living-chart rebind onto a rebuilt index (PL5)", () => {
       ),
       { numRuns: 25 }
     );
-  }, 60_000);
+  });
 
   test("a cell that gets a sounding while the rebind is prepared is rebased with it", async () => {
     const at: LonLat = [22.05, 60.02];

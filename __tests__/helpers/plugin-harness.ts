@@ -255,6 +255,13 @@ export function notificationCount(deltas: Partial<Delta>[]): number {
   return values(deltas).filter((v) => v.path === "notifications.navigation.underKeel").length;
 }
 
+/** Waits for real I/O: until `done`, or 10 s, after which the test's own check says what is missing. */
+export async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 1000 && !done(); i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
 export const T0 = Date.parse("2026-10-17T12:00:00Z");
 
 export function navDelta(lon: number, lat: number, sog: number, at: number): ValuesDelta {

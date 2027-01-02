@@ -77,7 +77,7 @@ on:
         default: '["22","24"]'
         type: string
       enable-armv7:
-        description: Run armv7 (Cerbo GX) tests via QEMU (slow, ~13 min)
+        description: Run armv7 (Cerbo GX) tests via QEMU (slow, ~25 min)
         required: false
         default: false
         type: boolean
@@ -102,9 +102,6 @@ jobs:
       build-command: npm run build --if-present
       format-check-command: npm run format:check
       node-versions: '["22","24"]'
-      # Off by default — see the header note. Enable per-run via
-      # workflow_dispatch when architecture coverage actually matters.
-      enable-armv7: false
       enable-signalk-integration: true
       signalk-server-versions: '["latest"]'
 
@@ -118,6 +115,31 @@ jobs:
       format-check-command: ${{ inputs.format-check-command }}
       coverage-command: ${{ inputs.coverage-command }}
       node-versions: ${{ inputs.node-versions }}
-      enable-armv7: ${{ inputs.enable-armv7 }}
       enable-signalk-integration: ${{ inputs.enable-signalk-integration }}
       signalk-server-versions: ${{ inputs.signalk-server-versions }}
+
+  # ── armv7, by hand with its box ticked ────────────────────
+  # The shared workflow dropped this job, and GitHub's ARM machines stopped running 32-bit programs
+  # in December 2026: so it is emulated, about ten times slower, with a longer time limit per test.
+  test-armv7:
+    if: ${{ inputs.enable-armv7 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm
+
+      - name: Build and test on Node 22
+        run: >
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/plugin" -w /plugin node:22-bookworm
+          sh -c "git config --global --add safe.directory /plugin &&
+          npm ci && npm run build && npm test -- --testTimeout=1200000"

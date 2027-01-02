@@ -3472,6 +3472,10 @@ and the invariant suites run at full depth in every run, the registry's included
 - `__tests__/helpers/budget-reporter.js` prints the ten slowest files and the wall time. When
   `UNDERKEEL_TEST_BUDGET_S` is set it fails the run past that many seconds; CI sets 120 on
   `npm run verify`.
+- A test's time limit only ends one that hangs: `testTimeout` in `package.json`, 120 s for all, so
+  the emulated armv7 run (`test-armv7` in `plugin-test.yml`, by hand before a release) raises one
+  number. A Jetson cannot stand in for that run: 32-bit Node ends with SIGILL there as it starts a
+  worker thread, its kernel being built without `CONFIG_ARMV8_DEPRECATED`. A Cerbo GX needs none.
 
 **Synthetic ENC fixtures.** Generated cells covering these cases:
 

@@ -46,7 +46,7 @@ describe("build process limits", () => {
     await expect(
       runBuildProcess(hog, {}, new AbortController().signal, undefined, 16)
     ).rejects.toThrow(/index build stopped at the 16 MB heap limit/);
-  }, 30_000);
+  });
 
   test("the limit is named when V8's stack trace pushes its message out of the stderr tail", async () => {
     // As on macOS: the out-of-memory line, a long native stack trace, then SIGABRT.

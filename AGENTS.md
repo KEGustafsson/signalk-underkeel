@@ -132,7 +132,8 @@ network, a read-only home directory (a test that runs npm gives it a cache under
 directory) and `SIGNALK_REGISTRY_TEST=1` (see `.github/workflows/plugin-test.yml`). Tests run in
 `__tests__/helpers/node-realm-environment.js`. A test may make at most 5 000 `expect()` calls:
 collect per-element checks in a property and assert once. CI fails
-`npm run verify` when the test run takes over 120 s (`UNDERKEEL_TEST_BUDGET_S`). Never skip a
+`npm run verify` when the test run takes over 120 s (`UNDERKEEL_TEST_BUDGET_S`). Give no test a
+time limit of its own, and wait for a result, not for a time or a number of turns. Never skip a
 safety test or lower its fast-check runs for speed (plan §7, Test runtime).
 
 If a command cannot run in your environment, record the command and the failure. Do not claim

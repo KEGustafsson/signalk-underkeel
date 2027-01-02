@@ -99,6 +99,7 @@
       "github-actions",
       "<rootDir>/__tests__/helpers/budget-reporter.js"
     ],
+    "testTimeout": 120000,
     "coverageDirectory": "coverage",
     "collectCoverageFrom": [
       "src/**/*.ts",
