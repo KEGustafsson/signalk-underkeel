@@ -138,8 +138,10 @@ jobs:
         with:
           platforms: arm
 
+      # A fresh process for every test file (idle limit 0): GDAL's 512 MB stay with a process that
+      # has read a chart, and a 32-bit one has room for only a few of them.
       - name: Build and test on Node 22
         run: >
           docker run --rm --platform linux/arm/v7 -v "$PWD:/plugin" -w /plugin node:22-bookworm
           sh -c "git config --global --add safe.directory /plugin &&
-          npm ci && npm run build && npm test -- --testTimeout=1200000"
+          npm ci && npm run build && npm test -- --testTimeout=1200000 --workerIdleMemoryLimit=0"
