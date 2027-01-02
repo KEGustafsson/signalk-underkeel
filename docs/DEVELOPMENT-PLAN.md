@@ -3475,7 +3475,8 @@ and the invariant suites run at full depth in every run, the registry's included
 - A test's time limit only ends one that hangs: `testTimeout` in `package.json`, 120 s for all, so
   the emulated armv7 run (`test-armv7` in `plugin-test.yml`, by hand before a release) raises one
   number. A Jetson cannot stand in for that run: 32-bit Node ends with SIGILL there as it starts a
-  worker thread, its kernel being built without `CONFIG_ARMV8_DEPRECATED`. A Cerbo GX needs none.
+  worker thread. It uses an ARMv7 instruction that a Cerbo GX's processor has, and that a 64-bit
+  machine's kernel must emulate: the Jetson's is built without (`CONFIG_ARMV8_DEPRECATED`).
 
 **Synthetic ENC fixtures.** Generated cells covering these cases:
 

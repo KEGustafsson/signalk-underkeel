@@ -77,7 +77,7 @@ on:
         default: '["22","24"]'
         type: string
       enable-armv7:
-        description: Run armv7 (Cerbo GX) tests via QEMU (slow, ~25 min)
+        description: Run armv7 (Cerbo GX) tests via QEMU (slow, ~18 min)
         required: false
         default: false
         type: boolean
